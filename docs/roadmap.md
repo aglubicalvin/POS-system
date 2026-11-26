@@ -15,9 +15,15 @@ here is stubbed or faked in code — it is simply absent.
   via Capacitor. The device database is `node:sqlite`, which needs an
   Android-capable SQLite binding (or a WASM/OPFS strategy) once the till stops
   running on Node.
-- **No admin UI** for the server. The reporting endpoints exist and are
-  authenticated, but there is no screen and no role model on the server side
-  beyond device tokens.
+- **Admin dashboard shell.** The administrator mobile app now has a responsive
+  dashboard with reporting windows, trend charts fed from `dashboard_sales_daily`,
+  low-stock summary, and navigation. The following items remain **OPEN** and are
+  documented in §8:
+  - `expo-secure-store@58.0.3` has no functional web implementation, so the
+    admin app cannot persist or restore a Supabase session in a browser without
+    a separate security review and a storage strategy that is not browser-only.
+  - The login-denial path on web has not been resolved into a working sign-in
+    flow on that platform; authentication works through the native path only.
 
 ## 2. Server hardening
 
@@ -113,3 +119,34 @@ here is stubbed or faked in code — it is simply absent.
 5. **Supplier/GRN sync events** so server-side reconciliation is complete.
 6. **GRA E-VAT integration**, pending the confirmations in the compliance doc.
 7. **OWASP test, load test, then the pilot.**
+
+## 8. Admin dashboard follow-ups
+
+Implemented in `admin-mobile`:
+
+- Responsive dashboard shell (persistent sidebar on desktop, drawer on compact).
+- Today / this week / this month reporting windows with revenue, gross profit,
+  discounts, tax, refunds, and sales.
+- Revenue trend and sales activity charts built from `dashboard_sales_daily`.
+- Low-stock overview integration, capped at eight rows on the dashboard.
+
+Remaining **OPEN** before the admin app is usable on the web or in production:
+
+1. **`expo-secure-store@58.0.3` has no functional web implementation.** The
+   admin app stores its Supabase session through `expo-secure-store`. On web
+   this resolves to an in-memory stub in development and a no-op in production,
+   so a browser cannot persist or restore an authenticated session. A separate
+   security review is required before introducing any browser storage fallback
+   (e.g. `localStorage`, IndexedDB, or cookie-based sessions). This must not be
+   silently shipped as a production workaround.
+2. **Unresolved login denial on web.** Because the session cannot be persisted
+   or restored in the browser, the auth gate reports `signed-out`/`denied` on
+   web even when valid credentials are entered. The native Android/iOS path is
+   unaffected. Closing this requires resolving item 1 and verifying the sign-in
+   flow end-to-end in a browser, including the MFA assurance gate.
+
+These items are deliberately **not fixed** by the dashboard implementation:
+- No RLS policy changes.
+- No `profiles` / MFA assurance gate weakening.
+- No production session handling changes.
+- No browser storage introduced without review.
