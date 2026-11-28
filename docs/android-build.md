@@ -67,10 +67,13 @@ Run from `admin-mobile/`.
    ./gradlew assembleDebug
    ```
 
-5. Build the standalone release APK:
+   After this step the shell is in `admin-mobile/android`.
+
+5. Build the standalone release APK. Run this from `admin-mobile/android`, the
+   directory step 4 left you in. From `admin-mobile/` enter it with `cd android`;
+   from the repository root use `cd admin-mobile/android`:
 
    ```bash
-   cd android
    ./gradlew assembleRelease
    ```
 
@@ -78,7 +81,8 @@ Run from `admin-mobile/`.
    certificate. It is for internal verification only. Do not distribute it, and
    do not generate production signing keys as part of this build.
 
-6. Verify the resulting APK:
+6. Verify the resulting APK. Run this from `admin-mobile/android`, the same
+   directory:
 
    ```bash
    BT="$ANDROID_HOME/build-tools/37.0.0"
