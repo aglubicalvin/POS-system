@@ -40,6 +40,8 @@ const NOT_IN_SDK_MATRIX_REASONS = {
   typescript: 'Compiler tooling. Not versioned by the Expo SDK.',
   vitest: 'Unit-test runner. Not versioned by the Expo SDK.',
   '@types/react': 'Type declarations for React. Follows the React version pinned by the Expo SDK.',
+  '@expo/config-plugins':
+    'Config-plugin runtime used by the repository-owned prebuild plugin (plugins/withAndroidBuildEnv.js). Shipped inside the Expo SDK and not versioned by the native-module matrix, so it is pinned to the exact version resolved by expo@58 so prebuild output stays reproducible.',
 };
 
 function fail(message) {

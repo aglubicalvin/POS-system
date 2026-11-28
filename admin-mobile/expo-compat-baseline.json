@@ -30,6 +30,10 @@
     "react-native-worklets": "0.13.0"
   },
   "notInSdkMatrix": {
+    "@expo/config-plugins": {
+      "range": "58.0.13",
+      "reason": "Config-plugin runtime used by the repository-owned prebuild plugin (plugins/withAndroidBuildEnv.js). Shipped inside the Expo SDK and not versioned by the native-module matrix, so it is pinned to the exact version resolved by expo@58 so prebuild output stays reproducible."
+    },
     "@expo/log-box": {
       "range": "58.0.15",
       "reason": "Expo Metro/LogBox runtime helper. Published outside the SDK native-module matrix; pinned to an exact version here."
