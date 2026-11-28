@@ -174,6 +174,6 @@ describe('check-expo-compat: packages outside the SDK matrix', () => {
 
     expect(status).toBe(0);
     expect(output).toContain('OK: Expo SDK compatibility - expo 58.0.26 (SDK 58.0.0)');
-    expect(output).toContain('7 packages outside the SDK matrix are explicitly recorded.');
+    expect(output).toContain('8 packages outside the SDK matrix are explicitly recorded.');
   });
 });
