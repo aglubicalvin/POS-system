@@ -38,7 +38,7 @@ npm start                    # Expo dev server
 npm run ios                  # iOS Simulator
 npm run android              # Android Emulator
 npm run typecheck            # tsc --noEmit
-npm test                     # vitest: auth gate + sales-summary logic
+npm test                     # vitest: auth gate, sales summary, compatibility checker
 npm run expo:compat          # blocking Expo SDK baseline check (offline)
 ```
 
@@ -75,9 +75,9 @@ the mobile bundle.
 ## Tests
 
 `npm test` runs the pure-logic suites (auth gate, sales-window aggregation,
-money formatting) in node. Backend/RLS behavior is asserted against real
-PostgreSQL in the Kotlin server's test suite wherever behavior belongs to
-the server.
+money formatting) plus the compatibility-checker tests in node. Backend/RLS
+behavior is asserted against real PostgreSQL in the Kotlin server's test suite
+wherever behavior belongs to the server.
 
 ## Expo SDK compatibility baseline
 
@@ -100,19 +100,51 @@ What `npm run expo:compat` verifies (offline, no network):
 - The installed `expo/bundledNativeModules.json` still contains the committed
   ranges; drift there means the baseline must be regenerated.
 - Every package declared in `package.json` is either covered by the matrix or
-  recorded under `notInSdkMatrix` with a reason.
+  recorded under `notInSdkMatrix` with a specific, non-generic reason. Missing,
+  empty, whitespace-only, too-short and generic reasons all fail.
+- A package that exists in the installed SDK matrix can never be listed under
+  `notInSdkMatrix`: exclusions are cross-checked against the live matrix, so
+  reclassification cannot bypass the subset and installed-version checks.
+- Duplicate JSON keys are rejected before parsing, at every object level, and a
+  package cannot be classified in both `packages` and `notInSdkMatrix`.
+- The installed SDK matrix must be a JSON object of package name to valid range;
+  `null`, arrays, strings, numbers, missing files and invalid ranges fail, so
+  drift detection cannot be skipped by malformed input.
 - Declared ranges are a subset of the SDK range, so any version an install
   could pick stays inside the SDK contract (`^58.0.32` fails against
   `~58.0.32`, even though both resolve to 58.0.32 today).
 - Installed versions satisfy both the declared range and the SDK range, and a
   declared package missing from `node_modules` fails explicitly.
 - Incomplete validation is a failure, never a silent pass: missing
-  `node_modules`, an unreadable baseline or malformed JSON all exit non-zero.
+  `node_modules`, an unreadable baseline, malformed JSON, duplicate keys,
+  unexpected properties and invalid SDK metadata all exit non-zero.
 
 CI runs this check as a blocking step. `expo-doctor` still runs in the same
 job, pinned to a known version, but with `continue-on-error: true`: a red
 advisory step means upstream published something worth looking at, and it
 must not be the thing that decides whether a pull request is mergeable.
+
+### Config plugins
+
+`app.json` registers `expo-router`, `expo-splash-screen` (with its splash
+options) and `expo-secure-store` (with `faceIDPermission: false`).
+
+- `expo-secure-store` is the only added plugin with a native effect. It adds
+  `android:fullBackupContent="@xml/secure_store_backup_rules"` and
+  `android:dataExtractionRules="@xml/secure_store_data_extraction_rules"` to the
+  Android manifest, which excludes the `SecureStore` shared-pref from cloud
+  backup and device transfer. It does not add Android permissions.
+- Face ID is disabled for `expo-secure-store`: the app never uses
+  biometric-protected storage (no `requireAuthentication`, no
+  `expo-local-authentication`), so `faceIDPermission: false` stops the plugin
+  from writing its default `NSFaceIDUsageDescription` into the iOS Info.plist.
+  If biometric unlock is added later, replace `false` with a purpose string
+  that explains why the app needs Face ID.
+- `expo-font`, `expo-status-bar` and `expo-web-browser` are not registered as
+  config plugins: with no props their plugins are no-ops, so registering them
+  would only imply configuration that does not exist. The modules remain
+  dependencies and are autolinked. `expo-web-browser`'s Custom Tabs `<queries>`
+  entry comes from the module's own Android manifest, not from a config plugin.
 
 ### Updating the baseline
 
@@ -126,10 +158,12 @@ git diff expo-compat-baseline.json
 ```
 
 Review every changed range in that diff before committing - that diff is the
-contract CI enforces. The generator refuses to run in CI, and the baseline
-must never be hand-edited to make a check pass. If the checker reports "SDK
-metadata drift", the installed `expo` changed: regenerate, review, and commit
-the baseline together with the dependency change.
+contract CI enforces. The generator refuses to run in CI, fails when a declared
+package has no approved explanation in `scripts/expo-compat-rules.mjs`, and
+never invents a generic reason. The checker rejects duplicate keys and unknown
+properties, so the baseline must never be hand-edited to make a check pass. If
+the checker reports "SDK metadata drift", the installed `expo` changed:
+regenerate, review, and commit the baseline together with the dependency change.
 
 ### What "compatible" does and does not prove
 

@@ -33,10 +33,12 @@
           "imageWidth": 76
         }
       ],
-      "expo-font",
-      "expo-secure-store",
-      "expo-status-bar",
-      "expo-web-browser"
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

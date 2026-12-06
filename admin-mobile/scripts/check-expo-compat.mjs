@@ -8,14 +8,19 @@
  * an unchanged commit always produces the same verdict.
  *
  * What it verifies
- *   1. The baseline file exists, parses, and is well formed.
+ *   1. The baseline file exists, parses without duplicate keys, and matches the
+ *      expected schema (no unknown properties, no missing required properties).
  *   2. The installed expo version matches the baseline anchor.
- *   3. The installed SDK metadata still matches the committed matrix ranges.
+ *   3. The installed SDK matrix is a valid object of package name to range, and
+ *      still matches the committed ranges.
  *   4. Every declared package is either covered by the matrix or explicitly
- *      recorded as "not versioned by the SDK".
- *   5. Declared ranges are a subset of the SDK's allowed range, so any version
+ *      recorded as "not versioned by the SDK" with a specific reason.
+ *   5. A package that exists in the installed SDK matrix can never be moved to
+ *      notInSdkMatrix: exclusions are cross-checked against the live matrix, so
+ *      reclassification cannot bypass version validation.
+ *   6. Declared ranges are a subset of the SDK's allowed range, so any version
  *      an install could pick stays inside the SDK contract.
- *   6. Installed versions satisfy both the declared range and the matrix range;
+ *   7. Installed versions satisfy both the declared range and the matrix range;
  *      a declared-but-uninstalled package is reported as missing.
  *
  * Exit codes: 0 = compatible, 1 = incompatible or unverifiable.
@@ -24,6 +29,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import semver from 'semver';
+
+import {
+  isPlainObject,
+  parseJsonStrict,
+  validateExclusionReason,
+} from './expo-compat-rules.mjs';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const baselinePath = join(projectRoot, 'expo-compat-baseline.json');
@@ -39,30 +50,204 @@ function fail(message) {
   failures.push(message);
 }
 
+function hasOwn(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
 function readJson(file, label) {
   if (!existsSync(file)) {
     fail(`cannot read ${label}: ${file} is missing. Run \`npm ci\` before this check.`);
     return null;
   }
   try {
-    // Tolerate a UTF-8 BOM: Windows editors add one and JSON.parse rejects it.
-    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return parseJsonStrict(readFileSync(file, 'utf8'), label);
   } catch (error) {
     fail(`cannot read ${label}: ${file} is not valid JSON (${error.message}).`);
     return null;
   }
 }
 
-function installedVersion(name) {
+function readInstalledVersion(name) {
   const file = join(nodeModules, name, 'package.json');
   if (!existsSync(file)) {
-    return null;
+    return { present: false, version: null };
   }
   try {
-    return JSON.parse(readFileSync(file, 'utf8')).version ?? null;
-  } catch {
-    return null;
+    const pkg = parseJsonStrict(readFileSync(file, 'utf8'), `node_modules/${name}/package.json`);
+    return {
+      present: true,
+      version: isPlainObject(pkg) && typeof pkg.version === 'string' ? pkg.version : null,
+    };
+  } catch (error) {
+    fail(`cannot read installed package metadata for "${name}": ${error.message}`);
+    return { present: true, version: null };
   }
+}
+
+const ALLOWED_TOP_LEVEL = new Set([
+  'description',
+  'expo',
+  'sdkVersion',
+  'source',
+  'packages',
+  'notInSdkMatrix',
+]);
+const REQUIRED_TOP_LEVEL = ['expo', 'sdkVersion', 'packages', 'notInSdkMatrix'];
+const ALLOWED_EXCLUSION_KEYS = new Set(['range', 'reason']);
+
+function validatePackageJsonShape(pkgJson) {
+  if (!isPlainObject(pkgJson)) {
+    fail('package.json must be a JSON object.');
+    return false;
+  }
+  let ok = true;
+  for (const field of ['dependencies', 'devDependencies']) {
+    const map = pkgJson[field];
+    if (map === undefined) {
+      continue;
+    }
+    if (!isPlainObject(map)) {
+      fail(`package.json "${field}" must be an object of package name to range.`);
+      ok = false;
+      continue;
+    }
+    for (const [name, range] of Object.entries(map)) {
+      if (typeof range !== 'string' || range.trim().length === 0) {
+        fail(`package.json "${field}.${name}" must be a non-empty string.`);
+        ok = false;
+      }
+    }
+  }
+  return ok;
+}
+
+function validateMatrixShape(matrix) {
+  if (!isPlainObject(matrix)) {
+    fail('installed expo/bundledNativeModules.json must be a JSON object of package name to version range.');
+    return false;
+  }
+  let ok = true;
+  for (const [name, range] of Object.entries(matrix)) {
+    if (name.length === 0) {
+      fail('installed expo/bundledNativeModules.json contains an empty package name.');
+      ok = false;
+      continue;
+    }
+    if (typeof range !== 'string' || range.trim().length === 0) {
+      fail(`installed expo/bundledNativeModules.json["${name}"] must be a non-empty version-range string.`);
+      ok = false;
+      continue;
+    }
+    if (semver.validRange(range) === null) {
+      fail(`installed expo/bundledNativeModules.json["${name}"] has an invalid version range "${range}".`);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+function validateBaselineShape(baseline, matrix) {
+  if (!isPlainObject(baseline)) {
+    fail('baseline is invalid: expected a JSON object.');
+    return false;
+  }
+
+  let ok = true;
+  for (const key of Object.keys(baseline)) {
+    if (!ALLOWED_TOP_LEVEL.has(key)) {
+      fail(`baseline is invalid: unexpected top-level property "${key}".`);
+      ok = false;
+    }
+  }
+  for (const key of REQUIRED_TOP_LEVEL) {
+    if (!hasOwn(baseline, key)) {
+      fail(`baseline is invalid: missing required property "${key}".`);
+      ok = false;
+    }
+  }
+  if (typeof baseline.expo !== 'string' || semver.valid(baseline.expo) === null) {
+    fail('baseline is invalid: `expo` must be an exact version string.');
+    ok = false;
+  }
+  if (typeof baseline.sdkVersion !== 'string' || !/^\d+\.0\.0$/.test(baseline.sdkVersion)) {
+    fail('baseline is invalid: `sdkVersion` must look like "58.0.0".');
+    ok = false;
+  }
+  if (!isPlainObject(baseline.packages)) {
+    fail('baseline is invalid: `packages` must be an object of package name to SDK range.');
+    ok = false;
+  }
+  if (!isPlainObject(baseline.notInSdkMatrix)) {
+    fail('baseline is invalid: `notInSdkMatrix` must be an object.');
+    ok = false;
+  }
+  if (!ok) {
+    return false;
+  }
+
+  for (const [name, range] of Object.entries(baseline.packages)) {
+    if (name.length === 0) {
+      fail('baseline is invalid: `packages` contains an empty package name.');
+      ok = false;
+      continue;
+    }
+    if (typeof range !== 'string' || range.trim().length === 0) {
+      fail(`baseline is invalid: packages["${name}"] must be a non-empty SDK range string.`);
+      ok = false;
+      continue;
+    }
+    if (semver.validRange(range) === null) {
+      fail(`baseline is invalid: packages["${name}"] has an invalid range "${range}".`);
+      ok = false;
+    }
+  }
+
+  for (const [name, entry] of Object.entries(baseline.notInSdkMatrix)) {
+    if (name.length === 0) {
+      fail('baseline is invalid: `notInSdkMatrix` contains an empty package name.');
+      ok = false;
+      continue;
+    }
+    if (!isPlainObject(entry)) {
+      fail(`baseline is invalid: notInSdkMatrix["${name}"] must be an object.`);
+      ok = false;
+      continue;
+    }
+    for (const key of Object.keys(entry)) {
+      if (!ALLOWED_EXCLUSION_KEYS.has(key)) {
+        fail(`baseline is invalid: notInSdkMatrix["${name}"] has unexpected property "${key}".`);
+        ok = false;
+      }
+    }
+    if (typeof entry.range !== 'string' || entry.range.trim().length === 0) {
+      fail(`baseline is invalid: notInSdkMatrix["${name}"].range must be a non-empty string.`);
+      ok = false;
+    }
+    const reasonError = validateExclusionReason(entry.reason);
+    if (reasonError) {
+      fail(`baseline is invalid: notInSdkMatrix["${name}"].reason ${reasonError}.`);
+      ok = false;
+    }
+
+    // Fail closed: a package that exists in the installed SDK matrix has an
+    // upstream compatibility contract and must be validated against it. Moving
+    // it to notInSdkMatrix would bypass the subset and installed-version checks.
+    if (hasOwn(matrix, name)) {
+      fail(
+        `"${name}" is present in the installed Expo SDK matrix (${matrix[name]}) and cannot be classified as notInSdkMatrix.\n` +
+          '    Remove the exclusion so the SDK range is enforced.',
+      );
+      ok = false;
+    }
+
+    // The two sections must be disjoint.
+    if (hasOwn(baseline.packages, name)) {
+      fail(`"${name}" is classified in both packages and notInSdkMatrix; the sections must be disjoint.`);
+      ok = false;
+    }
+  }
+
+  return ok;
 }
 
 const baseline = readJson(baselinePath, 'compatibility baseline');
@@ -70,30 +255,30 @@ const pkgJson = readJson(pkgJsonPath, 'package.json');
 const expoPkg = readJson(expoPkgPath, 'installed expo package.json');
 const matrix = readJson(matrixPath, 'installed expo/bundledNativeModules.json');
 
-// Guard the baseline's own shape before trusting any of its content.
-if (baseline) {
-  if (typeof baseline.expo !== 'string' || !semver.valid(baseline.expo)) {
-    fail('baseline is invalid: `expo` must be an exact version string.');
+let matrixOk = false;
+let baselineOk = false;
+
+if (failures.length === 0) {
+  const pkgOk = validatePackageJsonShape(pkgJson);
+  if (!isPlainObject(expoPkg)) {
+    fail('installed expo package.json must be a JSON object.');
   }
-  if (typeof baseline.sdkVersion !== 'string' || !/^\d+\.0\.0$/.test(baseline.sdkVersion)) {
-    fail('baseline is invalid: `sdkVersion` must look like "58.0.0".');
-  }
-  if (typeof baseline.packages !== 'object' || baseline.packages === null || Array.isArray(baseline.packages)) {
-    fail('baseline is invalid: `packages` must be an object of package name to SDK range.');
-  }
-  if (
-    typeof baseline.notInSdkMatrix !== 'object' ||
-    baseline.notInSdkMatrix === null ||
-    Array.isArray(baseline.notInSdkMatrix)
-  ) {
-    fail('baseline is invalid: `notInSdkMatrix` must be an object.');
+  matrixOk = validateMatrixShape(matrix);
+  baselineOk = validateBaselineShape(baseline, matrixOk ? matrix : {});
+  if (!pkgOk || !matrixOk || !baselineOk) {
+    baselineOk = false;
   }
 }
 
-if (failures.length === 0) {
+if (failures.length === 0 && matrixOk && baselineOk) {
+  const declared = {
+    ...(pkgJson.dependencies || {}),
+    ...(pkgJson.devDependencies || {}),
+  };
+
   // 1. Installed expo must be exactly what the baseline was generated from.
-  const expoVersion = expoPkg?.version;
-  if (!expoVersion || !semver.valid(expoVersion)) {
+  const expoVersion = expoPkg.version;
+  if (typeof expoVersion !== 'string' || semver.valid(expoVersion) === null) {
     fail(`cannot determine the installed expo version from ${expoPkgPath}.`);
   } else if (expoVersion !== baseline.expo) {
     fail(
@@ -110,39 +295,32 @@ if (failures.length === 0) {
   }
 
   // 2. Installed SDK metadata must still match the committed ranges.
-  if (matrix) {
-    for (const [name, range] of Object.entries(baseline.packages)) {
-      const live = matrix[name];
-      if (live === undefined) {
-        fail(
-          `SDK metadata drift: "${name}" is in the baseline but no longer in the installed expo matrix.\n` +
-            '    Run `npm run expo:baseline:generate` and review the diff.',
-        );
-      } else if (live !== range) {
-        fail(
-          `SDK metadata drift: "${name}" baseline range ${range} but installed matrix says ${live}.\n` +
-            '    Run `npm run expo:baseline:generate` and review the diff.',
-        );
-      }
+  for (const [name, range] of Object.entries(baseline.packages)) {
+    const live = hasOwn(matrix, name) ? matrix[name] : undefined;
+    if (live === undefined) {
+      fail(
+        `SDK metadata drift: "${name}" is in the baseline but no longer in the installed expo matrix.\n` +
+          '    Run `npm run expo:baseline:generate` and review the diff.',
+      );
+    } else if (live !== range) {
+      fail(
+        `SDK metadata drift: "${name}" baseline range ${range} but installed matrix says ${live}.\n` +
+          '    Run `npm run expo:baseline:generate` and review the diff.',
+      );
     }
-    for (const name of Object.keys(baseline.packages)) {
-      const declaredRange = { ...(pkgJson?.dependencies || {}), ...(pkgJson?.devDependencies || {}) }[name];
-      if (declaredRange === undefined) {
-        notes.push(`baseline lists "${name}" but package.json no longer declares it; regenerate the baseline.`);
-        fail(`stale baseline entry: "${name}" is no longer a declared dependency.`);
-      }
+  }
+  for (const name of Object.keys(baseline.packages)) {
+    const declaredRange = declared[name];
+    if (declaredRange === undefined) {
+      notes.push(`baseline lists "${name}" but package.json no longer declares it; regenerate the baseline.`);
+      fail(`stale baseline entry: "${name}" is no longer a declared dependency.`);
     }
   }
 
-  const declared = {
-    ...(pkgJson?.dependencies || {}),
-    ...(pkgJson?.devDependencies || {}),
-  };
-
   // 3. Every declared package must be covered, one way or the other.
   for (const name of Object.keys(declared).sort()) {
-    const inMatrix = Object.prototype.hasOwnProperty.call(baseline.packages, name);
-    const inExplicit = Object.prototype.hasOwnProperty.call(baseline.notInSdkMatrix, name);
+    const inMatrix = hasOwn(baseline.packages, name);
+    const inExplicit = hasOwn(baseline.notInSdkMatrix, name);
     if (!inMatrix && !inExplicit) {
       fail(
         `"${name}" is declared in package.json but the baseline does not cover it.\n` +
@@ -158,12 +336,8 @@ if (failures.length === 0) {
       continue; // already reported as a stale baseline entry above
     }
 
-    if (!semver.validRange(declaredRange)) {
+    if (semver.validRange(declaredRange) === null) {
       fail(`"${name}": package.json range "${declaredRange}" is not a valid semver range.`);
-      continue;
-    }
-    if (!semver.validRange(sdkRange)) {
-      fail(`"${name}": baseline range "${sdkRange}" is not a valid semver range.`);
       continue;
     }
     if (!semver.subset(declaredRange, sdkRange)) {
@@ -173,15 +347,22 @@ if (failures.length === 0) {
       );
     }
 
-    const installed = installedVersion(name);
-    if (installed === null) {
+    const installed = readInstalledVersion(name);
+    if (!installed.present) {
       fail(`"${name}": declared in package.json but not installed in node_modules (missing required package).`);
       continue;
     }
-    if (!semver.satisfies(installed, sdkRange)) {
-      fail(`"${name}": installed ${installed} does not satisfy the SDK range ${sdkRange}.`);
-    } else if (!semver.satisfies(installed, declaredRange)) {
-      fail(`"${name}": installed ${installed} does not satisfy the declared range ${declaredRange}.`);
+    if (installed.version === null || semver.valid(installed.version) === null) {
+      fail(
+        `"${name}": installed node_modules/${name}/package.json has an invalid version "${installed.version}".\n` +
+          '    Compatibility cannot be established from unverifiable package metadata.',
+      );
+      continue;
+    }
+    if (!semver.satisfies(installed.version, sdkRange)) {
+      fail(`"${name}": installed ${installed.version} does not satisfy the SDK range ${sdkRange}.`);
+    } else if (!semver.satisfies(installed.version, declaredRange)) {
+      fail(`"${name}": installed ${installed.version} does not satisfy the declared range ${declaredRange}.`);
     }
   }
 
@@ -192,10 +373,6 @@ if (failures.length === 0) {
       fail(`stale baseline entry: "${name}" is recorded in notInSdkMatrix but is no longer declared.`);
       continue;
     }
-    if (!entry || typeof entry.range !== 'string') {
-      fail(`baseline is invalid: notInSdkMatrix["${name}"].range must be a string.`);
-      continue;
-    }
     if (entry.range !== declaredRange) {
       fail(
         `"${name}": package.json declares ${declaredRange} but the baseline records ${entry.range}.\n` +
@@ -203,9 +380,9 @@ if (failures.length === 0) {
       );
     }
 
-    // Fail closed: a package outside the SDK matrix has no upstream range to fall
-    // back on, so a specification this checker cannot evaluate (file:, git+,
-    // workspace:, a URL, a tag) must never be treated as verified.
+    // Fail closed: a package outside the SDK matrix has no upstream range to
+    // fall back on, so a specification this checker cannot evaluate (file:,
+    // git+, workspace:, a URL, a tag) must never be treated as verified.
     const rangeIsSemver = semver.validRange(declaredRange) !== null;
     if (!rangeIsSemver) {
       fail(
@@ -217,23 +394,23 @@ if (failures.length === 0) {
       );
     }
 
-    const installed = installedVersion(name);
-    if (installed === null) {
+    const installed = readInstalledVersion(name);
+    if (!installed.present) {
       fail(`"${name}": declared in package.json but not installed in node_modules (missing required package).`);
-    } else if (!semver.valid(installed)) {
+    } else if (installed.version === null || semver.valid(installed.version) === null) {
       fail(
-        `"${name}": installed node_modules/${name}/package.json has an invalid version "${installed}".\n` +
+        `"${name}": installed node_modules/${name}/package.json has an invalid version "${installed.version}".\n` +
           '    Compatibility cannot be established from unverifiable package metadata.',
       );
-    } else if (rangeIsSemver && !semver.satisfies(installed, declaredRange)) {
-      fail(`"${name}": installed ${installed} does not satisfy the declared range ${declaredRange}.`);
+    } else if (rangeIsSemver && !semver.satisfies(installed.version, declaredRange)) {
+      fail(`"${name}": installed ${installed.version} does not satisfy the declared range ${declaredRange}.`);
     }
     notes.push(`"${name}" is outside the SDK matrix and explicitly handled (${entry.range}).`);
   }
 }
 
 const checkedCount =
-  baseline && baseline.packages && typeof baseline.packages === 'object' ? Object.keys(baseline.packages).length : 0;
+  isPlainObject(baseline) && isPlainObject(baseline.packages) ? Object.keys(baseline.packages).length : 0;
 
 if (failures.length > 0) {
   console.error('\nFAILED: Expo SDK compatibility check\n');

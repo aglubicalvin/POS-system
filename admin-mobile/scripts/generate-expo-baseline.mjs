@@ -14,33 +14,29 @@
  *
  * It refuses to run when CI is set, and it never fetches remote metadata.
  * Source of truth: node_modules/expo/bundledNativeModules.json
+ *
+ * A declared package that the SDK does not version must have an approved
+ * explanation in scripts/expo-compat-rules.mjs. The generator fails rather than
+ * inventing a generic reason, so a new dependency cannot quietly become an
+ * exclusion.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import semver from 'semver';
+
+import {
+  NOT_IN_SDK_MATRIX_REASONS,
+  isPlainObject,
+  parseJsonStrict,
+  validateExclusionReason,
+} from './expo-compat-rules.mjs';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const expoPkgPath = join(projectRoot, 'node_modules', 'expo', 'package.json');
 const matrixPath = join(projectRoot, 'node_modules', 'expo', 'bundledNativeModules.json');
 const pkgJsonPath = join(projectRoot, 'package.json');
 const baselinePath = join(projectRoot, 'expo-compat-baseline.json');
-
-/**
- * Packages that are declared in package.json but that the Expo SDK does not
- * version. Recording them keeps the baseline honest: an unlisted package cannot
- * quietly escape compatibility review.
- */
-const NOT_IN_SDK_MATRIX_REASONS = {
-  expo:
-    'The Expo SDK package itself. Its installed version is the anchor of this baseline (the `expo` field above), so it is not a matrix entry.',
-  '@expo/log-box':
-    'Expo Metro/LogBox runtime helper. Published outside the SDK native-module matrix; pinned to an exact version here.',
-  '@supabase/supabase-js': 'Backend client library. Not an Expo module, not versioned by the Expo SDK.',
-  semver: 'Build-time tooling used by scripts/check-expo-compat.mjs. Not shipped to the app bundle.',
-  typescript: 'Compiler tooling. Not versioned by the Expo SDK.',
-  vitest: 'Unit-test runner. Not versioned by the Expo SDK.',
-  '@types/react': 'Type declarations for React. Follows the React version pinned by the Expo SDK.',
-};
 
 function fail(message) {
   console.error(`\nERROR: expo-baseline: ${message}\n`);
@@ -64,14 +60,33 @@ for (const [label, file] of [
   }
 }
 
-const expoPkg = JSON.parse(readFileSync(expoPkgPath, 'utf8').replace(/^\uFEFF/, ''));
-const matrix = JSON.parse(readFileSync(matrixPath, 'utf8').replace(/^\uFEFF/, ''));
-const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8').replace(/^\uFEFF/, ''));
+let expoPkg;
+let matrix;
+let pkgJson;
+try {
+  expoPkg = parseJsonStrict(readFileSync(expoPkgPath, 'utf8'), 'installed expo package.json');
+  matrix = parseJsonStrict(readFileSync(matrixPath, 'utf8'), 'installed expo/bundledNativeModules.json');
+  pkgJson = parseJsonStrict(readFileSync(pkgJsonPath, 'utf8'), 'project package.json');
+} catch (error) {
+  fail(error.message);
+}
 
-if (typeof matrix !== 'object' || matrix === null || Array.isArray(matrix)) {
+if (!isPlainObject(matrix)) {
   fail(`unexpected contents in ${matrixPath}; expected an object of package name to version range.`);
 }
-if (typeof expoPkg.version !== 'string') {
+for (const [name, range] of Object.entries(matrix)) {
+  if (name.length === 0) {
+    fail(`unexpected empty package name in ${matrixPath}.`);
+  }
+  if (typeof range !== 'string' || range.trim().length === 0) {
+    fail(`unexpected range for "${name}" in ${matrixPath}; expected a non-empty string.`);
+  }
+  if (semver.validRange(range) === null) {
+    fail(`unexpected range "${range}" for "${name}" in ${matrixPath}.`);
+  }
+}
+
+if (!isPlainObject(expoPkg) || typeof expoPkg.version !== 'string') {
   fail(`cannot determine the installed expo version from ${expoPkgPath}.`);
 }
 
@@ -80,14 +95,25 @@ if (!Number.isInteger(sdkMajor) || sdkMajor <= 0) {
   fail(`cannot derive an SDK major version from expo@${expoPkg.version}.`);
 }
 
+if (!isPlainObject(pkgJson)) {
+  fail(`unexpected contents in ${pkgJsonPath}; expected a JSON object.`);
+}
+
 const declared = {
   ...(pkgJson.dependencies || {}),
   ...(pkgJson.devDependencies || {}),
 };
 
+for (const [name, range] of Object.entries(declared)) {
+  if (typeof range !== 'string' || range.trim().length === 0) {
+    fail(`package.json dependency "${name}" must be a non-empty string.`);
+  }
+}
+
 const packages = {};
 const notInSdkMatrix = {};
 const unknownReason = [];
+const invalidReason = [];
 
 for (const name of Object.keys(declared).sort()) {
   const declaredRange = declared[name];
@@ -95,22 +121,28 @@ for (const name of Object.keys(declared).sort()) {
     packages[name] = matrix[name];
     continue;
   }
+
   const reason = NOT_IN_SDK_MATRIX_REASONS[name];
-  if (!reason) {
+  if (typeof reason !== 'string') {
     unknownReason.push(name);
+    continue;
   }
-  notInSdkMatrix[name] = {
-    range: declaredRange,
-    reason: reason ?? 'Not versioned by the Expo SDK native-module matrix.',
-  };
+  const reasonError = validateExclusionReason(reason);
+  if (reasonError) {
+    invalidReason.push(`${name}: ${reasonError}`);
+    continue;
+  }
+  notInSdkMatrix[name] = { range: declaredRange, reason };
 }
 
 if (unknownReason.length > 0) {
-  console.warn(
-    `\nWARNING: no explicit reason recorded for: ${unknownReason.join(', ')}\n` +
-      '  Add an entry to NOT_IN_SDK_MATRIX_REASONS in scripts/generate-expo-baseline.mjs so the\n' +
-      '  baseline documents why the package is outside the SDK matrix.\n',
+  fail(
+    `no approved explanation for: ${unknownReason.join(', ')}.\n` +
+      '  Add an entry to NOT_IN_SDK_MATRIX_REASONS in scripts/expo-compat-rules.mjs, then re-run.',
   );
+}
+if (invalidReason.length > 0) {
+  fail(`invalid approved explanation(s): ${invalidReason.join('; ')}.`);
 }
 
 const baseline = {
