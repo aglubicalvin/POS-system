@@ -22,6 +22,7 @@ const RULES = 'expo-compat-rules.mjs';
 const realBaselineText = readFileSync(join(adminMobileRoot, 'expo-compat-baseline.json'), 'utf8').replace(/\r\n/g, '\n');
 const realPackageText = readFileSync(join(adminMobileRoot, 'package.json'), 'utf8').replace(/\r\n/g, '\n');
 const realMatrixText = readFileSync(join(adminMobileRoot, 'node_modules', 'expo', 'bundledNativeModules.json'), 'utf8');
+const realLockText = readFileSync(join(adminMobileRoot, 'package-lock.json'), 'utf8').replace(/\r\n/g, '\n');
 const realRulesText = existsSync(join(scriptsDir, RULES)) ? readFileSync(join(scriptsDir, RULES), 'utf8') : null;
 const realPackage = JSON.parse(realPackageText) as {
   dependencies?: Record<string, string>;
@@ -60,6 +61,8 @@ function createCase(inputs: CaseInputs = {}): string {
   }
   writeFileSync(join(root, 'package.json'), inputs.packageJson ?? realPackageText, 'utf8');
   writeFileSync(join(root, 'expo-compat-baseline.json'), inputs.baseline ?? realBaselineText, 'utf8');
+  // The scripts also verify the installed tree recorded in package-lock.json.
+  writeFileSync(join(root, 'package-lock.json'), realLockText, 'utf8');
 
   const nodeModules = join(root, 'node_modules');
   for (const name of Object.keys(declared)) {

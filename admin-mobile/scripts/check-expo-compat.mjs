@@ -13,8 +13,11 @@
  *   2. The installed expo version matches the baseline anchor.
  *   3. The installed SDK matrix is a valid object of package name to range, and
  *      still matches the committed ranges.
- *   4. Every declared package is either covered by the matrix or explicitly
- *      recorded as "not versioned by the SDK" with a specific reason.
+ *   4. Every declared package, in ANY dependency section (dependencies,
+ *      devDependencies, optionalDependencies, peerDependencies), is either
+ *      covered by the matrix or explicitly recorded as "not versioned by the
+ *      SDK" with the approved reason from scripts/expo-compat-rules.mjs. A
+ *      package declared in two sections with different specifications fails.
  *   5. A package that exists in the installed SDK matrix can never be moved to
  *      notInSdkMatrix: exclusions are cross-checked against the live matrix, so
  *      reclassification cannot bypass version validation.
@@ -22,6 +25,12 @@
  *      an install could pick stays inside the SDK contract.
  *   7. Installed versions satisfy both the declared range and the matrix range;
  *      a declared-but-uninstalled package is reported as missing.
+ *   8. npm "overrides" and yarn "resolutions" that target an SDK-matrix
+ *      package stay inside the SDK range.
+ *   9. Every SDK-matrix package recorded in package-lock.json (at any depth,
+ *      including transitive and aliased entries) satisfies the SDK range.
+ *  10. Packages outside the matrix (including expo itself) declare a bounded
+ *      range, and expo stays inside the SDK major recorded in the baseline.
  *
  * Exit codes: 0 = compatible, 1 = incompatible or unverifiable.
  */
@@ -31,14 +40,21 @@ import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 
 import {
+  approvedReasonProblem,
+  collectDeclaredDependencies,
+  collectLockfileMatrixPackages,
+  collectOverrides,
+  excludedRangeProblem,
   isPlainObject,
   parseJsonStrict,
+  validateAgainstMatrix,
   validateExclusionReason,
 } from './expo-compat-rules.mjs';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const baselinePath = join(projectRoot, 'expo-compat-baseline.json');
 const pkgJsonPath = join(projectRoot, 'package.json');
+const lockPath = join(projectRoot, 'package-lock.json');
 const nodeModules = join(projectRoot, 'node_modules');
 const expoPkgPath = join(nodeModules, 'expo', 'package.json');
 const matrixPath = join(nodeModules, 'expo', 'bundledNativeModules.json');
@@ -94,32 +110,6 @@ const ALLOWED_TOP_LEVEL = new Set([
 ]);
 const REQUIRED_TOP_LEVEL = ['expo', 'sdkVersion', 'packages', 'notInSdkMatrix'];
 const ALLOWED_EXCLUSION_KEYS = new Set(['range', 'reason']);
-
-function validatePackageJsonShape(pkgJson) {
-  if (!isPlainObject(pkgJson)) {
-    fail('package.json must be a JSON object.');
-    return false;
-  }
-  let ok = true;
-  for (const field of ['dependencies', 'devDependencies']) {
-    const map = pkgJson[field];
-    if (map === undefined) {
-      continue;
-    }
-    if (!isPlainObject(map)) {
-      fail(`package.json "${field}" must be an object of package name to range.`);
-      ok = false;
-      continue;
-    }
-    for (const [name, range] of Object.entries(map)) {
-      if (typeof range !== 'string' || range.trim().length === 0) {
-        fail(`package.json "${field}.${name}" must be a non-empty string.`);
-        ok = false;
-      }
-    }
-  }
-  return ok;
-}
 
 function validateMatrixShape(matrix) {
   if (!isPlainObject(matrix)) {
@@ -227,6 +217,13 @@ function validateBaselineShape(baseline, matrix) {
     if (reasonError) {
       fail(`baseline is invalid: notInSdkMatrix["${name}"].reason ${reasonError}.`);
       ok = false;
+    } else {
+      // Same contract as the generator. Not structural: later checks still run,
+      // so every problem is reported in one pass.
+      const approvalError = approvedReasonProblem(name, entry.reason);
+      if (approvalError) {
+        fail(`baseline is invalid: notInSdkMatrix["${name}"].reason ${approvalError}.`);
+      }
     }
 
     // Fail closed: a package that exists in the installed SDK matrix has an
@@ -255,26 +252,56 @@ const pkgJson = readJson(pkgJsonPath, 'package.json');
 const expoPkg = readJson(expoPkgPath, 'installed expo package.json');
 const matrix = readJson(matrixPath, 'installed expo/bundledNativeModules.json');
 
-let matrixOk = false;
-let baselineOk = false;
+const lockJson = readJson(lockPath, 'package-lock.json');
+
+let inputsOk = false;
+let declaredInfo = null;
+let overrideEntries = [];
+let lockEntries = [];
 
 if (failures.length === 0) {
-  const pkgOk = validatePackageJsonShape(pkgJson);
-  if (!isPlainObject(expoPkg)) {
+  // Structural validation. Every problem is reported; the version checks below
+  // run only when the inputs are structurally sound.
+  const collected = collectDeclaredDependencies(pkgJson);
+  const overrides = collectOverrides(pkgJson);
+  for (const problem of [...collected.problems, ...overrides.problems]) {
+    fail(problem);
+  }
+  const pkgOk = collected.problems.length === 0 && overrides.problems.length === 0;
+  const expoOk = isPlainObject(expoPkg);
+  if (!expoOk) {
     fail('installed expo package.json must be a JSON object.');
   }
-  matrixOk = validateMatrixShape(matrix);
-  baselineOk = validateBaselineShape(baseline, matrixOk ? matrix : {});
-  if (!pkgOk || !matrixOk || !baselineOk) {
-    baselineOk = false;
+  const matrixOk = validateMatrixShape(matrix);
+  const baselineOk = validateBaselineShape(baseline, matrixOk ? matrix : {});
+  const lock = collectLockfileMatrixPackages(lockJson, matrixOk ? matrix : {});
+  for (const problem of lock.problems) {
+    fail(problem);
   }
+  inputsOk = pkgOk && expoOk && matrixOk && baselineOk && lock.problems.length === 0;
+  declaredInfo = collected.declared;
+  overrideEntries = overrides.entries;
+  lockEntries = lock.entries;
 }
 
-if (failures.length === 0 && matrixOk && baselineOk) {
-  const declared = {
-    ...(pkgJson.dependencies || {}),
-    ...(pkgJson.devDependencies || {}),
-  };
+if (inputsOk) {
+  // name -> specification, across every dependency section.
+  const declared = Object.create(null);
+  for (const [name, entry] of Object.entries(declaredInfo)) {
+    declared[name] = entry.spec;
+  }
+
+  // Declared packages (all sections), overrides/resolutions and the installed
+  // tree recorded in package-lock.json, validated against the SDK matrix.
+  for (const problem of validateAgainstMatrix({
+    declared: declaredInfo,
+    overrides: overrideEntries,
+    lockEntries,
+    matrix,
+    semver,
+  })) {
+    fail(problem);
+  }
 
   // 1. Installed expo must be exactly what the baseline was generated from.
   const expoVersion = expoPkg.version;
@@ -337,15 +364,10 @@ if (failures.length === 0 && matrixOk && baselineOk) {
     }
 
     if (semver.validRange(declaredRange) === null) {
-      fail(`"${name}": package.json range "${declaredRange}" is not a valid semver range.`);
-      continue;
+      continue; // reported by validateAgainstMatrix
     }
-    if (!semver.subset(declaredRange, sdkRange)) {
-      fail(
-        `"${name}": package.json declares ${declaredRange}, which is not contained in the SDK range ${sdkRange}.\n` +
-          '    An install inside the declared range could resolve outside the SDK contract.',
-      );
-    }
+    // The subset check against the SDK range is done by validateAgainstMatrix,
+    // which sees every dependency section.
 
     const installed = readInstalledVersion(name);
     if (!installed.present) {
@@ -384,7 +406,13 @@ if (failures.length === 0 && matrixOk && baselineOk) {
     // fall back on, so a specification this checker cannot evaluate (file:,
     // git+, workspace:, a URL, a tag) must never be treated as verified.
     const rangeIsSemver = semver.validRange(declaredRange) !== null;
-    if (!rangeIsSemver) {
+    if (rangeIsSemver) {
+      const sdkMajor = Number.parseInt(String(baseline.sdkVersion).split('.')[0], 10);
+      const boundError = excludedRangeProblem(name, declaredRange, sdkMajor, semver);
+      if (boundError) {
+        fail(boundError);
+      }
+    } else {
       fail(
         `"${name}": package.json declares "${declaredRange}", which is not a semver range.\n` +
           '    This package is outside the Expo SDK matrix, so there is no upstream range to\n' +
@@ -426,6 +454,7 @@ console.log(`  ${checkedCount} matrix packages satisfy the committed baseline an
 console.log(
   `  ${Object.keys(baseline.notInSdkMatrix).length} packages outside the SDK matrix are explicitly recorded.`,
 );
+console.log(`  ${lockEntries.length} SDK-matrix packages in package-lock.json satisfy the installed SDK matrix.`);
 if (process.env.VERBOSE === '1') {
   for (const note of notes) {
     console.log(`  - ${note}`);

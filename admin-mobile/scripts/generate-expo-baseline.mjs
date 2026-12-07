@@ -19,6 +19,14 @@
  * explanation in scripts/expo-compat-rules.mjs. The generator fails rather than
  * inventing a generic reason, so a new dependency cannot quietly become an
  * exclusion.
+ *
+ * It reads the same inputs as the checker through the shared helpers: every
+ * dependency section (dependencies, devDependencies, optionalDependencies,
+ * peerDependencies), npm overrides / yarn resolutions, and the SDK-matrix
+ * packages recorded in package-lock.json. It refuses to write a baseline when
+ * any of them conflicts with the installed SDK matrix, when a package is
+ * declared twice with different specifications, or when an excluded package
+ * has an unbounded range.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -27,8 +35,13 @@ import semver from 'semver';
 
 import {
   NOT_IN_SDK_MATRIX_REASONS,
+  collectDeclaredDependencies,
+  collectLockfileMatrixPackages,
+  collectOverrides,
+  excludedRangeProblem,
   isPlainObject,
   parseJsonStrict,
+  validateAgainstMatrix,
   validateExclusionReason,
 } from './expo-compat-rules.mjs';
 
@@ -36,11 +49,16 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const expoPkgPath = join(projectRoot, 'node_modules', 'expo', 'package.json');
 const matrixPath = join(projectRoot, 'node_modules', 'expo', 'bundledNativeModules.json');
 const pkgJsonPath = join(projectRoot, 'package.json');
+const lockPath = join(projectRoot, 'package-lock.json');
 const baselinePath = join(projectRoot, 'expo-compat-baseline.json');
 
 function fail(message) {
   console.error(`\nERROR: expo-baseline: ${message}\n`);
   process.exit(1);
+}
+
+function failAll(heading, problems) {
+  fail(`${heading}\n${problems.map((problem) => `  - ${problem}`).join('\n')}`);
 }
 
 if (process.env.CI === 'true' || process.env.CI === '1') {
@@ -54,6 +72,7 @@ for (const [label, file] of [
   ['installed expo package.json', expoPkgPath],
   ['installed expo/bundledNativeModules.json', matrixPath],
   ['project package.json', pkgJsonPath],
+  ['project package-lock.json', lockPath],
 ]) {
   if (!existsSync(file)) {
     fail(`cannot find ${label} at ${file}. Run \`npm ci\` first.`);
@@ -63,10 +82,12 @@ for (const [label, file] of [
 let expoPkg;
 let matrix;
 let pkgJson;
+let lockJson;
 try {
   expoPkg = parseJsonStrict(readFileSync(expoPkgPath, 'utf8'), 'installed expo package.json');
   matrix = parseJsonStrict(readFileSync(matrixPath, 'utf8'), 'installed expo/bundledNativeModules.json');
   pkgJson = parseJsonStrict(readFileSync(pkgJsonPath, 'utf8'), 'project package.json');
+  lockJson = parseJsonStrict(readFileSync(lockPath, 'utf8'), 'project package-lock.json');
 } catch (error) {
   fail(error.message);
 }
@@ -99,21 +120,35 @@ if (!isPlainObject(pkgJson)) {
   fail(`unexpected contents in ${pkgJsonPath}; expected a JSON object.`);
 }
 
-const declared = {
-  ...(pkgJson.dependencies || {}),
-  ...(pkgJson.devDependencies || {}),
-};
+// Same collection and matrix rules as the checker (scripts/expo-compat-rules.mjs).
+const collected = collectDeclaredDependencies(pkgJson);
+const overrides = collectOverrides(pkgJson);
+const lock = collectLockfileMatrixPackages(lockJson, matrix);
+const inputProblems = [...collected.problems, ...overrides.problems, ...lock.problems];
+if (inputProblems.length > 0) {
+  failAll('package.json / package-lock.json cannot be used to generate a baseline:', inputProblems);
+}
+const matrixProblems = validateAgainstMatrix({
+  declared: collected.declared,
+  overrides: overrides.entries,
+  lockEntries: lock.entries,
+  matrix,
+  semver,
+});
+if (matrixProblems.length > 0) {
+  failAll('dependencies conflict with the installed Expo SDK matrix; fix them before generating:', matrixProblems);
+}
 
-for (const [name, range] of Object.entries(declared)) {
-  if (typeof range !== 'string' || range.trim().length === 0) {
-    fail(`package.json dependency "${name}" must be a non-empty string.`);
-  }
+const declared = Object.create(null);
+for (const [name, entry] of Object.entries(collected.declared)) {
+  declared[name] = entry.spec;
 }
 
 const packages = {};
 const notInSdkMatrix = {};
 const unknownReason = [];
 const invalidReason = [];
+const unboundedRange = [];
 
 for (const name of Object.keys(declared).sort()) {
   const declaredRange = declared[name];
@@ -132,6 +167,11 @@ for (const name of Object.keys(declared).sort()) {
     invalidReason.push(`${name}: ${reasonError}`);
     continue;
   }
+  const rangeError = excludedRangeProblem(name, declaredRange, sdkMajor, semver);
+  if (rangeError) {
+    unboundedRange.push(rangeError);
+    continue;
+  }
   notInSdkMatrix[name] = { range: declaredRange, reason };
 }
 
@@ -143,6 +183,9 @@ if (unknownReason.length > 0) {
 }
 if (invalidReason.length > 0) {
   fail(`invalid approved explanation(s): ${invalidReason.join('; ')}.`);
+}
+if (unboundedRange.length > 0) {
+  failAll('packages outside the SDK matrix must declare a bounded range:', unboundedRange);
 }
 
 const baseline = {

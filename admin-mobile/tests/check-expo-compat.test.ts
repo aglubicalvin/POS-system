@@ -37,9 +37,17 @@ const DEFAULT_DECLARED: Record<string, string> = {
   typescript: '~6.0.3',
 };
 
+// The checker requires the exact approved explanation from
+// NOT_IN_SDK_MATRIX_REASONS (scripts/expo-compat-rules.mjs), as the generator does.
+const APPROVED_REASONS = {
+  expo: 'The Expo SDK package itself. Its installed version is the anchor of this baseline (the `expo` field above), so it is not a matrix entry.',
+  typescript: 'Compiler tooling. Not versioned by the Expo SDK.',
+  vitest: 'Unit-test runner. Not versioned by the Expo SDK.',
+} as const;
+
 const DEFAULT_EXCLUDED: Record<string, { range: string; reason: string }> = {
-  expo: { range: '~58.0.26', reason: 'The SDK package itself; its version is the baseline anchor.' },
-  typescript: { range: '~6.0.3', reason: 'Compiler tooling, not versioned by the Expo SDK.' },
+  expo: { range: '~58.0.26', reason: APPROVED_REASONS.expo },
+  typescript: { range: '~6.0.3', reason: APPROVED_REASONS.typescript },
 };
 
 const DEFAULT_INSTALLED: Installed = {
@@ -103,13 +111,17 @@ function createFixture(options: FixtureOptions): { root: string; script: string 
     }
   }
 
+  // package-lock.json records the same installed tree as node_modules.
+  const lockPackages: Record<string, unknown> = { '': { name: 'expo-compat-fixture', version: '1.0.0' } };
   for (const [name, version] of Object.entries(installed)) {
     if (version === null) {
       continue; // declared but deliberately not installed
     }
     mkdirSync(join(root, 'node_modules', name), { recursive: true });
     writeJson(join(root, 'node_modules', name, 'package.json'), { name, version });
+    lockPackages[`node_modules/${name}`] = { version };
   }
+  writeJson(join(root, 'package-lock.json'), { name: 'expo-compat-fixture', lockfileVersion: 3, packages: lockPackages });
 
   return { root, script: join(root, 'scripts', 'check-expo-compat.mjs') };
 }
@@ -514,8 +526,8 @@ describe('check-expo-compat: packages outside the SDK matrix', () => {
       packages: {},
       declared: { typescript: '~6.0.3', vitest: '^5.0.3' },
       excluded: {
-        typescript: { range: '~6.0.3', reason: 'Compiler tooling, not versioned by the SDK.' },
-        vitest: { range: '^5.0.3', reason: 'Unit-test runner, not versioned by the SDK.' },
+        typescript: { range: '~6.0.3', reason: APPROVED_REASONS.typescript },
+        vitest: { range: '^5.0.3', reason: APPROVED_REASONS.vitest },
       },
       installed: { typescript: '6.0.3', vitest: '5.0.5' },
     });
@@ -550,6 +562,11 @@ describe('generate-expo-baseline', () => {
     mkdirSync(join(root, 'node_modules', 'expo'), { recursive: true });
     writeJson(join(root, 'node_modules', 'expo', 'package.json'), { name: 'expo', version: '58.0.26' });
     writeJson(join(root, 'node_modules', 'expo', 'bundledNativeModules.json'), { 'expo-router': '~58.0.32' });
+    writeJson(join(root, 'package-lock.json'), {
+      name: 'expo-baseline-fixture',
+      lockfileVersion: 3,
+      packages: { '': { name: 'expo-baseline-fixture', version: '1.0.0' }, 'node_modules/expo-router': { version: '58.0.32' } },
+    });
     return { root, script: join(root, 'scripts', 'generate-expo-baseline.mjs') };
   }
 

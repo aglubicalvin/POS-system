@@ -99,9 +99,27 @@ What `npm run expo:compat` verifies (offline, no network):
   change silently underneath the repository.
 - The installed `expo/bundledNativeModules.json` still contains the committed
   ranges; drift there means the baseline must be regenerated.
-- Every package declared in `package.json` is either covered by the matrix or
-  recorded under `notInSdkMatrix` with a specific, non-generic reason. Missing,
-  empty, whitespace-only, too-short and generic reasons all fail.
+- Every package declared in `package.json`, in any dependency section
+  (`dependencies`, `devDependencies`, `optionalDependencies`,
+  `peerDependencies`), is either covered by the matrix or recorded under
+  `notInSdkMatrix` with the approved reason for that package from
+  `NOT_IN_SDK_MATRIX_REASONS` in `scripts/expo-compat-rules.mjs`, the same
+  list the generator uses. A reason that is missing, empty, too short, generic
+  (including case, whitespace and punctuation variants), a placeholder (TODO,
+  TBD, FIXME), or simply different from the approved text fails.
+- A package declared in more than one section with different specifications
+  fails, so no section can silently shadow another. `peerDependencies` ranges
+  of SDK-matrix packages are validated like `dependencies`.
+- npm `overrides` and yarn `resolutions` that target an SDK-matrix package
+  (including nested overrides, `name@range` selectors and `$name` references)
+  must stay inside the SDK range.
+- Every SDK-matrix package recorded in `package-lock.json` "packages", at any
+  depth, including packages that are only dependencies of other packages and
+  aliased entries, must satisfy the SDK range. A missing lockfile, or one
+  without a "packages" map, fails.
+- Packages outside the matrix, `expo` included, must declare a bounded range
+  (`*`, `x` and `>=1.0.0` fail), and `expo` must stay inside the SDK major
+  recorded in the baseline.
 - A package that exists in the installed SDK matrix can never be listed under
   `notInSdkMatrix`: exclusions are cross-checked against the live matrix, so
   reclassification cannot bypass the subset and installed-version checks.
@@ -133,7 +151,14 @@ options) and `expo-secure-store` (with `faceIDPermission: false`).
   `android:fullBackupContent="@xml/secure_store_backup_rules"` and
   `android:dataExtractionRules="@xml/secure_store_data_extraction_rules"` to the
   Android manifest, which excludes the `SecureStore` shared-pref from cloud
-  backup and device transfer. It does not add Android permissions.
+  backup and device transfer. The config plugin itself adds no Android
+  permissions, but the `expo-secure-store` library depends on
+  `androidx.biometric`, whose manifest declares `USE_BIOMETRIC` and
+  `USE_FINGERPRINT`; the Android manifest merge therefore still adds both
+  permissions to the app (this was already true on `main`). Whether to keep or
+  remove them is tracked in the follow-up issue linked from PR #5. `npx expo
+  config --type introspect` cannot show these permissions, because they are
+  merged in by the Gradle build.
 - Face ID is disabled for `expo-secure-store`: the app never uses
   biometric-protected storage (no `requireAuthentication`, no
   `expo-local-authentication`), so `faceIDPermission: false` stops the plugin
