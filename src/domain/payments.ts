@@ -13,7 +13,7 @@ import { enqueue } from './outbox.ts';
  * returns the current row instead of double-counting revenue.
  */
 
-export type PaymentMethod = 'cash' | 'mobile_money' | 'card' | 'credit';
+export type PaymentMethod = 'cash' | 'mobile_money' | 'card' | 'credit' | 'bank_transfer';
 export type PaymentStatus = 'pending' | 'confirmed' | 'failed';
 
 export interface PaymentRow {
@@ -48,6 +48,8 @@ export interface CreatePaymentInput {
   /** Provider/terminal idempotency key. Derived from sale+method when omitted. */
   idempotencyKey?: string;
   provider?: string;
+  /** Reference the customer or terminal gave (MoMo transaction id, card slip, bank ref). */
+  providerRef?: string;
 }
 
 export function createPayment(db: Db, input: CreatePaymentInput): PaymentRow {
@@ -69,7 +71,7 @@ export function createPayment(db: Db, input: CreatePaymentInput): PaymentRow {
       status: 'pending',
       idempotency_key: key,
       provider: input.provider ?? null,
-      provider_ref: null,
+      provider_ref: input.providerRef ?? null,
       failure_reason: null,
       reconciled_at: null,
       created_at: at,
@@ -80,13 +82,14 @@ export function createPayment(db: Db, input: CreatePaymentInput): PaymentRow {
       `INSERT INTO payments
          (payment_id, sale_id, method, amount, status, idempotency_key, provider,
           provider_ref, failure_reason, reconciled_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, NULL, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, NULL, NULL, ?, ?)`,
       row.payment_id,
       row.sale_id,
       row.method,
       row.amount,
       row.idempotency_key,
       row.provider,
+      row.provider_ref,
       at,
       at,
     );
@@ -106,7 +109,13 @@ export function listPayments(db: Db, saleId: string): PaymentRow[] {
   return all<PaymentRow>(db, 'SELECT * FROM payments WHERE sale_id = ? ORDER BY created_at', saleId);
 }
 
-function transition(db: Db, paymentId: string, to: PaymentStatus, patch: Partial<PaymentRow> = {}): PaymentRow {
+function transition(
+  db: Db,
+  paymentId: string,
+  to: PaymentStatus,
+  patch: Partial<PaymentRow> = {},
+  actorId: string | null = null,
+): PaymentRow {
   return transaction(db, () => {
     const payment = findPayment(db, paymentId);
     if (!payment) throw new PaymentError(`payment ${paymentId} not found`);
@@ -131,7 +140,7 @@ function transition(db: Db, paymentId: string, to: PaymentStatus, patch: Partial
       get<{ device_id: string }>(db, 'SELECT device_id FROM sales WHERE sale_id = ?', updated.sale_id)?.device_id ?? '';
     appendAudit(db, {
       deviceId,
-      actorId: null,
+      actorId,
       action: `payment.${to}`,
       entityType: 'payment',
       entityId: paymentId,
@@ -153,9 +162,9 @@ function transition(db: Db, paymentId: string, to: PaymentStatus, patch: Partial
   });
 }
 
-/** Cashier/terminal confirms funds received. Idempotent. */
-export function confirmPayment(db: Db, paymentId: string, providerRef?: string): PaymentRow {
-  return transition(db, paymentId, 'confirmed', { provider_ref: providerRef ?? null });
+/** Cashier/terminal confirms funds received. Idempotent. `actorId` is who confirmed it, when a person did. */
+export function confirmPayment(db: Db, paymentId: string, providerRef?: string, actorId: string | null = null): PaymentRow {
+  return transition(db, paymentId, 'confirmed', { provider_ref: providerRef ?? null }, actorId);
 }
 
 /** Provider or cashier marks the attempt failed. Idempotent. */

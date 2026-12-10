@@ -22,14 +22,15 @@ missed screen cannot grant a permission the domain refuses.
 | `shift.approve` (variance) | — | yes | yes |
 | `payment.reconcile` | — | yes | yes |
 | `report.view` | yes | yes | yes |
+| `report.sales` (till sales report) | — | yes | yes |
 | `user.manage`, `device.register` | — | register | yes |
 
 ## Thresholds
 
 | Rule | Value | Behaviour |
 | --- | --- | --- |
-| Cashier unaided discount ceiling | 5% (`CASHIER_MAX_DISCOUNT_BP`) | Enforced by `checkDiscount` |
-| Discount needing approval | above 20% (`MANAGER_APPROVAL_DISCOUNT_BP`) | Returns `needsApproval`, requires an `approvals` row |
+| Cashier discount needing approval | above 5% of the line (`CASHIER_MAX_DISCOUNT_BP`), compared in exact pesewas | `checkDiscount` returns `needsApproval`; the till asks for a manager PIN and logs the approval |
+| Cashier price change | any change | Needs a manager PIN and a reason; logged with old and new price |
 | Large stock adjustment | above 10 units (`LARGE_ADJUSTMENT_QTY`) | Requires `stock.adjust.large` or an approval |
 | Cash variance needing approval | above GHS 5.00 (`VARIANCE_APPROVAL_THRESHOLD`) | Shift cannot close without an approver |
 

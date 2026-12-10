@@ -22,6 +22,8 @@ export type Capability =
   | 'shift.approve'
   | 'payment.reconcile'
   | 'report.view'
+  /** The till's sales report: every cashier's sales and the money received. */
+  | 'report.sales'
   | 'user.manage'
   | 'device.register';
 
@@ -31,24 +33,21 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     'sale.create', 'sale.void', 'sale.refund', 'sale.discount', 'sale.discount.any',
     'price.override', 'stock.adjust', 'stock.disburse', 'grn.receive',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
-    'report.view', 'device.register',
+    'report.view', 'report.sales', 'device.register',
   ],
   admin: [
     'sale.create', 'sale.void', 'sale.refund', 'sale.discount', 'sale.discount.any',
     'price.override', 'stock.adjust', 'stock.adjust.large', 'stock.disburse', 'grn.receive',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
-    'report.view', 'user.manage', 'device.register',
+    'report.view', 'report.sales', 'user.manage', 'device.register',
   ],
 };
 
-/** A cashier may discount unaided up to this share of the line (5%). */
+/** A cashier may discount unaided up to this share of the line (5%); more needs a manager. */
 export const CASHIER_MAX_DISCOUNT_BP = 500;
 
 /** Above this quantity, an adjustment needs `stock.adjust.large` + approval. */
 export const LARGE_ADJUSTMENT_QTY = 10;
-
-/** A single discount beyond this share of the line always needs a manager. */
-export const MANAGER_APPROVAL_DISCOUNT_BP = 2000;
 
 export function capabilitiesFor(role: Role): readonly Capability[] {
   return MATRIX[role];
@@ -76,20 +75,21 @@ export interface DiscountCheck {
 }
 
 /**
- * Decide whether a role may apply a discount of `discountBp` basis points on a
- * line. Returns needsApproval rather than throwing so the UI can request a PIN.
+ * Decide whether a role may take `discount` minor units off a line whose gross
+ * is `gross`. Compared in exact integers, so 5.01% is never rounded to 5%.
+ * Returns needsApproval rather than throwing so the UI can ask for a manager PIN.
  */
-export function checkDiscount(role: Role, discountBp: number): DiscountCheck {
-  if (discountBp < 0 || discountBp > 10000) {
-    return { allowed: false, needsApproval: false, reason: 'discount rate must be between 0% and 100%' };
+export function checkDiscount(role: Role, discount: number, gross: number): DiscountCheck {
+  if (!Number.isInteger(discount) || discount < 0 || discount > gross) {
+    return { allowed: false, needsApproval: false, reason: 'discount must be whole pesewas between 0 and the line total' };
   }
-  if (discountBp === 0) return { allowed: true, needsApproval: false };
+  if (discount === 0) return { allowed: true, needsApproval: false };
   if (can(role, 'sale.discount.any')) return { allowed: true, needsApproval: false };
   if (!can(role, 'sale.discount')) {
     return { allowed: false, needsApproval: false, reason: `role '${role}' cannot discount` };
   }
-  if (discountBp > MANAGER_APPROVAL_DISCOUNT_BP) {
-    return { allowed: true, needsApproval: true, reason: 'discount exceeds the cashier limit' };
+  if (discount * 10000 > CASHIER_MAX_DISCOUNT_BP * gross) {
+    return { allowed: true, needsApproval: true, reason: 'a discount above 5% needs a manager' };
   }
   return { allowed: true, needsApproval: false };
 }

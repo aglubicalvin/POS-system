@@ -5,7 +5,7 @@ import { assertApproval } from './approvals.ts';
 import { applyRate, priceLine, sum, type Minor } from './money.ts';
 import { enqueue } from './outbox.ts';
 import { can, checkDiscount, PermissionError, type Role } from './permissions.ts';
-import { requireActiveProduct } from './products.ts';
+import { requireActiveProduct, type ProductRow } from './products.ts';
 import { nextReceiptNumber, type ReceiptNumber } from './receipt-number.ts';
 import { recordMovement } from './stock.ts';
 import { requireUser } from './users.ts';
@@ -25,6 +25,8 @@ export interface CheckoutLineInput {
   discount?: number;
   /** Approval id when the discount or override needs a manager. */
   approvalId?: string;
+  /** Why the price was overridden; recorded in the audit log. */
+  overrideReason?: string;
 }
 
 export interface CheckoutInput {
@@ -35,6 +37,39 @@ export interface CheckoutInput {
   currency?: string;
   lines: CheckoutLineInput[];
   at?: string;
+  /**
+   * Reject a sale that would take stock below zero. The till's own server sets
+   * this; replayed or synced sales leave it off, because a sale that already
+   * happened at another till must still be recorded.
+   */
+  rejectOversell?: boolean;
+  /** Approval ids by action, for any line that needs that approval and names none itself. */
+  approvalIds?: Partial<Record<ApprovalAction, string>>;
+}
+
+/** Approval actions a cart needs before it can be sold by this role. */
+export type ApprovalAction = 'price.override' | 'sale.discount.approval';
+
+export interface QuoteLine {
+  productId: string;
+  sku: string;
+  name: string;
+  quantity: number;
+  catalogPrice: number;
+  unitPrice: number;
+  discount: number;
+  tax: number;
+  lineTotal: number;
+}
+
+export interface Quote {
+  lines: QuoteLine[];
+  subtotal: number;
+  discountTotal: number;
+  taxTotal: number;
+  total: number;
+  /** Approvals this role needs before the cart can be sold. */
+  approvalsNeeded: ApprovalAction[];
 }
 
 export interface SaleRow {
@@ -86,6 +121,91 @@ export class CheckoutError extends Error {
   override name = 'CheckoutError';
 }
 
+interface PricedLine {
+  product: ProductRow;
+  unitPrice: number;
+  discount: number;
+  isOverride: boolean;
+  price: ReturnType<typeof priceLine>;
+  quantity: number;
+  needs: ApprovalAction[];
+}
+
+/**
+ * Validate and price every line for `role`, and work out which approvals the
+ * cart needs. Writes nothing, so a quote and a checkout price identically.
+ */
+function priceLines(db: Db, role: Role, lines: CheckoutLineInput[]): PricedLine[] {
+  return lines.map((line) => {
+    const product = requireActiveProduct(db, line.productId);
+    if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
+      throw new CheckoutError(`line for ${product.sku} has invalid quantity ${line.quantity}`);
+    }
+    const needs: ApprovalAction[] = [];
+
+    let isOverride = false;
+    let unitPrice = product.unit_price;
+    const override = line.overrideUnitPrice;
+    if (override !== undefined && override !== product.unit_price) {
+      if (!Number.isInteger(override) || override < 0) {
+        throw new CheckoutError(`override price for ${product.sku} must be a non-negative integer`);
+      }
+      if (!can(role, 'price.override')) needs.push('price.override');
+      isOverride = true;
+      unitPrice = override;
+    }
+
+    const gross = unitPrice * line.quantity;
+    const discount = line.discount ?? 0;
+    const decision = checkDiscount(role, discount, gross);
+    if (!decision.allowed) throw new PermissionError(decision.reason ?? 'discount not allowed');
+    if (decision.needsApproval) needs.push('sale.discount.approval');
+
+    const price = priceLine({ unitPrice, quantity: line.quantity, discount, taxRateBp: product.tax_rate_bp });
+    return { product, unitPrice, discount, isOverride, price, quantity: line.quantity, needs };
+  });
+}
+
+function assertStock(db: Db, priced: PricedLine[]): void {
+  const wanted = new Map<string, { sku: string; quantity: number }>();
+  for (const line of priced) {
+    const entry = wanted.get(line.product.product_id) ?? { sku: line.product.sku, quantity: 0 };
+    entry.quantity += line.quantity;
+    wanted.set(line.product.product_id, entry);
+  }
+  for (const [productId, { sku, quantity }] of wanted) {
+    const onHand =
+      get<{ quantity: number }>(db, 'SELECT quantity FROM stock_on_hand WHERE product_id = ?', productId)?.quantity ?? 0;
+    if (quantity > onHand) {
+      throw new CheckoutError(`not enough stock for ${sku}: ${quantity} requested, only ${Math.max(onHand, 0)} in stock`);
+    }
+  }
+}
+
+/** Price a cart for a user without saving anything. */
+export function quoteCheckout(db: Db, input: { cashierId: string; lines: CheckoutLineInput[] }): Quote {
+  const role: Role = requireUser(db, input.cashierId).role;
+  const priced = priceLines(db, role, input.lines);
+  return {
+    lines: priced.map((p) => ({
+      productId: p.product.product_id,
+      sku: p.product.sku,
+      name: p.product.name,
+      quantity: p.quantity,
+      catalogPrice: p.product.unit_price,
+      unitPrice: p.unitPrice,
+      discount: p.price.discount,
+      tax: p.price.tax,
+      lineTotal: p.price.total,
+    })),
+    subtotal: sum(priced.map((p) => p.price.net)),
+    discountTotal: sum(priced.map((p) => p.price.discount)),
+    taxTotal: sum(priced.map((p) => p.price.tax)),
+    total: sum(priced.map((p) => p.price.total)),
+    approvalsNeeded: [...new Set(priced.flatMap((p) => p.needs))],
+  };
+}
+
 export function checkout(db: Db, input: CheckoutInput): CheckoutResult {
   if (input.lines.length === 0) throw new CheckoutError('a sale must contain at least one line');
 
@@ -110,38 +230,16 @@ export function checkout(db: Db, input: CheckoutInput): CheckoutResult {
 
     // Price and validate every line first so a rejected line aborts the sale
     // before any row is written.
-    const priced = input.lines.map((line) => {
-      const product = requireActiveProduct(db, line.productId);
-      if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
-        throw new CheckoutError(`line for ${product.sku} has invalid quantity ${line.quantity}`);
-      }
-
-      let isOverride = false;
-      let unitPrice = product.unit_price;
-      const override = line.overrideUnitPrice;
-      if (override !== undefined && override !== product.unit_price) {
-        if (!Number.isInteger(override) || override < 0) {
-          throw new CheckoutError(`override price for ${product.sku} must be a non-negative integer`);
-        }
-        if (!can(role, 'price.override')) {
-          assertApproval(db, line.approvalId, 'price.override', input.deviceId);
-        }
-        isOverride = true;
-        unitPrice = override;
-      }
-
-      const gross = unitPrice * line.quantity;
-      const discount = line.discount ?? 0;
-      const discountBp = gross === 0 ? 0 : Math.round((discount * 10000) / gross);
-      const decision = checkDiscount(role, discountBp);
-      if (!decision.allowed) throw new PermissionError(decision.reason ?? 'discount not allowed');
-      if (decision.needsApproval) {
-        assertApproval(db, line.approvalId, 'sale.discount.approval', input.deviceId);
-      }
-
-      const price = priceLine({ unitPrice, quantity: line.quantity, discount, taxRateBp: product.tax_rate_bp });
-      return { product, unitPrice, discount, isOverride, price, quantity: line.quantity };
-    });
+    const priced = priceLines(db, role, input.lines);
+    const approvals = priced.map((line, index) =>
+      new Map(
+        line.needs.map((action) => [
+          action,
+          assertApproval(db, input.lines[index]!.approvalId ?? input.approvalIds?.[action], action, input.deviceId),
+        ]),
+      ),
+    );
+    if (input.rejectOversell) assertStock(db, priced);
 
     const subtotal = sum(priced.map((p) => p.price.net));
     const discountTotal = sum(priced.map((p) => p.price.discount));
@@ -227,6 +325,56 @@ export function checkout(db: Db, input: CheckoutInput): CheckoutResult {
         occurredAt: at,
       });
     }
+
+    // Every price override and every approved discount gets its own audit row:
+    // who sold it, who approved it, when, the product, old and new price, why.
+    priced.forEach((line, index) => {
+      const lineInput = input.lines[index]!;
+      if (line.isOverride) {
+        const approval = approvals[index]!.get('price.override');
+        appendAudit(db, {
+          deviceId: input.deviceId,
+          actorId: input.cashierId,
+          action: 'price.override',
+          entityType: 'sale',
+          entityId: saleId,
+          occurredAt: at,
+          details: {
+            at,
+            receiptNumber,
+            productId: line.product.product_id,
+            sku: line.product.sku,
+            oldPrice: line.product.unit_price,
+            newPrice: line.unitPrice,
+            approvedBy: approval?.approved_by ?? input.cashierId,
+            approvalId: approval?.approval_id ?? null,
+            reason: lineInput.overrideReason ?? approval?.reason ?? null,
+          },
+        });
+      }
+      const discountApproval = approvals[index]!.get('sale.discount.approval');
+      if (discountApproval) {
+        appendAudit(db, {
+          deviceId: input.deviceId,
+          actorId: input.cashierId,
+          action: 'sale.discount.approved',
+          entityType: 'sale',
+          entityId: saleId,
+          occurredAt: at,
+          details: {
+            at,
+            receiptNumber,
+            productId: line.product.product_id,
+            sku: line.product.sku,
+            gross: line.unitPrice * line.quantity,
+            discount: line.discount,
+            approvedBy: discountApproval.approved_by,
+            approvalId: discountApproval.approval_id,
+            reason: discountApproval.reason,
+          },
+        });
+      }
+    });
 
     appendAudit(db, {
       deviceId: input.deviceId,
