@@ -161,3 +161,17 @@ suite, and reports the before/after evidence.
   the build fails on mixed roots. Never run `expo prebuild` in a tracked checkout
   without checking `git diff` afterwards: it can silently edit `app.json` and
   `package.json`.
+
+## 16. Attribution
+
+- Commit messages, PR titles and PR descriptions carry **no AI attribution**: no
+  `Co-Authored-By` trailers naming an AI tool or its email, no "Generated with …"
+  lines, no AI badges or links. The same applies to tracked files.
+- **Enforced twice.** Run `lefthook install` once per clone (lefthook from
+  <https://lefthook.dev>, e.g. `npm install -g lefthook`): its commit-msg hook
+  (`lefthook.yml`) rejects such messages. A hook can be skipped with
+  `--no-verify`, so CI (`.github/workflows/attribution.yml`) checks every commit
+  in the PR and the PR title and description, and lists offending lines.
+- Both run `node scripts/check-attribution.mjs`; run it by hand with
+  `--message-file <file>`, `--range <base>..<head>` or `--text-file <file>`.
+- History is never rewritten to remove old trailers; squash-merge messages drop them.
