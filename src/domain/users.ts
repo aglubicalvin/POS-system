@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { eventIdempotencyKey, newUuid } from './ids.ts';
@@ -93,7 +94,8 @@ export function verifySecret(secret: string, stored: string): boolean {
   return hasher.verify(secret, stored);
 }
 
-export class AuthError extends Error {
+export class AuthError extends DomainError {
+  override readonly status = 403;
   override name = 'AuthError';
 }
 

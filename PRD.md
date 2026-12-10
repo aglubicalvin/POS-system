@@ -117,8 +117,8 @@ adjustments require an approval record.
 | Capability | Cashier | Manager | Supervisor (admin + flag) | Admin |
 | --- | --- | --- | --- | --- |
 | Sell, receipt | yes | yes | yes | yes |
-| Discount ≤ 5% unaided | yes | yes | yes | yes |
-| Discount > 20% | approval | approval | approval | approval |
+| Discount up to the cashier limit unaided (configurable, default 5%, pending owner confirmation) | yes | yes | yes | yes |
+| Cashier discount above that limit | approval | — | — | — |
 | Price override / large stock adjustment | no | yes | yes | yes |
 | Read sales/products/stock/payments/audit | on till only | on till only | yes | yes |
 | Customer, payroll, hire-purchase data | no | no | yes | yes |

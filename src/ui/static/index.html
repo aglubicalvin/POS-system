@@ -33,19 +33,11 @@
       <span id="shift-status"></span>
       <button id="open-shift">Open shift</button>
       <button id="logout">Log out</button>
-      <!-- Manager actions -->
-      <div id="manager-actions" style="display: none; margin-left: 1rem;">
-        <button id="price-override" title="Override price (manager)">Price Adj</button>
-        <button id="stock-adj-large" title="Large stock adjustment (manager)">Stock Adj</button>
-        <button id="shift-approve" title="Approve shift (manager)">Shift App</button>
-      </div>
-      <!-- Admin actions -->
-      <div id="admin-actions" style="display: none; margin-left: 1rem;">
-        <button id="user-mgmt" title="User management (admin)">Users</button>
-        <button id="device-reg" title="Device registration (admin)">Devices</button>
-        <button id="report-view" title="View reports (admin)">Reports</button>
-      </div>
-      <button id="sales-report" style="display: none; margin-left: 1rem; width: 120px;">Sales Report</button>
+      <!-- Only buttons that work, shown only to roles the server lets use them. -->
+      <button id="momo-pending">Unconfirmed MoMo</button>
+      <button id="sales-report" hidden>Sales report</button>
+      <button id="discount-limit" hidden>Discount limit</button>
+    </header>
 
     <main>
       <section id="catalog" aria-label="Products"></section>
@@ -55,23 +47,74 @@
         <ul id="cart-lines"></ul>
         <p id="cart-empty">Cart is empty.</p>
         <p id="cart-total"></p>
-      <select id="payment-method">
-        <option value="cash">Cash</option>
-        <option value="mobile_money">Mobile Money (Momo)</option>
-        <option value="card">Card</option>
-        <option value="bank_transfer">Bank Transfer</option>
-      </select>
-        <button id="checkout" disabled>Sell (cash)</button>
+
+        <h3>Payment</h3>
+        <ul id="payment-lines"></ul>
+        <button id="add-payment" type="button">Add payment</button>
+        <p id="pay-remaining"></p>
+        <button id="checkout" disabled>Sell</button>
         <p id="checkout-error" role="alert"></p>
         <p id="payment-status" role="status"></p>
       </aside>
     </main>
+
+    <!-- A manager approves a price change or a discount above the cashier limit with their PIN. -->
+    <dialog id="approval-dialog">
+      <form id="approval-form" method="dialog">
+        <h3>Manager approval</h3>
+        <p id="approval-message"></p>
+        <select id="approval-user" aria-label="Manager" required></select>
+        <input id="approval-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" required />
+        <input id="approval-reason" type="text" placeholder="Reason" aria-label="Reason" required />
+        <p id="approval-error" role="alert"></p>
+        <button id="approval-submit" type="submit">Approve</button>
+        <button id="approval-cancel" type="button">Cancel</button>
+      </form>
+    </dialog>
+
+    <!-- Sales report (managers and admins). MoMo not yet confirmed is never counted as received. -->
+    <dialog id="report-dialog">
+      <h3>Sales report</h3>
+      <label>From <input id="report-from" type="date" /></label>
+      <label>To <input id="report-to" type="date" /></label>
+      <label>Cashier <select id="report-cashier"></select></label>
+      <button id="report-run" type="button">Show</button>
+      <table>
+        <thead><tr><th>Receipt</th><th>Date</th><th>Cashier</th><th>Total</th><th>Received</th><th>Unconfirmed MoMo</th><th>Outstanding</th></tr></thead>
+        <tbody id="report-rows"></tbody>
+      </table>
+      <p>Sales <strong id="report-total"></strong> &middot; Received <strong id="report-received"></strong> &middot; Unconfirmed MoMo <strong id="report-unconfirmed"></strong> &middot; Outstanding (MoMo not received) <strong id="report-outstanding"></strong></p>
+      <p id="report-error" role="alert"></p>
+      <button id="report-close" type="button">Close</button>
+    </dialog>
+
+    <!-- MoMo typed in at the till waits here until someone checks it reached the shop's account. -->
+    <dialog id="momo-dialog">
+      <h3>Unconfirmed MoMo</h3>
+      <p>Mark a payment confirmed only after checking it arrived on the shop's MoMo account. If it never arrived, a manager marks it not received and the sale shows as outstanding.</p>
+      <table>
+        <thead><tr><th>Receipt</th><th>Network</th><th>Reference</th><th>Amount</th><th></th></tr></thead>
+        <tbody id="momo-rows"></tbody>
+      </table>
+      <!-- Confirming or marking not received: manager/admin only, with a manager PIN and a reason. -->
+      <form id="momo-approval-form" hidden>
+        <p id="momo-approval-message"></p>
+        <select id="momo-approval-user" aria-label="Manager" required></select>
+        <input id="momo-approval-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" required />
+        <input id="momo-approval-reason" type="text" placeholder="Reason" aria-label="Reason" required />
+        <button id="momo-approval-submit" type="submit">Approve</button>
+        <button id="momo-approval-cancel" type="button">Cancel</button>
+      </form>
+      <p id="momo-error" role="alert"></p>
+      <button id="momo-close" type="button">Close</button>
+    </dialog>
 
     <!-- Receipt shows the AUTHORITATIVE totals repriced by the domain layer. -->
     <dialog id="receipt">
       <h3 id="receipt-number"></h3>
       <ul id="receipt-lines"></ul>
       <p id="receipt-totals"></p>
+      <ul id="receipt-payments"></ul>
       <div id="detailed-receipt" style="display: none; margin-top: 1rem;">
         <p><strong>Date:</strong> <span id="receiptDate"></span></p>
         <p><strong>Cashier:</strong> <span id="cashierName"></span></p>
@@ -94,7 +137,6 @@
         </table>
         <p><strong>Grand Total:</strong> <span id="grandTotal"></span></p>
       </div>
-      <p>Sync pending &mdash; uploads when the network is back.</p>
       <button id="receipt-close">New sale</button>
     </dialog>
   </section>

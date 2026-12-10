@@ -20,16 +20,22 @@ missed screen cannot grant a permission the domain refuses.
 | `grn.receive` | yes | yes | yes |
 | `shift.open` / `shift.close` | yes | yes | yes |
 | `shift.approve` (variance) | — | yes | yes |
-| `payment.reconcile` | — | yes | yes |
+| `payment.reconcile` (confirming MoMo or marking it not received; cashiers see the list read-only) | — | yes | yes |
 | `report.view` | yes | yes | yes |
+| `report.sales` (till sales report) | — | yes | yes |
 | `user.manage`, `device.register` | — | register | yes |
+| `settings.discount` (cashier discount limit) | — | yes | yes |
 
 ## Thresholds
 
 | Rule | Value | Behaviour |
 | --- | --- | --- |
-| Cashier unaided discount ceiling | 5% (`CASHIER_MAX_DISCOUNT_BP`) | Enforced by `checkDiscount` |
-| Discount needing approval | above 20% (`MANAGER_APPROVAL_DISCOUNT_BP`) | Returns `needsApproval`, requires an `approvals` row |
+| Cashier discount needing approval | above the till's discount limit: a setting, default 5% (`CASHIER_MAX_DISCOUNT_BP`), pending owner confirmation; compared in exact pesewas | `checkDiscount` returns `needsApproval`; the till asks for a manager PIN and logs the approval. Managers/admins change the limit ("Discount limit"); each change is logged as `setting.changed` |
+| MoMo confirmed | any unconfirmed MoMo taken at the till | A manager or admin session (`payment.reconcile`) plus a manager PIN and a reason; logged as `payment.confirmed` with seller, approver and reason |
+| MoMo marked not received | any unconfirmed MoMo taken at the till | The same: manager/admin session, manager PIN and reason; logged as `payment.failed`; the sale then counts as outstanding |
+| Card, bank or MoMo reference | once per method (and MoMo network) in the till database | A second payment with the same reference is refused, also by a unique index (migration 0003) |
+| Approval at use time | every approval | The approver's current role and active flag are re-checked when the approval is used; a demoted or deactivated approver's approval no longer counts |
+| Cashier price change | any change | Needs a manager PIN and a reason; logged with old and new price |
 | Large stock adjustment | above 10 units (`LARGE_ADJUSTMENT_QTY`) | Requires `stock.adjust.large` or an approval |
 | Cash variance needing approval | above GHS 5.00 (`VARIANCE_APPROVAL_THRESHOLD`) | Shift cannot close without an approver |
 
