@@ -3,9 +3,18 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { get, run, type Db } from '../db/db.ts';
-import { CheckoutError, checkout } from '../domain/checkout.ts';
-import { createPayment, confirmPayment, type PaymentMethod } from '../domain/payments.ts';
+import { get, run, transaction, type Db } from '../db/db.ts';
+import { createApproval } from '../domain/approvals.ts';
+import { appendAudit } from '../domain/audit.ts';
+import {
+  CheckoutError,
+  checkout,
+  quoteCheckout,
+  type ApprovalAction,
+  type CheckoutLineInput,
+} from '../domain/checkout.ts';
+import { MoneyError } from '../domain/money.ts';
+import { createPayment, confirmPayment, PaymentError, type PaymentMethod } from '../domain/payments.ts';
 import {
   findPaymentRow,
   initiateMobileMoneyPayment,
@@ -16,7 +25,7 @@ import {
 } from '../domain/momo.ts';
 import { listProducts, ProductError, type ProductRow } from '../domain/products.ts';
 import { openShift, openShiftForDevice } from '../domain/shifts.ts';
-import { PermissionError, type Role } from '../domain/permissions.ts';
+import { can, PermissionError, type Role } from '../domain/permissions.ts';
 import { verifyPin } from '../domain/users.ts';
 
 /** 
@@ -32,20 +41,24 @@ import { verifyPin } from '../domain/users.ts';
  *   GET  /api/products         — active catalog with on-hand stock 
  *   GET  /api/shift            — the device's open shift, if any 
  *   POST /api/shift            — open a shift for the logged-in user 
- *   GET  /api/reports/sales  — sales report with optional from/to/cashier filters 
- *   POST /api/checkout         — atomic checkout; auto-attaches the device's open 
- *                                shift; a cash/card payment is confirmed in one
- *                                flow, a mobile-money attempt stays PENDING until
- *                                the provider verdict arrives
+ *   POST /api/products/:id     — edit a product (managers/admins only; audited)
+ *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
+ *                                and cashier filters; received vs unconfirmed money
+ *   POST /api/quote            — price a cart without saving; lists approvals needed
+ *   POST /api/checkout         — approvals, sale, stock and every payment line in ONE
+ *                                transaction; payments must add up to the total;
+ *                                no overselling; price changes and discounts above
+ *                                5% by a cashier need a manager PIN (`approval`)
+ *   GET  /api/payments/unconfirmed — MoMo taken by hand, not yet confirmed
+ *   POST /api/payments/:id/confirm — mark hand-taken MoMo as received
  *   POST /api/payments/mobile-money/initiate — hand a pending MoMo attempt to the
  *                                configured provider (idempotent; 503 without one)
  *   GET  /api/payments/:id     — cashier's status poll; verifying a pending MoMo
  *                                attempt against the provider's verdict
  *
  * Not in this slice yet (see docs/roadmap.md): voids/refunds, receipt printing,
- * push webhooks on the till host (the Kotlin server is the webhook endpoint),
- * manager overrides on price/discount approvals (beyond what the role matrix
- * permits), the Capacitor shell and an Android SQLite binding.
+ * cash-up, push webhooks on the till host (the Kotlin server is the webhook
+ * endpoint), the Capacitor shell and an Android SQLite binding.
  */
 
 export interface TillUiOptions {
@@ -198,36 +211,60 @@ async function route(
   }
 
   if (method === 'POST' && url.startsWith('/api/products/') && url !== '/api/products') {
+    // Changing the catalog changes what every later sale charges: managers and
+    // admins only, and every change is written to the audit log.
+    if (!can(session.role, 'price.override')) {
+      return respondJson(res, 403, { error: 'only a manager or admin can change products or prices' });
+    }
     const productId = url.slice('/api/products/'.length);
     const body = await readJson(req);
-    if (body.unitPrice !== undefined && (!Number.isInteger(body.unitPrice as number) || body.unitPrice as number < 0)) {
-      return respondJson(res, 400, { error: 'unitPrice must be a non-negative integer in minor units' });
+    const existing = get<ProductRow>(db, 'SELECT * FROM products WHERE product_id = ?', productId);
+    if (!existing) return respondJson(res, 404, { error: 'product not found' });
+    // A partial edit keeps the fields it doesn't name.
+    const next = {
+      sku: body.sku === undefined ? existing.sku : String(body.sku).trim(),
+      name: body.name === undefined ? existing.name : String(body.name).trim(),
+      unitPrice: body.unitPrice === undefined ? existing.unit_price : body.unitPrice,
+      costPrice: body.costPrice === undefined ? existing.cost_price : body.costPrice,
+      taxRateBp: body.taxRateBp === undefined ? existing.tax_rate_bp : body.taxRateBp,
+      lowStockThreshold: body.lowStockThreshold === undefined ? existing.low_stock_threshold : body.lowStockThreshold,
+    };
+    const wholeNonNegative = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+    if (!wholeNonNegative(next.unitPrice)) return respondJson(res, 400, { error: 'unitPrice must be a non-negative integer in minor units' });
+    if (!wholeNonNegative(next.costPrice)) return respondJson(res, 400, { error: 'costPrice must be a non-negative integer in minor units' });
+    if (!wholeNonNegative(next.taxRateBp) || next.taxRateBp > 100_000) {
+      return respondJson(res, 400, { error: 'taxRateBp must be between 0 and 100000 basis points' });
     }
-    if (body.costPrice !== undefined && (!Number.isInteger(body.costPrice as number) || body.costPrice as number < 0)) {
-      return respondJson(res, 400, { error: 'costPrice must be a non-negative integer in minor units' });
-    }
-    if (body.taxRateBp !== undefined && (!Number.isInteger(body.taxRateBp as number) || body.taxRateBp as number < 0 || body.taxRateBp as number > 100_000)) {
-      return respondJson(res, 400, { error: 'taxRateBp must be between 0 and 10000 basis points' });
-    }
-    if (body.lowStockThreshold !== undefined && (!Number.isInteger(body.lowStockThreshold as number) || body.lowStockThreshold as number < 0)) {
-      return respondJson(res, 400, { error: 'lowStockThreshold must be a non-negative integer' });
-    }
-    if (body.sku === undefined || !(body.sku as string).trim()) {
-      return respondJson(res, 400, { error: 'sku is required' });
-    }
-    if (body.name === undefined) {
-      return respondJson(res, 400, { error: 'name is required' });
-    }
+    if (!wholeNonNegative(next.lowStockThreshold)) return respondJson(res, 400, { error: 'lowStockThreshold must be a non-negative integer' });
+    if (!next.sku) return respondJson(res, 400, { error: 'sku is required' });
+    if (!next.name) return respondJson(res, 400, { error: 'name is required' });
     try {
-      const existing = get<ProductRow>(db, 'SELECT * FROM products WHERE product_id = ?', productId);
-      if (!existing) return respondJson(res, 404, { error: 'product not found' });
       if (body.version !== undefined && body.version !== existing.version) {
         return respondJson(res, 409, { error: 'stale edit: product version is now ' + existing.version + '; please reload and resubmit' });
       }
       const at = new Date().toISOString();
       const nextVersion = (existing.version ?? 0) + 1;
-      run(db, `UPDATE products SET sku = ?, name = ?, unit_price = ?, cost_price = ?, tax_rate_bp = ?, low_stock_threshold = ?, version = ?, updated_at = ? WHERE product_id = ?`,
-        (body.sku as string).trim(), (body.name as string), body.unitPrice as number, body.costPrice as number, body.taxRateBp as number, body.lowStockThreshold as number, nextVersion, at, productId);
+      transaction(db, () => {
+        run(db, `UPDATE products SET sku = ?, name = ?, unit_price = ?, cost_price = ?, tax_rate_bp = ?, low_stock_threshold = ?, version = ?, updated_at = ? WHERE product_id = ?`,
+          next.sku, next.name, next.unitPrice as number, next.costPrice as number, next.taxRateBp as number,
+          next.lowStockThreshold as number, nextVersion, at, productId);
+        appendAudit(db, {
+          deviceId: session.deviceId,
+          actorId: session.userId,
+          action: 'product.updated',
+          entityType: 'product',
+          entityId: productId,
+          occurredAt: at,
+          details: {
+            sku: next.sku,
+            oldPrice: existing.unit_price,
+            newPrice: next.unitPrice as number,
+            oldCostPrice: existing.cost_price,
+            newCostPrice: next.costPrice as number,
+            version: nextVersion,
+          },
+        });
+      });
       const row = get<ProductRow>(db, 'SELECT * FROM products WHERE product_id = ?', productId)!;
       return respondJson(res, 200, {
         productId: row.product_id,
@@ -267,17 +304,44 @@ async function route(
   }
 
   if (method === 'GET' && url === '/api/reports/sales') {
-    let sql = 'SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total, s.total, s.created_at, s.status, u.full_name as cashier_name FROM sales s LEFT JOIN users u ON s.cashier_id = u.user_id ORDER BY s.created_at DESC';
-    const params: any[] = [];
-    const urlObj = new URL(url, 'http://localhost');
-    const from = urlObj.searchParams.get('from');
-    const to = urlObj.searchParams.get('to');
-    const cashier = urlObj.searchParams.get('cashier');
-    if (from) { sql += ' WHERE s.created_at >= ?'; params.push(from); }
-    if (to) { if (!from) sql += ' WHERE'; sql += ' AND s.created_at <= ?'; params.push(to); }
-    if (cashier) { if (!from && !to) sql += ' WHERE'; sql += ' s.cashier_id = ?'; params.push(cashier); }
-    const sales = db.prepare(sql).all(...params) as any[];
-    const report = sales.map((s) => ({
+    if (!can(session.role, 'report.sales')) {
+      return respondJson(res, 403, { error: 'only a manager or admin can view the sales report' });
+    }
+    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    const conditions: string[] = [];
+    const params: string[] = [];
+    const from = query.get('from');
+    const to = query.get('to');
+    const cashier = query.get('cashier');
+    const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+    if (from) {
+      if (!isDate(from)) return respondJson(res, 400, { error: 'from must be a date like 2027-01-31' });
+      conditions.push('s.created_at >= ?');
+      params.push(`${from}T00:00:00.000Z`);
+    }
+    if (to) {
+      if (!isDate(to)) return respondJson(res, 400, { error: 'to must be a date like 2027-01-31' });
+      // `to` includes the whole day: everything before the next midnight (UTC, which is Ghana time).
+      const next = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString();
+      conditions.push('s.created_at < ?');
+      params.push(next);
+    }
+    if (cashier) {
+      conditions.push('s.cashier_id = ?');
+      params.push(cashier);
+    }
+    const sales = db
+      .prepare(
+        `SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total,
+                s.total, s.created_at, s.status, u.full_name AS cashier_name,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed') AS received,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed
+           FROM sales s LEFT JOIN users u ON s.cashier_id = u.user_id
+          ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+          ORDER BY s.created_at DESC`,
+      )
+      .all(...params) as Array<Record<string, any>>;
+    const rows = sales.map((s) => ({
       saleId: s.sale_id,
       receiptNumber: s.receipt_number,
       date: s.created_at,
@@ -289,52 +353,138 @@ async function route(
       taxTotal: s.tax_total,
       total: s.total,
       status: s.status,
+      // Money actually received vs MoMo still waiting to be confirmed: never mixed.
+      received: s.received,
+      unconfirmed: s.unconfirmed,
     }));
-    return respondJson(res, 200, report);
+    return respondJson(res, 200, {
+      sales: rows,
+      totals: {
+        sales: rows.reduce((total, row) => total + row.total, 0),
+        received: rows.reduce((total, row) => total + row.received, 0),
+        unconfirmed: rows.reduce((total, row) => total + row.unconfirmed, 0),
+      },
+    });
+  }
+
+  if (method === 'POST' && url === '/api/quote') {
+    const body = await readJson(req);
+    try {
+      return respondJson(res, 200, quoteCheckout(db, { cashierId: session.userId, lines: parseLines(body.lines) }));
+    } catch (error) {
+      return handleDomainError(res, error);
+    }
   }
 
   if (method === 'POST' && url === '/api/checkout') {
     const body = await readJson(req);
-    const lines = Array.isArray(body.lines) ? body.lines : [];
-    const shift = openShiftForDevice(db, session.deviceId);
-    let result;
+    const lines = parseLines(body.lines);
+
+    // 1. Payment lines: known methods only, whole pesewas, references where needed.
+    const plan = parsePayments(body, Boolean(momoProvider));
+    if ('error' in plan) return respondJson(res, 400, { error: plan.error });
+
+    // 2. Price the cart (writes nothing) to learn which approvals it needs.
+    let quote;
     try {
-      result = checkout(db, {
-        deviceId: session.deviceId,
-        cashierId: session.userId,
-        shiftId: shift?.shift_id,
-        lines: lines.map((line: Record<string, unknown>) => ({
-          productId: String(line.productId ?? ''),
-          quantity: Number(line.quantity ?? 0),
-          discount: Number(line.discount ?? 0),
-        })),
+      quote = quoteCheckout(db, { cashierId: session.userId, lines });
+    } catch (error) {
+      return handleDomainError(res, error);
+    }
+    // Every price change needs a reason, a manager's own included.
+    const unexplained = quote.lines.find((line, index) => line.unitPrice !== line.catalogPrice && !lines[index]!.overrideReason);
+    if (unexplained) return respondJson(res, 400, { error: `give a reason for changing the price of ${unexplained.sku}` });
+
+    // 3. A manager's PIN, checked BEFORE the sale's transaction so a wrong PIN
+    //    still counts towards the lockout even though nothing else is saved.
+    let approver: { userId: string; role: Role; reason: string } | null = null;
+    if (quote.approvalsNeeded.length > 0) {
+      const approval = body.approval as Record<string, unknown> | undefined;
+      if (!approval) {
+        return respondJson(res, 403, {
+          code: 'approval_required',
+          actions: quote.approvalsNeeded,
+          error: `a manager must approve this sale (${quote.approvalsNeeded.map(describeApproval).join(' and ')})`,
+        });
+      }
+      const reason = String(approval.reason ?? '').trim();
+      if (!reason) return respondJson(res, 400, { error: 'the manager must give a reason' });
+      const verdict = verifyPin(db, String(approval.approverId ?? ''), String(approval.pin ?? ''), session.deviceId);
+      if (!verdict.ok || !verdict.user) {
+        return respondJson(res, 403, { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason });
+      }
+      approver = { userId: verdict.user.user_id, role: verdict.user.role, reason };
+    }
+
+    // 4. Approvals, sale, stock and payments in ONE transaction: any failure
+    //    (a short payment, an oversell, a bad approver) leaves nothing behind.
+    const shift = openShiftForDevice(db, session.deviceId);
+    let outcome;
+    try {
+      outcome = transaction(db, () => {
+        const approvalIds: Partial<Record<ApprovalAction, string>> = {};
+        for (const action of quote.approvalsNeeded) {
+          approvalIds[action] = createApproval(db, {
+            deviceId: session.deviceId,
+            requestedBy: session.userId,
+            approverId: approver!.userId,
+            approverRole: approver!.role,
+            action,
+            entityType: 'sale',
+            reason: approver!.reason,
+          }).approval_id;
+        }
+        const result = checkout(db, {
+          deviceId: session.deviceId,
+          cashierId: session.userId,
+          shiftId: shift?.shift_id,
+          lines,
+          approvalIds,
+          rejectOversell: true,
+        });
+        const total = result.sale.total;
+        const amounts = plan.map((line) => (line.amount === 'total' ? total : line.amount));
+        const paid = amounts.reduce((sumSoFar, amount) => sumSoFar + amount, 0);
+        if (paid !== total) {
+          throw new CheckoutError(`payments add up to ${ghs(paid)} but the sale total is ${ghs(total)}`);
+        }
+        const payments = plan
+          .map((line, index) => ({ line, amount: amounts[index]! }))
+          .filter(({ amount }) => amount > 0)
+          .map(({ line, amount }, index) => {
+            const payment = createPayment(db, {
+              saleId: result.sale.sale_id,
+              method: line.method,
+              amount,
+              idempotencyKey: `${result.sale.sale_id}:${index}`,
+              ...(line.network ? { provider: `manual:${line.network}` } : {}),
+              ...(line.reference ? { providerRef: line.reference } : {}),
+            });
+            // MoMo is never "received" at the till: it stays pending until a
+            // person checks the money arrived (manual) or the provider says so.
+            const status = line.method === 'mobile_money' ? payment : confirmPayment(db, payment.payment_id, undefined, session.userId);
+            return { ...status, network: line.network ?? null };
+          });
+        return { result, payments };
       });
     } catch (error) {
       return handleDomainError(res, error);
     }
-    let paymentId: string | null = null;
-    let paymentStatus: 'confirmed' | 'pending' | null = null;
-    const amount = result.sale.total;
-    const paymentMethod = body.paymentMethod as PaymentMethod ?? 'cash';
-    if (amount > 0) {
-      const payment = createPayment(db, { saleId: result.sale.sale_id, method: paymentMethod, amount });
-      // Mobile money is the one ASYNCHRONOUS method: the provider confirms it,
-      // not the cashier, so the row stays pending until verifyMobileMoneyPayment
-      // sees the provider's verdict. Everything else is settled at the till.
-      if (paymentMethod === 'mobile_money') {
-        paymentId = payment.payment_id;
-        paymentStatus = 'pending';
-      } else {
-        confirmPayment(db, payment.payment_id);
-        paymentId = payment.payment_id;
-        paymentStatus = 'confirmed';
-      }
-    }
+    const { result, payments } = outcome;
+    const headline = payments.find((p) => p.status === 'pending') ?? payments[0];
     return respondJson(res, 201, {
-      paymentStatus,
+      paymentStatus: headline?.status ?? null,
       receiptNumber: result.receiptNumber,
       saleId: result.sale.sale_id,
-      paymentId,
+      paymentId: headline?.payment_id ?? null,
+      payments: payments.map((p) => ({
+        paymentId: p.payment_id,
+        method: p.method,
+        network: p.network,
+        amount: p.amount,
+        status: p.status,
+        reference: p.provider_ref,
+      })),
       currency: result.sale.currency,
       subtotal: result.sale.subtotal,
       discountTotal: result.sale.discount_total,
@@ -375,13 +525,55 @@ async function route(
     });
   }
 
+  // ---- MoMo taken by hand at the till ----------------------------------
+  // The customer pays to the shop's MoMo number and the cashier types in the
+  // network and transaction reference. That money is UNCONFIRMED until someone
+  // checks it arrived on the shop's MoMo account and marks it here.
+
+  if (method === 'GET' && url === '/api/payments/unconfirmed') {
+    const rows = db
+      .prepare(
+        `SELECT p.payment_id, p.amount, p.provider, p.provider_ref, p.created_at, s.receipt_number
+           FROM payments p JOIN sales s ON s.sale_id = p.sale_id
+          WHERE p.method = 'mobile_money' AND p.status = 'pending' AND p.provider LIKE 'manual:%'
+          ORDER BY p.created_at`,
+      )
+      .all() as Array<{ payment_id: string; amount: number; provider: string; provider_ref: string; created_at: string; receipt_number: string }>;
+    return respondJson(
+      res,
+      200,
+      rows.map((row) => ({
+        paymentId: row.payment_id,
+        receiptNumber: row.receipt_number,
+        network: row.provider.slice('manual:'.length),
+        reference: row.provider_ref,
+        amount: row.amount,
+        createdAt: row.created_at,
+      })),
+    );
+  }
+
+  const confirmMatch = /^\/api\/payments\/([^/]+)\/confirm$/.exec(url);
+  if (method === 'POST' && confirmMatch) {
+    const payment = findPaymentRow(db, decodeURIComponent(confirmMatch[1]!));
+    if (!payment) return respondJson(res, 404, { error: 'payment not found' });
+    if (payment.method !== 'mobile_money' || !payment.provider?.startsWith('manual:')) {
+      return respondJson(res, 409, { error: 'only MoMo taken by hand at the till can be confirmed here' });
+    }
+    if (payment.status !== 'pending') return respondJson(res, 409, { error: `payment is already ${payment.status}` });
+    const confirmed = confirmPayment(db, payment.payment_id, undefined, session.userId);
+    return respondJson(res, 200, { paymentId: confirmed.payment_id, status: confirmed.status });
+  }
+
   if (method === 'GET' && url.startsWith('/api/payments/') && url !== '/api/payments/mobile-money/initiate') {
     const paymentId = decodeURIComponent(url.slice('/api/payments/'.length));
     let payment = findPaymentRow(db, paymentId);
     if (!payment) return respondJson(res, 404, { error: 'payment not found' });
     // Polling a pending attempt IS the verification hook: the provider's
-    // verdict (when one arrived) transitions the row exactly once.
-    if (momoProvider && payment.method === 'mobile_money' && payment.status === 'pending') {
+    // verdict (when one arrived) transitions the row exactly once. MoMo taken
+    // by hand never went to a provider, so there is nothing to ask.
+    const manual = payment.provider?.startsWith('manual:') ?? false;
+    if (momoProvider && !manual && payment.method === 'mobile_money' && payment.status === 'pending') {
       try {
         payment = await verifyMobileMoneyPayment(db, paymentId, momoProvider);
       } catch (error) {
@@ -404,10 +596,94 @@ function handleMomoDomainError(res: ServerResponse, error: unknown): void {
 
 function handleDomainError(res: ServerResponse, error: unknown): void {
   if (error instanceof PermissionError) return respondJson(res, 403, { error: error.message });
-  if (error instanceof CheckoutError || error instanceof ProductError) {
+  if (
+    error instanceof CheckoutError ||
+    error instanceof ProductError ||
+    error instanceof PaymentError ||
+    error instanceof MoneyError
+  ) {
     return respondJson(res, 400, { error: error.message });
   }
   throw error instanceof Error ? error : new Error(String(error));
+}
+
+function parseLines(raw: unknown): CheckoutLineInput[] {
+  return (Array.isArray(raw) ? raw : []).map((line: Record<string, unknown>) => ({
+    productId: String(line.productId ?? ''),
+    quantity: Number(line.quantity ?? 0),
+    discount: Number(line.discount ?? 0),
+    ...(line.overrideUnitPrice === undefined ? {} : { overrideUnitPrice: Number(line.overrideUnitPrice) }),
+    ...(typeof line.overrideReason === 'string' && line.overrideReason.trim()
+      ? { overrideReason: line.overrideReason.trim() }
+      : {}),
+  }));
+}
+
+/** How the till takes each payment method. Credit and hire purchase are not taken at the till. */
+const TILL_PAYMENT_METHODS: Record<string, { method: PaymentMethod; needsReference: boolean; network?: string }> = {
+  cash: { method: 'cash', needsReference: false },
+  card: { method: 'card', needsReference: true },
+  bank_transfer: { method: 'bank_transfer', needsReference: true },
+  momo_mtn: { method: 'mobile_money', needsReference: true, network: 'mtn' },
+  momo_telecel: { method: 'mobile_money', needsReference: true, network: 'telecel' },
+  momo_at: { method: 'mobile_money', needsReference: true, network: 'at' },
+};
+
+interface PaymentPlanLine {
+  method: PaymentMethod;
+  /** Pesewas, or the whole sale total (single-method requests). */
+  amount: number | 'total';
+  reference?: string;
+  network?: string;
+}
+
+function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean): PaymentPlanLine[] | { error: string } {
+  const notAtTill = (method: string) =>
+    /^(credit|hire_purchase)$/.test(method)
+      ? { error: "credit and hire purchase are not taken at the till yet; record them in the shop's current books" }
+      : null;
+
+  if (!Array.isArray(body.payments)) {
+    // Older single-method requests pay the whole total with one method.
+    const method = String(body.paymentMethod ?? 'cash');
+    const refused = notAtTill(method);
+    if (refused) return refused;
+    if (method === 'cash') return [{ method: 'cash', amount: 'total' }];
+    // Provider-driven MoMo: the provider assigns the reference and confirms it.
+    if (method === 'mobile_money' && hasMomoProvider) return [{ method: 'mobile_money', amount: 'total' }];
+    return { error: `send ${method} as a payment line with its reference` };
+  }
+
+  const plan: PaymentPlanLine[] = [];
+  for (const raw of body.payments as Array<Record<string, unknown>>) {
+    const name = String(raw?.method ?? '');
+    const refused = notAtTill(name);
+    if (refused) return refused;
+    const kind = TILL_PAYMENT_METHODS[name];
+    if (!kind) return { error: `unknown payment method '${name}'` };
+    const amount = raw.amount;
+    if (!Number.isInteger(amount) || (amount as number) <= 0) {
+      return { error: 'each payment amount must be a positive whole number of pesewas' };
+    }
+    const reference = typeof raw.reference === 'string' ? raw.reference.trim() : '';
+    if (kind.needsReference && !reference) return { error: `a ${name.replace('_', ' ')} payment needs its reference` };
+    if (reference.length > 64) return { error: 'payment references are at most 64 characters' };
+    plan.push({
+      method: kind.method,
+      amount: amount as number,
+      ...(reference ? { reference } : {}),
+      ...(kind.network ? { network: kind.network } : {}),
+    });
+  }
+  return plan;
+}
+
+function describeApproval(action: ApprovalAction): string {
+  return action === 'price.override' ? 'price change' : 'discount above 5%';
+}
+
+function ghs(pesewas: number): string {
+  return `GHS ${Math.trunc(pesewas / 100)}.${String(Math.abs(pesewas) % 100).padStart(2, '0')}`;
 }
 
 function authenticate(sessions: Map<string, Session>, req: IncomingMessage): Session | undefined {

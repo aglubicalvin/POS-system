@@ -237,6 +237,7 @@ test('5. split payments add up in pesewas; MoMo stays unconfirmed until marked; 
   expect(report.body.totals).toMatchObject({ received: 1600, unconfirmed: 2000 });
 
   // The manager marks the MTN payment confirmed at the till.
+  await page.click('#receipt-close');
   await page.click('#logout');
   await login(page, till, 'Kofi Manager', PIN.manager);
   await page.click('#momo-pending');

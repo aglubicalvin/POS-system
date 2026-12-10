@@ -62,6 +62,8 @@ export const test = base.extend<{ till: Till }>({
     const seeded = seed();
     const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId });
     await use({ ...seeded, base: `http://127.0.0.1:${handle.port}` });
+    // The browser may still hold keep-alive connections; drop them so close() returns.
+    handle.server.closeAllConnections();
     await handle.close();
   },
 });

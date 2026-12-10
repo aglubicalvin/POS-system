@@ -1,23 +1,46 @@
 /**
- * Till UI client. Thin by design: it displays catalog data and cart arithmetic
- * for the CASHIER's eyes only, but the totals that matter are the ones the
- * domain layer reprices and returns at checkout (`/api/checkout`), shown on the
- * receipt as-is.
+ * Till UI client. Thin by design: it shows the cart and asks the server to
+ * price it (`/api/quote`); every rule that protects money (price changes,
+ * discounts, approvals, stock, payments adding up) is enforced by the server.
+ * All amounts are integer pesewas; text the cashier types is converted with
+ * `parseGhs`, never through floating point.
  */
-const money = (minor) => `GHS ${(minor / 100).toFixed(2)}`;
+const money = (minor) => `GHS ${Math.trunc(minor / 100)}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
+
+/** "12", "12.5" or "12.50" → 1250 pesewas; anything else → null. */
+function parseGhs(text) {
+  const match = /^\s*(\d+)(?:\.(\d{1,2}))?\s*$/.exec(String(text ?? ''));
+  if (!match) return null;
+  return Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+}
+const toGhsText = (minor) => (minor / 100).toFixed(2);
+
+const PAYMENT_METHODS = [
+  ['cash', 'Cash'],
+  ['card', 'Card'],
+  ['bank_transfer', 'Bank transfer'],
+  ['momo_mtn', 'MTN MoMo'],
+  ['momo_telecel', 'Telecel Cash'],
+  ['momo_at', 'AT Money'],
+];
+const NEEDS_REFERENCE = new Set(['card', 'bank_transfer', 'momo_mtn', 'momo_telecel', 'momo_at']);
 
 const state = {
   token: sessionStorage.getItem('till-token'),
   user: JSON.parse(sessionStorage.getItem('till-user') ?? 'null'),
+  users: [],
   products: [],
-  cart: new Map(), // productId -> { product, quantity, discount }
-  /** Role-based visibility */
-  showManagerActions: false,
-  showAdminActions: false,
-  showReports: false
+  /** productId -> { product, quantity, discount, overridePrice, overrideReason } (pesewas) */
+  cart: new Map(),
+  quote: null,
+  /** [{ method, amount (text), reference }] */
+  payments: [],
+  pendingApproval: null,
 };
 
 const $ = (id) => document.getElementById(id);
+const escapeHtml = (text) =>
+  String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 async function api(path, options = {}) {
   const headers = { 'content-type': 'application/json' };
@@ -36,7 +59,7 @@ async function initSession() {
   if (!state.token || !state.user) return showLogin();
   try {
     await api('/api/products');
-    showTill();
+    await showTill();
   } catch {
     showLogin();
   }
@@ -50,8 +73,9 @@ function showLogin() {
   $('till-view').hidden = true;
   api('/api/users')
     .then((users) => {
+      state.users = users;
       $('login-user').innerHTML = users
-        .map((u) => `<option value="${u.userId}">${u.fullName} (${u.role})</option>`)
+        .map((u) => `<option value="${escapeHtml(u.userId)}">${escapeHtml(u.fullName)} (${escapeHtml(u.role)})</option>`)
         .join('');
     })
     .catch(() => {
@@ -71,7 +95,8 @@ async function login(event) {
     state.user = result.user;
     sessionStorage.setItem('till-token', result.token);
     sessionStorage.setItem('till-user', JSON.stringify(result.user));
-    showTill();
+    $('login-pin').value = '';
+    await showTill();
   } catch (error) {
     const reason = error.body?.reason;
     $('login-error').textContent =
@@ -79,19 +104,24 @@ async function login(event) {
   }
 }
 
-function showTill() {
+async function showTill() {
   $('login-view').hidden = true;
   $('till-view').hidden = false;
   $('cashier-name').textContent = state.user.fullName;
-  // Set role-based visibility
-  state.showManagerActions = state.user.role === 'manager' || state.user.role === 'admin';
-  state.showAdminActions = state.user.role === 'admin';
-  state.showReports = state.user.role === 'admin';
-  renderManagerButtons();
+  renderManagementButtons();
   state.cart.clear();
+  resetPayments();
   renderCart();
-  refreshProducts();
-  refreshShift();
+  if (state.users.length === 0) state.users = await api('/api/users');
+  await refreshProducts();
+  await refreshShift();
+}
+
+/** Only buttons that work, and only for roles the server allows (it re-checks). */
+function renderManagementButtons() {
+  const role = state.user?.role;
+  $('sales-report').hidden = !(role === 'manager' || role === 'admin');
+  $('momo-pending').hidden = false;
 }
 
 async function refreshShift() {
@@ -105,11 +135,10 @@ async function refreshShift() {
 async function openShift() {
   const input = prompt('Opening float (GHS, e.g. 50.00):', '0.00');
   if (input === null) return;
+  const openingFloat = parseGhs(input);
+  if (openingFloat === null) return alert('Enter an amount like 50 or 50.00');
   try {
-    await api('/api/shift', {
-      method: 'POST',
-      body: JSON.stringify({ openingFloat: Math.round(Number(input) * 100) }),
-    });
+    await api('/api/shift', { method: 'POST', body: JSON.stringify({ openingFloat }) });
     refreshShift();
   } catch (error) {
     alert(error.message);
@@ -124,10 +153,10 @@ async function refreshProducts() {
     .map((p) => {
       const out = p.onHand <= 0;
       return `
-      <button class="product ${out ? 'out-of-stock' : ''}" data-product="${p.productId}">
-        <h3>${p.name}</h3>
+      <button class="product ${out ? 'out-of-stock' : ''}" data-product="${escapeHtml(p.productId)}" data-sku="${escapeHtml(p.sku)}">
+        <h3>${escapeHtml(p.name)}</h3>
         <p class="price">${money(p.unitPrice)}${p.isTaxed ? ` +${p.taxRateBp / 100}% VAT` : ''}</p>
-        <p>${p.sku} &middot; ${out ? 'out of stock' : `${p.onHand} in stock`}</p>
+        <p>${escapeHtml(p.sku)} &middot; ${out ? 'out of stock' : `${p.onHand} in stock`}</p>
       </button>`;
     })
     .join('');
@@ -138,205 +167,349 @@ async function refreshProducts() {
 function addToCart(productId) {
   const product = state.products.find((p) => p.productId === productId);
   if (!product) return;
-  const line = state.cart.get(productId) ?? { product, quantity: 0, discount: 0 };
+  const line = state.cart.get(productId) ?? { product, quantity: 0, discount: 0, overridePrice: null, overrideReason: '' };
   line.quantity += 1;
   state.cart.set(productId, line);
   renderCart();
 }
 
+function cartLines() {
+  return [...state.cart.values()].map((line) => ({
+    productId: line.product.productId,
+    quantity: line.quantity,
+    discount: line.discount,
+    ...(line.overridePrice === null ? {} : { overrideUnitPrice: line.overridePrice, overrideReason: line.overrideReason }),
+  }));
+}
+
 function renderCart() {
   const lines = [...state.cart.values()];
   $('cart-lines').innerHTML = lines
-    .map(
-      ({ product, quantity, discount }) => `
-    <li data-product="${product.productId}">
-      <span class="name">${product.name}</span>
-      <button data-cart="dec">&minus;</button>
+    .map(({ product, quantity, discount, overridePrice }) => {
+      const unit = overridePrice ?? product.unitPrice;
+      const notes = [
+        overridePrice === null ? '' : `price ${money(unit)} (was ${money(product.unitPrice)})`,
+        discount ? `discount ${money(discount)}` : '',
+      ].filter(Boolean);
+      return `
+    <li data-product="${escapeHtml(product.productId)}">
+      <span class="name">${escapeHtml(product.name)}</span>
+      <button data-cart="dec" aria-label="One less">&minus;</button>
       <strong>${quantity}</strong>
-      <button data-cart="inc">+</button>
-      <span>${money(product.unitPrice * quantity - discount)}</span>
-      <button data-cart="del">&times;</button>
+      <button data-cart="inc" aria-label="One more">+</button>
+      <span>${money(unit * quantity - discount)}</span>
+      <button data-cart="price" title="Change price (a manager must approve)">Price</button>
+      <button data-cart="discount" title="Discount (above 5% a manager must approve)">Discount</button>
+      <button data-cart="del" aria-label="Remove">&times;</button>
+      ${notes.length ? `<small>${notes.join(' · ')}</small>` : ''}
+    </li>`;
+    })
+    .join('');
+  $('cart-empty').hidden = lines.length > 0;
+  refreshQuote();
+}
+
+let quoteSeq = 0;
+async function refreshQuote() {
+  const seq = (quoteSeq += 1);
+  $('checkout-error').textContent = '';
+  if (state.cart.size === 0) {
+    state.quote = null;
+    $('cart-total').textContent = '';
+    renderPayments();
+    return;
+  }
+  try {
+    const quote = await api('/api/quote', { method: 'POST', body: JSON.stringify({ lines: cartLines() }) });
+    if (seq !== quoteSeq) return;
+    state.quote = quote;
+    const parts = [];
+    if (quote.discountTotal > 0) parts.push(`discount ${money(quote.discountTotal)}`);
+    if (quote.taxTotal > 0) parts.push(`VAT ${money(quote.taxTotal)}`);
+    $('cart-total').textContent = `Total ${money(quote.total)}${parts.length ? ` (${parts.join(', ')})` : ''}`;
+    if (state.payments.length === 1) state.payments[0].amount = toGhsText(quote.total);
+  } catch (error) {
+    if (seq !== quoteSeq) return;
+    state.quote = null;
+    $('cart-total').textContent = '';
+    $('checkout-error').textContent = error.message;
+  }
+  renderPayments();
+}
+
+function changePrice(line) {
+  const input = prompt(`New price for ${line.product.name} (GHS):`, toGhsText(line.overridePrice ?? line.product.unitPrice));
+  if (input === null) return;
+  const price = parseGhs(input);
+  if (price === null) return alert('Enter a price like 12 or 12.50');
+  if (price === line.product.unitPrice) {
+    line.overridePrice = null;
+    line.overrideReason = '';
+    return renderCart();
+  }
+  const reason = prompt('Reason for the price change:', line.overrideReason);
+  if (!reason || !reason.trim()) return alert('A price change needs a reason.');
+  line.overridePrice = price;
+  line.overrideReason = reason.trim();
+  renderCart();
+}
+
+function changeDiscount(line) {
+  const input = prompt(`Discount on ${line.product.name} (GHS off the line):`, toGhsText(line.discount));
+  if (input === null) return;
+  const discount = parseGhs(input);
+  if (discount === null) return alert('Enter an amount like 1 or 1.50');
+  line.discount = discount;
+  renderCart();
+}
+
+/* ----------------------------------------------------------------- payments */
+
+function resetPayments() {
+  state.payments = [{ method: 'cash', amount: '', reference: '' }];
+  renderPayments();
+}
+
+function paymentsTotal() {
+  let total = 0;
+  for (const p of state.payments) {
+    const amount = parseGhs(p.amount);
+    if (amount === null) return null;
+    total += amount;
+  }
+  return total;
+}
+
+function renderPayments() {
+  $('payment-lines').innerHTML = state.payments
+    .map(
+      (p, index) => `
+    <li class="payment-line" data-index="${index}">
+      <select class="pay-method" aria-label="Payment method">
+        ${PAYMENT_METHODS.map(([value, label]) => `<option value="${value}" ${value === p.method ? 'selected' : ''}>${label}</option>`).join('')}
+      </select>
+      <input class="pay-amount" inputmode="decimal" placeholder="Amount (GHS)" aria-label="Amount" value="${escapeHtml(p.amount)}" />
+      <input class="pay-ref" placeholder="Reference" aria-label="Reference" value="${escapeHtml(p.reference)}" ${NEEDS_REFERENCE.has(p.method) ? '' : 'hidden'} />
+      ${index > 0 ? '<button type="button" class="pay-remove" aria-label="Remove payment">&times;</button>' : ''}
     </li>`,
     )
     .join('');
-  $('cart-empty').hidden = lines.length > 0;
-  const total = lines.reduce((sum, { product, quantity, discount }) => sum + product.unitPrice * quantity - discount, 0);
-  $('cart-total').textContent = lines.length ? `Total (pre-till pricing): ${money(total)}` : '';
-  $('checkout').disabled = lines.length === 0;
+  updateRemaining();
+}
+
+function updateRemaining() {
+  const total = state.quote?.total ?? null;
+  const paid = paymentsTotal();
+  let text = '';
+  let ready = total !== null && state.cart.size > 0;
+  if (total !== null && paid !== null) {
+    const remaining = total - paid;
+    text = remaining === 0 ? 'Payments match the total.' : remaining > 0 ? `Still to pay: ${money(remaining)}` : `Over by ${money(-remaining)}`;
+    ready = ready && remaining === 0;
+  } else if (total !== null) {
+    text = 'Enter each payment amount, e.g. 12.50';
+    ready = false;
+  }
+  $('pay-remaining').textContent = text;
+  $('checkout').disabled = !ready;
+}
+
+function paymentPayload() {
+  return state.payments.map((p) => ({
+    method: p.method,
+    amount: parseGhs(p.amount),
+    ...(NEEDS_REFERENCE.has(p.method) ? { reference: p.reference.trim() } : {}),
+  }));
 }
 
 /* ----------------------------------------------------------------- checkout */
 
-async function checkout() {
+async function checkout(approval) {
   $('checkout-error').textContent = '';
-  const lines = [...state.cart.values()].map(({ product, quantity, discount }) => ({
-    productId: product.productId,
-    quantity,
-    discount,
-  }));
-  const paymentMethod = $('payment-method').value;
+  const body = { lines: cartLines(), payments: paymentPayload(), ...(approval ? { approval } : {}) };
   try {
-    const receipt = await api('/api/checkout', { method: 'POST', body: JSON.stringify({ lines, paymentMethod }) });
+    const receipt = await api('/api/checkout', { method: 'POST', body: JSON.stringify(body) });
+    $('approval-dialog').close();
     state.cart.clear();
+    resetPayments();
     renderCart();
     showReceipt(receipt);
     refreshProducts();
     refreshShift();
-    // Mobile money is confirmed by the provider, not by the cashier: show the
-    // pending attempt and hand it to the provider, then follow its verdict.
-    if (receipt.paymentStatus === 'pending' && receipt.paymentId) {
-      await followUpMobileMoney(receipt.paymentId);
-    }
   } catch (error) {
+    if (error.body?.code === 'approval_required') return askApproval(error.message);
+    if (error.body?.code === 'approval_rejected') {
+      $('approval-error').textContent = 'Manager PIN not accepted.';
+      return;
+    }
+    if ($('approval-dialog').open) $('approval-dialog').close();
     $('checkout-error').textContent = error.message;
   }
 }
 
-/* ------------------------------------------------------------------- momo */
-
-const MOMO_POLL_INTERVAL_MS = 2000;
-const MOMO_POLL_MAX_ATTEMPTS = 5;
-
-async function followUpMobileMoney(paymentId) {
-  const status = $('payment-status');
-  try {
-    const initiated = await api('/api/payments/mobile-money/initiate', {
-      method: 'POST',
-      body: JSON.stringify({ paymentId }),
-    });
-    status.textContent = initiated.instructions
-      ? `MoMo: awaiting approval — ${initiated.instructions}`
-      : 'MoMo: awaiting provider confirmation…';
-    // The payment stays pending until the PROVIDER's verdict arrives; polling
-    // re-checks it, and a later sale cycle can always poll again.
-    for (let attempt = 1; attempt <= MOMO_POLL_MAX_ATTEMPTS; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, MOMO_POLL_INTERVAL_MS));
-      const payment = await api(`/api/payments/${encodeURIComponent(paymentId)}`);
-      if (payment.status === 'confirmed') {
-        status.textContent = `MoMo payment confirmed${payment.providerRef ? ` — ref ${payment.providerRef}` : ''}`;
-        return;
-      }
-      if (payment.status === 'failed') {
-        status.textContent = `MoMo payment failed: ${payment.failureReason ?? 'provider reported failure'}`;
-        $('checkout-error').textContent = 'Take another form of payment or retry mobile money.';
-        return;
-      }
-      if (payment.status === 'pending') status.textContent = `MoMo: still awaiting confirmation (check ${attempt}/${MOMO_POLL_MAX_ATTEMPTS})…`;
-    }
-    status.textContent = 'MoMo: still pending — the provider will confirm it; check again from this receipt.';
-  } catch (error) {
-    status.textContent = '';
-    $('checkout-error').textContent = `Mobile money initiation failed: ${error.message}`;
-  }
+function askApproval(message) {
+  const managers = state.users.filter((u) => u.role === 'manager' || u.role === 'admin');
+  $('approval-user').innerHTML = managers
+    .map((u) => `<option value="${escapeHtml(u.userId)}">${escapeHtml(u.fullName)} (${escapeHtml(u.role)})</option>`)
+    .join('');
+  $('approval-message').textContent = message;
+  $('approval-error').textContent = '';
+  $('approval-pin').value = '';
+  $('approval-reason').value = [...state.cart.values()].map((l) => l.overrideReason).find(Boolean) ?? '';
+  $('approval-dialog').showModal();
 }
 
-async function showReceipt(receipt) {
-  // Show basic receipt info first
+function submitApproval(event) {
+  event.preventDefault();
+  checkout({ approverId: $('approval-user').value, pin: $('approval-pin').value, reason: $('approval-reason').value });
+}
+
+function showReceipt(receipt) {
   $('receipt-number').textContent = `Receipt ${receipt.receiptNumber}`;
   $('receipt-lines').innerHTML = receipt.items
-    .map((item) => `<li><span>${item.quantity} \u00d7 ${item.name}</span><span>${money(item.lineTotal)}</span></li>`)
+    .map((item) => `<li><span>${item.quantity} × ${escapeHtml(item.name)}</span><span>${money(item.lineTotal)}</span></li>`)
     .join('');
   const parts = [];
   if (receipt.discountTotal > 0) parts.push(`Discount &minus;${money(receipt.discountTotal)}`);
   if (receipt.taxTotal > 0) parts.push(`VAT ${money(receipt.taxTotal)}`);
   parts.push(`<strong>Total ${money(receipt.total)}</strong>`);
   $('receipt-totals').innerHTML = parts.join(' &middot; ');
+  const label = (p) => {
+    if (p.method === 'mobile_money') return `${(p.network ?? 'MoMo').toUpperCase()} MoMo`;
+    return PAYMENT_METHODS.find(([value]) => value === p.method)?.[1] ?? p.method;
+  };
+  $('receipt-payments').innerHTML = (receipt.payments ?? [])
+    .map(
+      (p) =>
+        `<li>${escapeHtml(label(p))} ${money(p.amount)}${p.reference ? ` (ref ${escapeHtml(p.reference)})` : ''}${
+          p.status === 'pending' ? ' — <strong>unconfirmed</strong>' : ''
+        }</li>`,
+    )
+    .join('');
   $('receipt').showModal();
-  
-  // Fetch detailed sale data for full receipt formats
+}
+
+/* ------------------------------------------------------------ manager tools */
+
+async function openReport() {
+  $('report-cashier').innerHTML = ['<option value="">All cashiers</option>']
+    .concat(state.users.map((u) => `<option value="${escapeHtml(u.userId)}">${escapeHtml(u.fullName)}</option>`))
+    .join('');
+  $('report-dialog').showModal();
+  await runReport();
+}
+
+async function runReport() {
+  $('report-error').textContent = '';
+  const query = new URLSearchParams();
+  if ($('report-from').value) query.set('from', $('report-from').value);
+  if ($('report-to').value) query.set('to', $('report-to').value);
+  if ($('report-cashier').value) query.set('cashier', $('report-cashier').value);
   try {
-    const sale = await api(`/api/sales/${receipt.saleId}`);
-    // Populate detailed receipt fields
-    document.getElementById('receiptDate').textContent = new Date(sale.date).toLocaleDateString();
-    document.getElementById('cashierName').textContent = sale.cashierName || 'Unknown';
-    document.getElementById('customerRef').textContent = sale.customerRef || '-';
-    const methodSelect = document.getElementById('payment-method');
-    if (methodSelect) {
-      document.getElementById('paymentOption').textContent = methodSelect.options[methodSelect.selectedIndex].text;
-    } else {
-      document.getElementById('paymentOption').textContent = 'Cash';
-    }
-    
-    // Populate items with brand/serial format
-    const itemTbody = document.getElementById('detailedItems');
-    if (itemTbody) {
-      itemTbody.innerHTML = sale.items.map((it, i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${it.name}</td>
-          <td>${it.brandName || '-'}</td>
-          <td>${it.serialNo || '-'}</td>
-          <td>${it.quantity}</td>
-          <td>${money(it.costPrice)}</td>
-          <td>5%</td>
-          <td>${money(it.quantity * it.unit_price + it.quantity * it.unit_price * 0.05)}</td>
-        </tr>
-      `).join('');
-    }
-    // Show grand total with interest
-    const grandTotal = sale.items.reduce((sum, it) => sum + it.quantity * it.unit_price + it.quantity * it.unit_price * 0.05, 0);
-    document.getElementById('grandTotal').textContent = money(grandTotal);
-    // Store last sale ID for future reference
-    localStorage.setItem('lastSaleId', sale.saleId);
+    const report = await api(`/api/reports/sales?${query}`);
+    $('report-rows').innerHTML = report.sales
+      .map(
+        (s) => `<tr><td>${escapeHtml(s.receiptNumber)}</td><td>${new Date(s.date).toLocaleString()}</td><td>${escapeHtml(
+          s.cashierName,
+        )}</td><td>${money(s.total)}</td><td>${money(s.received)}</td><td>${money(s.unconfirmed)}</td></tr>`,
+      )
+      .join('');
+    $('report-total').textContent = money(report.totals.sales);
+    $('report-received').textContent = money(report.totals.received);
+    $('report-unconfirmed').textContent = money(report.totals.unconfirmed);
   } catch (error) {
-    console.error('Failed to fetch detailed receipt:', error);
+    $('report-error').textContent = error.message;
   }
 }
 
+async function openMomo() {
+  $('momo-dialog').showModal();
+  await loadMomo();
+}
+
+async function loadMomo() {
+  $('momo-error').textContent = '';
+  try {
+    const rows = await api('/api/payments/unconfirmed');
+    $('momo-rows').innerHTML = rows
+      .map(
+        (r) => `<tr data-payment="${escapeHtml(r.paymentId)}"><td>${escapeHtml(r.receiptNumber)}</td><td>${escapeHtml(
+          r.network.toUpperCase(),
+        )}</td><td>${escapeHtml(r.reference)}</td><td>${money(r.amount)}</td><td><button type="button" class="momo-confirm">Mark confirmed</button></td></tr>`,
+      )
+      .join('');
+  } catch (error) {
+    $('momo-error').textContent = error.message;
+  }
+}
+
+async function confirmMomo(paymentId) {
+  try {
+    await api(`/api/payments/${encodeURIComponent(paymentId)}/confirm`, { method: 'POST' });
+    await loadMomo();
+  } catch (error) {
+    $('momo-error').textContent = error.message;
+  }
+}
 
 /* -------------------------------------------------------------------- wiring */
 
 $('login-form').addEventListener('submit', login);
 $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' }).finally(showLogin));
 $('open-shift').addEventListener('click', openShift);
-$('checkout').addEventListener('click', checkout);
+$('checkout').addEventListener('click', () => checkout());
 $('receipt-close').addEventListener('click', () => $('receipt').close());
 $('cart-lines').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
   const productId = button.closest('li').dataset.product;
   const line = state.cart.get(productId);
-  if (button.dataset.cart === 'inc') line.quantity += 1;
-  if (button.dataset.cart === 'dec' && line.quantity > 0) line.quantity -= 1;
-  if (button.dataset.cart === 'del' || line.quantity === 0) state.cart.delete(productId);
+  const action = button.dataset.cart;
+  if (action === 'price') return changePrice(line);
+  if (action === 'discount') return changeDiscount(line);
+  if (action === 'inc') line.quantity += 1;
+  if (action === 'dec' && line.quantity > 0) line.quantity -= 1;
+  if (action === 'del' || line.quantity === 0) state.cart.delete(productId);
   renderCart();
 });
 $('catalog').addEventListener('click', (event) => {
   const card = event.target.closest('.product');
   if (card && !card.classList.contains('out-of-stock')) addToCart(card.dataset.product);
 });
-
-function renderManagementButtons() {
-  const mBtns = $('manager-actions');
-  const aBtns = $('admin-actions');
-  const sBtn = $('sales-report');
-  if (state.showManagerActions) {
-    mBtns.hidden = false;
-  } else {
-    mBtns.hidden = true;
-  }
-  if (state.showAdminActions) {
-    aBtns.hidden = false;
-  } else {
-    aBtns.hidden = true;
-  }
-  if (state.showReports) {
-    sBtn.hidden = false;
-  } else {
-    sBtn.hidden = true;
-  }
-}
+$('payment-lines').addEventListener('input', (event) => {
+  const row = event.target.closest('.payment-line');
+  if (!row) return;
+  const payment = state.payments[Number(row.dataset.index)];
+  if (event.target.classList.contains('pay-amount')) payment.amount = event.target.value;
+  if (event.target.classList.contains('pay-ref')) payment.reference = event.target.value;
+  updateRemaining();
+});
+$('payment-lines').addEventListener('change', (event) => {
+  if (!event.target.classList.contains('pay-method')) return;
+  const row = event.target.closest('.payment-line');
+  state.payments[Number(row.dataset.index)].method = event.target.value;
+  row.querySelector('.pay-ref').hidden = !NEEDS_REFERENCE.has(event.target.value);
+});
+$('payment-lines').addEventListener('click', (event) => {
+  if (!event.target.classList.contains('pay-remove')) return;
+  state.payments.splice(Number(event.target.closest('.payment-line').dataset.index), 1);
+  renderPayments();
+});
+$('add-payment').addEventListener('click', () => {
+  const remaining = (state.quote?.total ?? 0) - (paymentsTotal() ?? 0);
+  state.payments.push({ method: 'cash', amount: remaining > 0 ? toGhsText(remaining) : '', reference: '' });
+  renderPayments();
+});
+$('approval-form').addEventListener('submit', submitApproval);
+$('approval-cancel').addEventListener('click', () => $('approval-dialog').close());
+$('sales-report').addEventListener('click', openReport);
+$('report-run').addEventListener('click', runReport);
+$('report-close').addEventListener('click', () => $('report-dialog').close());
+$('momo-pending').addEventListener('click', openMomo);
+$('momo-close').addEventListener('click', () => $('momo-dialog').close());
+$('momo-rows').addEventListener('click', (event) => {
+  if (!event.target.classList.contains('momo-confirm')) return;
+  confirmMomo(event.target.closest('tr').dataset.payment);
+});
 
 initSession();
-
-// Sales report click handler
-$('sales-report').addEventListener('click', async () => {
-  const report = await api('/api/reports/sales');
-  // Simple table display in an alert for now
-  let rows = '';
-  report.forEach((sale, i) => {
-    rows += `<tr><td>${i + 1}</td><td>${sale.receiptNumber}</td><td>${new Date(sale.date).toLocaleDateString()}</td><td>${sale.cashierName}</td><td>${money(sale.total)}</td></tr>`;
-  });
-  const table = `<table style="width: 100%; border-collapse: collapse; margin-top: 1rem;"><thead><tr><th style="padding: 0.5rem; border: 1px solid #000; text-align: left;">#</th><th style="padding: 0.5rem; border: 1px solid #000; text-align: left;">Receipt</th><th style="padding: 0.5rem; border: 1px solid #000; text-align: left;">Date</th><th style="padding: 0.5rem; border: 1px solid #000; text-align: left;">Cashier</th><th style="padding: 0.5rem; border: 1px solid #000; text-align: left;">Total</th></tr></thead><tbody>${rows}</tbody></table>`;
-  alert(`Sales Report\n\n${table}`);
-});
