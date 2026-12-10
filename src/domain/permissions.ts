@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 /**
  * Role model and the controls the spec calls out: who may void, discount,
  * override a price, and adjust stock — and which of those need a second pair of
@@ -68,8 +69,9 @@ export function assertCan(role: Role, capability: Capability): void {
   }
 }
 
-export class PermissionError extends Error {
+export class PermissionError extends DomainError {
   override name = 'PermissionError';
+  override readonly status = 403;
 }
 
 export interface DiscountCheck {

@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { assertApproval } from './approvals.ts';
@@ -17,7 +18,7 @@ import { requireUser } from './users.ts';
  * reason; adjustments larger than the threshold require a manager approval.
  */
 
-export class InventoryError extends Error {
+export class InventoryError extends DomainError {
   override name = 'InventoryError';
 }
 

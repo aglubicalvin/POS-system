@@ -36,6 +36,10 @@ const state = {
   /** [{ method, amount (text), reference }] */
   payments: [],
   pendingApproval: null,
+  /** One idempotency key per cart: reused when the same cart is resent, new when it changes. */
+  checkoutKey: null,
+  checkoutFingerprint: null,
+  checkoutInFlight: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -312,7 +316,7 @@ function updateRemaining() {
     ready = false;
   }
   $('pay-remaining').textContent = text;
-  $('checkout').disabled = !ready;
+  $('checkout').disabled = !ready || state.checkoutInFlight;
 }
 
 function paymentPayload() {
@@ -326,10 +330,23 @@ function paymentPayload() {
 /* ----------------------------------------------------------------- checkout */
 
 async function checkout(approval) {
+  if (state.checkoutInFlight) return;
   $('checkout-error').textContent = '';
-  const body = { lines: cartLines(), payments: paymentPayload(), ...(approval ? { approval } : {}) };
+  const cart = { lines: cartLines(), payments: paymentPayload() };
+  // The same cart resent (a retry, or with a manager's approval) keeps its key,
+  // so the server returns the sale it already made instead of a second one.
+  const fingerprint = JSON.stringify(cart);
+  if (fingerprint !== state.checkoutFingerprint) {
+    state.checkoutKey = crypto.randomUUID();
+    state.checkoutFingerprint = fingerprint;
+  }
+  const body = { checkoutKey: state.checkoutKey, ...cart, ...(approval ? { approval } : {}) };
+  state.checkoutInFlight = true;
+  $('checkout').disabled = true;
   try {
     const receipt = await api('/api/checkout', { method: 'POST', body: JSON.stringify(body) });
+    state.checkoutKey = null;
+    state.checkoutFingerprint = null;
     $('approval-dialog').close();
     state.cart.clear();
     resetPayments();
@@ -345,6 +362,9 @@ async function checkout(approval) {
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
     $('checkout-error').textContent = error.message;
+  } finally {
+    state.checkoutInFlight = false;
+    updateRemaining();
   }
 }
 
@@ -442,7 +462,11 @@ async function loadMomo() {
       .map(
         (r) => `<tr data-payment="${escapeHtml(r.paymentId)}"><td>${escapeHtml(r.receiptNumber)}</td><td>${escapeHtml(
           r.network.toUpperCase(),
-        )}</td><td>${escapeHtml(r.reference)}</td><td>${money(r.amount)}</td><td><button type="button" class="momo-confirm">Mark confirmed</button> <button type="button" class="momo-not-received">Not received</button></td></tr>`,
+        )}</td><td>${escapeHtml(r.reference)}</td><td>${money(r.amount)}</td><td>${
+          canReconcile()
+            ? '<button type="button" class="momo-confirm">Mark confirmed</button> <button type="button" class="momo-not-received">Not received</button>'
+            : ''
+        }</td></tr>`,
       )
       .join('');
   } catch (error) {
@@ -450,25 +474,37 @@ async function loadMomo() {
   }
 }
 
-function askNotReceived(row) {
-  $('momo-fail-form').dataset.payment = row.dataset.payment;
-  $('momo-fail-message').textContent = `Mark ${row.cells[2].textContent} (${row.cells[3].textContent}) as never received? A manager's PIN and a reason are needed.`;
-  $('momo-fail-user').innerHTML = managerOptions();
-  $('momo-fail-pin').value = '';
-  $('momo-fail-reason').value = '';
-  $('momo-fail-form').hidden = false;
+/** Managers and admins act on unconfirmed MoMo; cashiers only see the list (the server re-checks). */
+const canReconcile = () => state.user?.role === 'manager' || state.user?.role === 'admin';
+
+/** action: 'confirm' or 'not-received'. Either needs a manager's PIN and a reason. */
+function askMomoApproval(row, action) {
+  const form = $('momo-approval-form');
+  form.dataset.payment = row.dataset.payment;
+  form.dataset.action = action;
+  const what = `${row.cells[2].textContent} (${row.cells[3].textContent})`;
+  $('momo-approval-message').textContent =
+    action === 'confirm'
+      ? `Confirm ${what} arrived on the shop's MoMo account? A manager's PIN and a reason are needed.`
+      : `Mark ${what} as never received? A manager's PIN and a reason are needed.`;
+  $('momo-approval-submit').textContent = action === 'confirm' ? 'Mark confirmed' : 'Mark not received';
+  $('momo-approval-user').innerHTML = managerOptions();
+  $('momo-approval-pin').value = '';
+  $('momo-approval-reason').value = '';
+  form.hidden = false;
 }
 
-async function markNotReceived(event) {
+async function submitMomoApproval(event) {
   event.preventDefault();
   $('momo-error').textContent = '';
-  const approval = { approverId: $('momo-fail-user').value, pin: $('momo-fail-pin').value, reason: $('momo-fail-reason').value };
+  const form = $('momo-approval-form');
+  const approval = { approverId: $('momo-approval-user').value, pin: $('momo-approval-pin').value, reason: $('momo-approval-reason').value };
   try {
-    await api(`/api/payments/${encodeURIComponent($('momo-fail-form').dataset.payment)}/not-received`, {
+    await api(`/api/payments/${encodeURIComponent(form.dataset.payment)}/${form.dataset.action}`, {
       method: 'POST',
       body: JSON.stringify({ approval }),
     });
-    $('momo-fail-form').hidden = true;
+    form.hidden = true;
     await loadMomo();
   } catch (error) {
     $('momo-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;
@@ -485,15 +521,6 @@ async function changeDiscountLimit() {
     await api('/api/settings/discount-limit', { method: 'POST', body: JSON.stringify({ limitBp }) });
   } catch (error) {
     alert(error.message);
-  }
-}
-
-async function confirmMomo(paymentId) {
-  try {
-    await api(`/api/payments/${encodeURIComponent(paymentId)}/confirm`, { method: 'POST' });
-    await loadMomo();
-  } catch (error) {
-    $('momo-error').textContent = error.message;
   }
 }
 
@@ -552,16 +579,16 @@ $('report-run').addEventListener('click', runReport);
 $('report-close').addEventListener('click', () => $('report-dialog').close());
 $('momo-pending').addEventListener('click', openMomo);
 $('momo-close').addEventListener('click', () => {
-  $('momo-fail-form').hidden = true;
+  $('momo-approval-form').hidden = true;
   $('momo-dialog').close();
 });
 $('momo-rows').addEventListener('click', (event) => {
   const row = event.target.closest('tr');
-  if (event.target.classList.contains('momo-confirm')) confirmMomo(row.dataset.payment);
-  if (event.target.classList.contains('momo-not-received')) askNotReceived(row);
+  if (event.target.classList.contains('momo-confirm')) askMomoApproval(row, 'confirm');
+  if (event.target.classList.contains('momo-not-received')) askMomoApproval(row, 'not-received');
 });
-$('momo-fail-form').addEventListener('submit', markNotReceived);
-$('momo-fail-cancel').addEventListener('click', () => ($('momo-fail-form').hidden = true));
+$('momo-approval-form').addEventListener('submit', submitMomoApproval);
+$('momo-approval-cancel').addEventListener('click', () => ($('momo-approval-form').hidden = true));
 $('discount-limit').addEventListener('click', changeDiscountLimit);
 
 initSession();

@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { newUuid } from './ids.ts';
@@ -31,7 +32,7 @@ export interface PaymentRow {
   updated_at: string;
 }
 
-export class PaymentError extends Error {
+export class PaymentError extends DomainError {
   override name = 'PaymentError';
 }
 
@@ -103,15 +104,24 @@ export function createPayment(db: Db, input: CreatePaymentInput): PaymentRow {
  * per method (and MoMo network) in this till's database, whatever became of the
  * first payment. Case and surrounding spaces don't make a new reference.
  */
-function assertReferenceUnused(db: Db, method: PaymentMethod, provider: string | null, reference: string): void {
+export function assertReferenceUnused(
+  db: Db,
+  method: PaymentMethod,
+  provider: string | null,
+  reference: string,
+  exceptPaymentId: string | null = null,
+): void {
+  // Migration 0003's unique index enforces the same rule; this gives the clear message.
   const clash = get<{ receipt_number: string }>(
     db,
     `SELECT s.receipt_number FROM payments p JOIN sales s ON s.sale_id = p.sale_id
       WHERE p.method = ? AND COALESCE(p.provider, '') = ? AND UPPER(TRIM(p.provider_ref)) = UPPER(TRIM(?))
+        AND p.payment_id IS NOT ?
       LIMIT 1`,
     method,
     provider ?? '',
     reference,
+    exceptPaymentId,
   );
   if (clash) {
     throw new PaymentError(`reference ${reference.trim()} was already used for a payment on receipt ${clash.receipt_number}`);
@@ -136,6 +146,7 @@ function transition(
   to: PaymentStatus,
   patch: Partial<PaymentRow> = {},
   actorId: string | null = null,
+  auditExtra: Record<string, string> = {},
 ): PaymentRow {
   return transaction(db, () => {
     const payment = findPayment(db, paymentId);
@@ -143,6 +154,9 @@ function transition(
     if (payment.status === to) return payment; // idempotent repeat
     if (!ALLOWED[payment.status].includes(to)) {
       throw new PaymentError(`illegal payment transition ${payment.status} -> ${to}`);
+    }
+    if (patch.provider_ref) {
+      assertReferenceUnused(db, payment.method, payment.provider, patch.provider_ref, payment.payment_id);
     }
     run(
       db,
@@ -157,8 +171,12 @@ function transition(
     const updated = findPayment(db, paymentId)!;
     // Attribute the audit + outbox rows to the device that owns the sale so the
     // per-device audit chain stays contiguous and the event routes home.
-    const deviceId =
-      get<{ device_id: string }>(db, 'SELECT device_id FROM sales WHERE sale_id = ?', updated.sale_id)?.device_id ?? '';
+    const sale = get<{ device_id: string; cashier_id: string }>(
+      db,
+      'SELECT device_id, cashier_id FROM sales WHERE sale_id = ?',
+      updated.sale_id,
+    );
+    const deviceId = sale?.device_id ?? '';
     appendAudit(db, {
       deviceId,
       actorId,
@@ -170,7 +188,10 @@ function transition(
         method: updated.method,
         amount: updated.amount,
         providerRef: updated.provider_ref,
+        // Who took the payment, and who (if anyone) approved this change.
+        sellerId: sale?.cashier_id ?? null,
         ...(to === 'failed' ? { reason: updated.failure_reason } : {}),
+        ...auditExtra,
       },
     });
     enqueue(db, {
@@ -184,14 +205,26 @@ function transition(
   });
 }
 
+/** A person approved a payment change at the till: logged with the approver and the reason. */
+export interface PaymentApproval {
+  approverId: string;
+  reason: string;
+}
+
 /** Cashier/terminal confirms funds received. Idempotent. `actorId` is who confirmed it, when a person did. */
-export function confirmPayment(db: Db, paymentId: string, providerRef?: string, actorId: string | null = null): PaymentRow {
-  return transition(db, paymentId, 'confirmed', { provider_ref: providerRef ?? null }, actorId);
+export function confirmPayment(
+  db: Db,
+  paymentId: string,
+  providerRef?: string,
+  actorId: string | null = null,
+  approval?: PaymentApproval,
+): PaymentRow {
+  return transition(db, paymentId, 'confirmed', { provider_ref: providerRef ?? null }, actorId, approval ? { ...approval } : {});
 }
 
 /** Provider or a person marks the attempt failed. Idempotent. `actorId` is who decided, when a person did. */
 export function failPayment(db: Db, paymentId: string, reason: string, actorId: string | null = null): PaymentRow {
-  return transition(db, paymentId, 'failed', { failure_reason: reason }, actorId);
+  return transition(db, paymentId, 'failed', { failure_reason: reason }, actorId, actorId ? { approverId: actorId } : {});
 }
 
 export interface ReconciliationResult {

@@ -60,6 +60,48 @@ export const MIGRATIONS: readonly Migration[] = [
                )`);
     },
   },
+  {
+    // A card, bank or MoMo reference proves one payment: unique per method and
+    // provider, ignoring case and surrounding spaces. COALESCE because SQLite
+    // treats NULL providers (card, bank) as all different in a unique index.
+    // Existing duplicates are never dropped: the upgrade stops and names them.
+    version: '0003',
+    name: 'payment_reference_unique',
+    needed: (db) => !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'ux_payments_reference'").get(),
+    up: (db) => {
+      const duplicates = db
+        .prepare(
+          `SELECT method, COALESCE(provider, '') AS provider, UPPER(TRIM(provider_ref)) AS reference, COUNT(*) AS n
+             FROM payments WHERE provider_ref IS NOT NULL
+            GROUP BY 1, 2, 3 HAVING COUNT(*) > 1 ORDER BY 1, 2, 3`,
+        )
+        .all() as Array<{ method: string; provider: string; reference: string; n: number }>;
+      if (duplicates.length > 0) {
+        const list = duplicates.map((d) => `${d.method}${d.provider ? ` (${d.provider})` : ''} ${d.reference} x${d.n}`).join('; ');
+        throw new Error(
+          `migration 0003 stopped: ${duplicates.length} duplicate payment reference(s) must be resolved by hand before this till can upgrade (nothing was changed): ${list}`,
+        );
+      }
+      db.exec(`CREATE UNIQUE INDEX ux_payments_reference
+                 ON payments (method, COALESCE(provider, ''), UPPER(TRIM(provider_ref)))
+               WHERE provider_ref IS NOT NULL`);
+    },
+  },
+  {
+    // Checkout idempotency: a retried request returns the sale it already made.
+    version: '0004',
+    name: 'checkout_requests',
+    needed: (db) => tableSql(db, 'checkout_requests') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE checkout_requests (
+                 checkout_key  TEXT PRIMARY KEY,
+                 request_hash  TEXT NOT NULL,
+                 sale_id       TEXT NOT NULL REFERENCES sales(sale_id),
+                 response_json TEXT NOT NULL,
+                 created_at    TEXT NOT NULL
+               )`);
+    },
+  },
 ];
 
 /**

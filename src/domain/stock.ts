@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { newUuid } from './ids.ts';
 
@@ -60,7 +61,7 @@ export interface MovementRow {
   created_at: string;
 }
 
-export class StockError extends Error {
+export class StockError extends DomainError {
   override name = 'StockError';
 }
 

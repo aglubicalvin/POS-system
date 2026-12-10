@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { get, nowIso, run, scalar, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { newUuid } from './ids.ts';
@@ -31,7 +32,7 @@ export interface ShiftRow {
 /** Variance beyond this (minor units) needs an approving manager on close. */
 export const VARIANCE_APPROVAL_THRESHOLD = 500;
 
-export class ShiftError extends Error {
+export class ShiftError extends DomainError {
   override name = 'ShiftError';
 }
 

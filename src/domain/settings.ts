@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { assertCan, CASHIER_MAX_DISCOUNT_BP, type Role } from './permissions.ts';
@@ -7,7 +8,7 @@ import { assertCan, CASHIER_MAX_DISCOUNT_BP, type Role } from './permissions.ts'
  * part of the schema shared with the server). Every change is audited.
  */
 
-export class SettingsError extends Error {
+export class SettingsError extends DomainError {
   override name = 'SettingsError';
 }
 

@@ -89,9 +89,10 @@ TILL_DB=./data/till.sqlite TILL_DEVICE_ID=<device-uuid> npm run till
   `registerDevice` and `createUser`.
 - Payment methods at the till: cash, card, bank transfer, MTN MoMo, Telecel
   Cash, AT Money; a sale can be split across several. Card, bank and MoMo need
-  a reference. MoMo stays **unconfirmed** until someone marks it confirmed
-  under "Unconfirmed MoMo", and the sales report keeps it apart from money
-  received. Credit and hire purchase are not taken at the till.
+  a reference. MoMo stays **unconfirmed** until a manager or admin marks it
+  confirmed (or not received) under "Unconfirmed MoMo", with a manager PIN and
+  a reason; the sales report keeps it apart from money received. Credit and
+  hire purchase are not taken at the till.
 
 ## Running in development and production
 

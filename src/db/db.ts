@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from './migrations.ts';
 import { SCHEMA_SQLITE } from './schema.ts';
@@ -20,7 +22,19 @@ export function nowIso(): string {
  * Unified migration tracking.
  */
 export function openDb(path = ':memory:'): Db {
+  // A fresh clone has no data/ directory yet: create the file's parent.
+  if (path !== ':memory:' && !path.startsWith('file:')) mkdirSync(dirname(resolve(path)), { recursive: true });
   const db = new DatabaseSync(path);
+  try {
+    return prepare(db, path);
+  } catch (error) {
+    // A failed migration must not leave the file open (and locked) behind it.
+    db.close();
+    throw error;
+  }
+}
+
+function prepare(db: Db, path: string): Db {
   db.exec('PRAGMA foreign_keys = ON;');
   if (path !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');

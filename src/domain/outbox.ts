@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { eventIdempotencyKey, newUuid } from './ids.ts';
 
@@ -61,7 +62,7 @@ export interface EnqueueInput {
   version?: number;
 }
 
-export class OutboxError extends Error {
+export class OutboxError extends DomainError {
   override name = 'OutboxError';
 }
 

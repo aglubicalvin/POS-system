@@ -99,5 +99,13 @@ export function assertApproval(
   if (approval.action !== action) {
     throw new PermissionError(`approval is for '${approval.action}', not '${action}'`);
   }
+  // The approver's role is checked again NOW: an approval by someone since
+  // deactivated or demoted no longer counts.
+  const approver = get<{ role: Role; is_active: number }>(db, 'SELECT role, is_active FROM users WHERE user_id = ?', approval.approved_by);
+  if (!approver || !approver.is_active) throw new PermissionError('the approver has been deactivated; the approval no longer counts');
+  const capability = APPROVAL_CAPABILITY[action];
+  if (capability && !can(approver.role, capability)) {
+    throw new PermissionError(`the approver is no longer allowed to approve '${action}' (role is now '${approver.role}')`);
+  }
   return approval;
 }

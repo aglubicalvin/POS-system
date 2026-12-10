@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { newUuid } from './ids.ts';
@@ -118,7 +119,7 @@ export interface CheckoutResult {
   receiptNumber: ReceiptNumber;
 }
 
-export class CheckoutError extends Error {
+export class CheckoutError extends DomainError {
   override name = 'CheckoutError';
 }
 

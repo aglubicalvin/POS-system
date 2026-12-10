@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,20 +13,19 @@ import {
   type ApprovalAction,
   type CheckoutLineInput,
 } from '../domain/checkout.ts';
-import { MoneyError } from '../domain/money.ts';
-import { createPayment, confirmPayment, failPayment, PaymentError, type PaymentMethod } from '../domain/payments.ts';
-import { cashierDiscountLimitBp, percentText, setCashierDiscountLimitBp, SettingsError } from '../domain/settings.ts';
+import { createPayment, confirmPayment, failPayment, type PaymentMethod, type PaymentRow } from '../domain/payments.ts';
+import { domainErrorStatus } from '../domain/errors.ts';
+import { cashierDiscountLimitBp, percentText, setCashierDiscountLimitBp } from '../domain/settings.ts';
 import {
   findPaymentRow,
   initiateMobileMoneyPayment,
-  MomoError,
   paymentStatusView,
   verifyMobileMoneyPayment,
   type MomoProvider,
 } from '../domain/momo.ts';
-import { listProducts, ProductError, type ProductRow } from '../domain/products.ts';
+import { listProducts, type ProductRow } from '../domain/products.ts';
 import { openShift, openShiftForDevice } from '../domain/shifts.ts';
-import { can, PermissionError, type Role } from '../domain/permissions.ts';
+import { can, type Role } from '../domain/permissions.ts';
 import { verifyPin } from '../domain/users.ts';
 
 /** 
@@ -104,7 +103,12 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
 
   const server = createServer((req, res) => {
     route(db, sessions, options.deviceId, options.momoProvider, req, res).catch((error) => {
-      respondJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      // A rule the domain refused is the caller's problem (4xx, with its message);
+      // anything else is a fault: logged here, generic body out.
+      const status = domainErrorStatus(error);
+      if (status !== undefined) return respondJson(res, status, { error: (error as Error).message });
+      console.error(`till: ${req.method} ${req.url} failed`, error);
+      respondJson(res, 500, { error: 'internal error' });
     });
   });
 
@@ -413,6 +417,19 @@ async function route(
     const plan = parsePayments(body, Boolean(momoProvider));
     if ('error' in plan) return respondJson(res, 400, { error: plan.error });
 
+    // Idempotency: the till sends one key per cart and reuses it on a retry. A
+    // key already used returns that sale (same cart) or is refused (other cart),
+    // before anything else is checked or written.
+    const checkoutKey = body.checkoutKey === undefined ? null : body.checkoutKey;
+    if (checkoutKey !== null && (typeof checkoutKey !== 'string' || !/^[A-Za-z0-9_.:-]{8,128}$/.test(checkoutKey))) {
+      return respondJson(res, 400, { error: 'checkoutKey must be 8-128 letters, digits or _.:-' });
+    }
+    const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan })).digest('hex');
+    if (checkoutKey) {
+      const replay = replayCheckout(db, checkoutKey, requestHash);
+      if (replay) return respondJson(res, replay.status, replay.body);
+    }
+
     // 2. Price the cart (writes nothing) to learn which approvals it needs.
     let quote;
     try {
@@ -494,41 +511,28 @@ async function route(
             const status = line.method === 'mobile_money' ? payment : confirmPayment(db, payment.payment_id, undefined, session.userId);
             return { ...status, network: line.network ?? null };
           });
-        return { result, payments };
+        const response = checkoutResponse(result, payments);
+        // Stored with the sale, in the same transaction: a retry returns it.
+        if (checkoutKey) {
+          run(
+            db,
+            'INSERT INTO checkout_requests (checkout_key, request_hash, sale_id, response_json, created_at) VALUES (?, ?, ?, ?, ?)',
+            checkoutKey,
+            requestHash,
+            result.sale.sale_id,
+            JSON.stringify(response),
+            new Date().toISOString(),
+          );
+        }
+        return response;
       });
     } catch (error) {
+      // Lost a race for the same key (the unique constraint fired): answer with the winner.
+      const replay = checkoutKey ? replayCheckout(db, checkoutKey, requestHash) : undefined;
+      if (replay) return respondJson(res, replay.status, replay.body);
       return handleDomainError(res, error);
     }
-    const { result, payments } = outcome;
-    const headline = payments.find((p) => p.status === 'pending') ?? payments[0];
-    return respondJson(res, 201, {
-      paymentStatus: headline?.status ?? null,
-      receiptNumber: result.receiptNumber,
-      saleId: result.sale.sale_id,
-      paymentId: headline?.payment_id ?? null,
-      payments: payments.map((p) => ({
-        paymentId: p.payment_id,
-        method: p.method,
-        network: p.network,
-        amount: p.amount,
-        status: p.status,
-        reference: p.provider_ref,
-      })),
-      currency: result.sale.currency,
-      subtotal: result.sale.subtotal,
-      discountTotal: result.sale.discount_total,
-      taxTotal: result.sale.tax_total,
-      total: result.sale.total,
-      items: result.items.map((item) => ({
-        sku: item.sku,
-        name: item.name,
-        quantity: item.quantity,
-        unitPrice: item.unit_price,
-        discount: item.discount,
-        tax: item.tax,
-        lineTotal: item.line_total,
-      })),
-    });
+    return respondJson(res, 201, outcome);
   }
 
   // ---- Mobile money ---------------------------------------------------
@@ -590,7 +594,9 @@ async function route(
       return respondJson(res, 409, { error: 'only MoMo taken by hand at the till can be confirmed here' });
     }
     if (payment.status !== 'pending') return respondJson(res, 409, { error: `payment is already ${payment.status}` });
-    const confirmed = confirmPayment(db, payment.payment_id, undefined, session.userId);
+    const approved = checkMomoApproval(db, session, await readJson(req), 'confirm');
+    if ('status' in approved) return respondJson(res, approved.status, approved.body);
+    const confirmed = confirmPayment(db, payment.payment_id, undefined, approved.approverId, approved);
     return respondJson(res, 200, { paymentId: confirmed.payment_id, status: confirmed.status });
   }
 
@@ -604,19 +610,9 @@ async function route(
       return respondJson(res, 409, { error: 'only MoMo taken by hand at the till can be marked not received here' });
     }
     if (payment.status !== 'pending') return respondJson(res, 409, { error: `payment is already ${payment.status}` });
-    const body = await readJson(req);
-    const approval = body.approval as Record<string, unknown> | undefined;
-    if (!approval) return respondJson(res, 403, { code: 'approval_required', error: 'a manager must approve marking MoMo not received' });
-    const reason = String(approval.reason ?? '').trim();
-    if (!reason) return respondJson(res, 400, { error: 'the manager must give a reason' });
-    const verdict = verifyPin(db, String(approval.approverId ?? ''), String(approval.pin ?? ''), session.deviceId);
-    if (!verdict.ok || !verdict.user) {
-      return respondJson(res, 403, { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason });
-    }
-    if (!can(verdict.user.role, 'payment.reconcile')) {
-      return respondJson(res, 403, { code: 'approval_rejected', error: 'only a manager or admin can mark MoMo not received' });
-    }
-    const failed = failPayment(db, payment.payment_id, reason, verdict.user.user_id);
+    const approved = checkMomoApproval(db, session, await readJson(req), 'mark not received');
+    if ('status' in approved) return respondJson(res, approved.status, approved.body);
+    const failed = failPayment(db, payment.payment_id, approved.reason, approved.approverId);
     return respondJson(res, 200, { paymentId: failed.payment_id, status: failed.status });
   }
 
@@ -641,25 +637,96 @@ async function route(
   respondJson(res, 404, { error: 'not found' });
 }
 
+/** The checkout response: the sale as the domain priced it, and its payments. */
+function checkoutResponse(
+  result: ReturnType<typeof checkout>,
+  payments: Array<PaymentRow & { network: string | null }>,
+): Record<string, unknown> {
+  const headline = payments.find((p) => p.status === 'pending') ?? payments[0];
+  return {
+    paymentStatus: headline?.status ?? null,
+    receiptNumber: result.receiptNumber,
+    saleId: result.sale.sale_id,
+    paymentId: headline?.payment_id ?? null,
+    payments: payments.map((p) => ({
+      paymentId: p.payment_id,
+      method: p.method,
+      network: p.network,
+      amount: p.amount,
+      status: p.status,
+      reference: p.provider_ref,
+    })),
+    currency: result.sale.currency,
+    subtotal: result.sale.subtotal,
+    discountTotal: result.sale.discount_total,
+    taxTotal: result.sale.tax_total,
+    total: result.sale.total,
+    items: result.items.map((item) => ({
+      sku: item.sku,
+      name: item.name,
+      quantity: item.quantity,
+      unitPrice: item.unit_price,
+      discount: item.discount,
+      tax: item.tax,
+      lineTotal: item.line_total,
+    })),
+  };
+}
+
+/**
+ * Confirming MoMo or marking it not received: the logged-in user must be a
+ * manager or admin (payment.reconcile), AND a manager's PIN and a reason are
+ * entered for this payment. Cashiers only see the unconfirmed list.
+ */
+function checkMomoApproval(
+  db: Db,
+  session: Session,
+  body: Record<string, unknown>,
+  what: string,
+): { approverId: string; reason: string } | { status: number; body: Record<string, unknown> } {
+  if (!can(session.role, 'payment.reconcile')) {
+    return { status: 403, body: { error: `only a manager or admin can ${what} MoMo` } };
+  }
+  const approval = body.approval as Record<string, unknown> | undefined;
+  if (!approval) return { status: 403, body: { code: 'approval_required', error: `a manager's PIN and a reason are needed to ${what} MoMo` } };
+  const reason = String(approval.reason ?? '').trim();
+  if (!reason) return { status: 400, body: { error: 'the manager must give a reason' } };
+  const verdict = verifyPin(db, String(approval.approverId ?? ''), String(approval.pin ?? ''), session.deviceId);
+  if (!verdict.ok || !verdict.user) {
+    return { status: 403, body: { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason } };
+  }
+  if (!can(verdict.user.role, 'payment.reconcile')) {
+    return { status: 403, body: { code: 'approval_rejected', error: `only a manager or admin can ${what} MoMo` } };
+  }
+  return { approverId: verdict.user.user_id, reason };
+}
+
+function replayCheckout(db: Db, checkoutKey: string, requestHash: string): { status: number; body: unknown } | undefined {
+  const stored = get<{ request_hash: string; response_json: string }>(
+    db,
+    'SELECT request_hash, response_json FROM checkout_requests WHERE checkout_key = ?',
+    checkoutKey,
+  );
+  if (!stored) return undefined;
+  if (stored.request_hash !== requestHash) {
+    return { status: 409, body: { error: 'this checkout key was already used for a different cart; start a new sale' } };
+  }
+  return { status: 200, body: { ...JSON.parse(stored.response_json), replayed: true } };
+}
+
 function handleMomoDomainError(res: ServerResponse, error: unknown): void {
-  if (error instanceof MomoError) return respondJson(res, 409, { error: error.message });
+  const status = domainErrorStatus(error);
+  if (status !== undefined) return respondJson(res, status, { error: (error as Error).message });
   if (error instanceof Error) {
     return respondJson(res, /not found/.test(error.message) ? 404 : 409, { error: error.message });
   }
   throw error;
 }
 
+/** Answer a domain error with its 4xx status; rethrow anything else (a 500). */
 function handleDomainError(res: ServerResponse, error: unknown): void {
-  if (error instanceof PermissionError) return respondJson(res, 403, { error: error.message });
-  if (
-    error instanceof CheckoutError ||
-    error instanceof ProductError ||
-    error instanceof PaymentError ||
-    error instanceof SettingsError ||
-    error instanceof MoneyError
-  ) {
-    return respondJson(res, 400, { error: error.message });
-  }
+  const status = domainErrorStatus(error);
+  if (status !== undefined) return respondJson(res, status, { error: (error as Error).message });
   throw error instanceof Error ? error : new Error(String(error));
 }
 
