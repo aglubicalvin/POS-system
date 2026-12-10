@@ -170,8 +170,15 @@ suite, and reports the before/after evidence.
 - **Enforced twice.** Run `lefthook install` once per clone (lefthook from
   <https://lefthook.dev>, e.g. `npm install -g lefthook`): its commit-msg hook
   (`lefthook.yml`) rejects such messages. A hook can be skipped with
-  `--no-verify`, so CI (`.github/workflows/attribution.yml`) checks every commit
-  in the PR and the PR title and description, and lists offending lines.
+  `--no-verify`, so CI (`.github/workflows/attribution.yml`) always checks the PR
+  title and description, checks the PR's commit messages committed on or after
+  the cutoff, and lists offending lines.
+- **Cutoff.** One date in `scripts/attribution-cutoff.txt` (UTC). Commits
+  committed before it are pre-rule: CI lists them as "pre-rule, ignored". Set it
+  to the date this rule merged.
+- **What counts.** Attribution, not mentions: a `Co-Authored-By:` trailer naming
+  an AI tool or its email, a footer line or link "Generated with/by <AI tool>",
+  or an image badge naming AI. Writing about the rule in prose passes.
 - Both run `node scripts/check-attribution.mjs`; run it by hand with
   `--message-file <file>`, `--range <base>..<head>` or `--text-file <file>`.
 - History is never rewritten to remove old trailers; squash-merge messages drop them.

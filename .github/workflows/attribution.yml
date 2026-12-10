@@ -24,7 +24,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Commit messages in this PR
+      # Only commits committed on or after scripts/attribution-cutoff.txt are
+      # checked; older ones are listed as "pre-rule, ignored".
+      - name: Commit messages in this PR (from the cutoff)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
