@@ -1,0 +1,7 @@
+# Git hooks (https://lefthook.dev). Install once per clone: `lefthook install`.
+# The same check runs in CI (.github/workflows/attribution.yml), because a hook
+# can be skipped with --no-verify.
+commit-msg:
+  commands:
+    no-ai-attribution:
+      run: node scripts/check-attribution.mjs --message-file {1}

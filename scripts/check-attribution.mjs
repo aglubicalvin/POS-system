@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+// Rejects AI attribution in commit messages and PR text (AGENTS.md §16).
+//
+//   node scripts/check-attribution.mjs --message-file <file>       one commit message (lefthook commit-msg)
+//   node scripts/check-attribution.mjs --range <base>..<head>      commits in a range (CI); commits
+//                                                                  before the cutoff are listed, not checked
+//   node scripts/check-attribution.mjs --text-file <file> [label]  PR title/description (CI)
+//
+// It matches attribution, not mentions: writing about the rule in prose passes.
+// Exit 0 when clean; exit 1 and list every offending line otherwise. No dependencies.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+/** The one place the cutoff lives: commits committed before this UTC date are pre-rule. */
+export const CUTOFF_FILE = new URL('./attribution-cutoff.txt', import.meta.url);
+
+const AI_TOOL =
+  'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0';
+// After the tool name a footer may only add a model name, a version or a (note): never a sentence.
+const FOOTER_TAIL = '(?:\\s+(?:opus|sonnet|haiku|fable|[\\w.-]*\\d[\\w.-]*|\\([^)]*\\)))*';
+const AI = new RegExp(`\\b(?:${AI_TOOL})\\b|anthropic\\.com`, 'i');
+
+const RULES = [
+  {
+    // A git trailer: the line IS the trailer, naming an AI tool or its email.
+    name: 'AI Co-Authored-By trailer',
+    test: (line) => /^\s*co-authored-by\s*:/i.test(line) && AI.test(line),
+  },
+  {
+    // A footer line that is only "Generated with/by <AI tool>" (plain, bold, emoji, or as a link).
+    name: '"Generated with <AI tool>" line',
+    test: (line) =>
+      new RegExp(
+        `^[\\s\\W]*generated (?:with|by)\\s+(?:\\[\\s*)?(?:${AI_TOOL})\\b${FOOTER_TAIL}\\s*(?:\\]\\(\\S+\\))?[\\s.!*_]*$`,
+        'i',
+      ).test(line),
+  },
+  {
+    // A link whose text is "Generated with/by <AI tool>", wherever it sits in a line.
+    name: '"Generated with <AI tool>" link',
+    test: (line) => new RegExp(`\\[\\s*[^\\]]*generated (?:with|by)\\s+(?:${AI_TOOL})\\b[^\\]]*\\]\\(\\S+\\)`, 'i').test(line),
+  },
+  {
+    // A badge: a Markdown or HTML image whose alt text or URL names an AI tool or "AI generated/assisted".
+    name: 'AI badge',
+    test: (line) =>
+      [...line.matchAll(/!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>/gi)].some(([image]) =>
+        AI.test(image) || /\bai[-_ %20]*(?:generated|assisted|powered)|made[-_ %20]+with[-_ %20]+ai\b/i.test(image),
+      ),
+  },
+];
+
+/** Offending lines of one text, as [{ line, rule, text }]. Git comment lines (#) are ignored. */
+export function findAttribution(text) {
+  const hits = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (/^#/.test(line)) return;
+    const rule = RULES.find((r) => r.test(line));
+    if (rule) hits.push({ line: index + 1, rule: rule.name, text: line.trim() });
+  });
+  return hits;
+}
+
+/** The cutoff as a UTC date string (YYYY-MM-DD), from attribution-cutoff.txt. */
+export function readCutoff(file = CUTOFF_FILE) {
+  const value = readFileSync(file, 'utf8').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
+    throw new Error(`attribution cutoff must be a date like 2026-12-10, got '${value}'`);
+  }
+  return value;
+}
+
+/** True when a commit committed at `committedAtSeconds` (Unix time) falls under the rule. */
+export function isCheckedCommit(committedAtSeconds, cutoff) {
+  return committedAtSeconds * 1000 >= Date.parse(`${cutoff}T00:00:00Z`);
+}
+
+function report(label, hits) {
+  for (const hit of hits) console.error(`${label}:${hit.line}: ${hit.rule}: ${hit.text}`);
+  return hits.length;
+}
+
+function main(argv) {
+  const [mode, arg, label] = argv;
+  let found = 0;
+  if (mode === '--message-file' || mode === '--text-file') {
+    found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8')));
+  } else if (mode === '--range') {
+    const cutoff = readCutoff();
+    console.log(`checking commit messages committed on or after ${cutoff} (scripts/attribution-cutoff.txt)`);
+    const log = execFileSync('git', ['log', '--format=%H%x00%ct%x00%cI%x00%B%x1e', arg], { encoding: 'utf8', maxBuffer: 64 << 20 });
+    for (const record of log.split('\x1e')) {
+      if (!record.trim()) continue;
+      const [sha, committedAt, committedIso, body] = record.replace(/^\s+/, '').split('\0');
+      if (!isCheckedCommit(Number(committedAt), cutoff)) {
+        console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): pre-rule, ignored`);
+        continue;
+      }
+      const hits = findAttribution(body ?? '');
+      if (hits.length === 0) console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): ok`);
+      found += report(`commit ${sha.slice(0, 7)}`, hits);
+    }
+  } else {
+    console.error('usage: check-attribution.mjs --message-file <file> | --range <base>..<head> | --text-file <file> [label]');
+    return 2;
+  }
+  if (found > 0) {
+    console.error(
+      `\n${found} line(s) of AI attribution found. AGENTS.md §16: commit messages, PR titles and descriptions carry no` +
+        ' AI attribution (no AI Co-Authored-By trailers, no AI "generated" footers or links, no AI badges). Remove them and try again.',
+    );
+    return 1;
+  }
+  console.log('no AI attribution found');
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = main(process.argv.slice(2));
+}
