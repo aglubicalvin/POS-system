@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { applyMigrations } from './migrations.ts';
 import { SCHEMA_SQLITE } from './schema.ts';
 
 export type Db = DatabaseSync;
@@ -35,6 +36,7 @@ export function openDb(path = ':memory:'): Db {
   try {
     db.exec("INSERT OR IGNORE INTO schema_migrations (version, name) VALUES ('0000', 'baseline_schema');");
   } catch {}
+  applyMigrations(db);
   txDepth.set(db, 0);
   return db;
 }

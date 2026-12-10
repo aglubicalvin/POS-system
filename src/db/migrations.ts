@@ -1,0 +1,86 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { SCHEMA_SQLITE } from './schema.ts';
+
+/**
+ * Forward-only migrations for till databases that already exist on disk.
+ *
+ * A new database gets the current schema straight from SCHEMA_SQLITE; these
+ * steps bring an OLDER file up to the same shape, and every step is recorded in
+ * schema_migrations (also on a fresh database, where it has nothing to do).
+ */
+interface Migration {
+  version: string;
+  name: string;
+  /** True when this database still has the old shape. */
+  needed(db: DatabaseSync): boolean;
+  up(db: DatabaseSync): void;
+}
+
+function tableSql(db: DatabaseSync, table: string): string {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as
+    | { sql: string }
+    | undefined;
+  return row?.sql ?? '';
+}
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    // payments.method gains 'bank_transfer'. SQLite cannot alter a CHECK, so the
+    // table is rebuilt: rename the old one, create the current definition from
+    // SCHEMA_SQLITE (which also recreates its indexes), copy every row across.
+    version: '0001',
+    name: 'payments_bank_transfer',
+    needed: (db) => !tableSql(db, 'payments').includes("'bank_transfer'"),
+    up: (db) => {
+      db.exec('ALTER TABLE payments RENAME TO payments_before_0001');
+      db.exec('DROP INDEX IF EXISTS idx_payments_sale');
+      db.exec('DROP INDEX IF EXISTS idx_payments_status');
+      db.exec(SCHEMA_SQLITE);
+      db.exec(`INSERT INTO payments
+                 (payment_id, sale_id, method, amount, status, idempotency_key, provider,
+                  provider_ref, failure_reason, reconciled_at, created_at, updated_at)
+               SELECT payment_id, sale_id, method, amount, status, idempotency_key, provider,
+                      provider_ref, failure_reason, reconciled_at, created_at, updated_at
+               FROM payments_before_0001`);
+      db.exec('DROP TABLE payments_before_0001');
+    },
+  },
+];
+
+/**
+ * Apply every unrecorded migration, each in its own transaction. Foreign keys
+ * are switched off around a table rebuild (SQLite ignores that pragma inside a
+ * transaction) and checked before the step commits.
+ */
+export function applyMigrations(db: DatabaseSync): void {
+  const applied = new Set(
+    (db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: string }>).map((r) => r.version),
+  );
+  for (const migration of MIGRATIONS) {
+    if (applied.has(migration.version)) continue;
+    const rebuild = migration.needed(db);
+    if (rebuild) db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (rebuild) {
+          migration.up(db);
+          const violations = db.prepare('PRAGMA foreign_key_check').all();
+          if (violations.length > 0) {
+            throw new Error(`migration ${migration.version} left ${violations.length} foreign-key violation(s)`);
+          }
+        }
+        db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, datetime('now'))").run(
+          migration.version,
+          migration.name,
+        );
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    } finally {
+      if (rebuild) db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+}
