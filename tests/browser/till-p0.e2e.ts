@@ -243,6 +243,10 @@ test('5. split payments add up in pesewas; MoMo stays unconfirmed until marked; 
   await page.click('#momo-pending');
   const row = page.locator('#momo-rows tr', { hasText: 'MTN-TX-123' });
   await row.locator('button.momo-confirm').click();
+  await selectByText(page, '#momo-approval-user', 'Kofi Manager');
+  await page.fill('#momo-approval-pin', PIN.manager);
+  await page.fill('#momo-approval-reason', 'seen on the MTN statement');
+  await page.click('#momo-approval-submit');
   await expect(row).toHaveCount(0);
   expect(till.db.prepare('SELECT status FROM payments WHERE payment_id = ?').get(momo.payment_id)).toEqual({ status: 'confirmed' });
   report = await api(till, manager, '/api/reports/sales');
@@ -326,11 +330,22 @@ test('8. the sales report respects its date and cashier filters', async ({ page,
 test('9. only working manager/admin buttons are shown, and only to roles allowed to use them', async ({ page, till }) => {
   const dead = '#price-override, #stock-adj-large, #shift-approve, #user-mgmt, #device-reg, #report-view';
 
+  const cashierToken = await apiToken(till, till.cashier.user_id, PIN.cashier);
+  const pending = await api(till, cashierToken, '/api/checkout', {
+    lines: [{ productId: till.products['SOAP-BAR'].product_id, quantity: 1 }],
+    payments: [{ method: 'momo_mtn', amount: 900, reference: 'MTN-T9' }],
+  });
+  expect(pending.status).toBe(201);
+
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await expect(page.locator(dead)).toHaveCount(0);
   await expect(page.locator('#sales-report')).toBeHidden();
   await expect(page.locator('#momo-pending')).toBeVisible();
-  const cashierToken = await apiToken(till, till.cashier.user_id, PIN.cashier);
+  // Round 3: cashiers see unconfirmed MoMo read-only.
+  await page.click('#momo-pending');
+  await expect(page.locator('#momo-rows tr', { hasText: 'MTN-T9' })).toBeVisible();
+  await expect(page.locator('#momo-rows button')).toHaveCount(0);
+  await page.click('#momo-close');
   expect((await api(till, cashierToken, '/api/reports/sales')).status).toBe(403);
   await page.click('#logout');
 

@@ -68,13 +68,15 @@ test('11. a manager can mark unconfirmed MoMo "not received"; the sale is then o
   const url = `/api/payments/${momo.paymentId}/not-received`;
   const manager = await apiToken(till, till.manager.user_id, PIN.manager);
 
-  // A manager PIN and a reason are required; a cashier can't approve it.
+  // A manager or admin session, a manager PIN and a reason are required (round 3:
+  // a cashier session can't do it even with a manager's PIN).
   expect((await api(till, manager, url, {})).status).toBe(403);
   expect((await api(till, cashier, url, { approval: { approverId: till.cashier.user_id, pin: PIN.cashier, reason: 'x' } })).status).toBe(403);
+  expect((await api(till, cashier, url, { approval: { approverId: till.manager.user_id, pin: PIN.manager, reason: 'x' } })).status).toBe(403);
   expect((await api(till, manager, url, { approval: { approverId: till.manager.user_id, pin: PIN.manager, reason: '' } })).status).toBe(400);
   expect(till.db.prepare('SELECT status FROM payments WHERE payment_id = ?').get(momo.paymentId)).toEqual({ status: 'pending' });
 
-  const done = await api(till, cashier, url, {
+  const done = await api(till, manager, url, {
     approval: { approverId: till.manager.user_id, pin: PIN.manager, reason: 'not on the MoMo statement' },
   });
   expect(done.status).toBe(200);
@@ -101,10 +103,10 @@ test('11. a manager can mark unconfirmed MoMo "not received"; the sale is then o
   await page.click('#momo-pending');
   const row = page.locator('#momo-rows tr', { hasText: 'TEL-LOST-2' });
   await row.locator('button.momo-not-received').click();
-  await selectByText(page, '#momo-fail-user', 'Kofi Manager');
-  await page.fill('#momo-fail-pin', PIN.manager);
-  await page.fill('#momo-fail-reason', 'customer reversed it');
-  await page.click('#momo-fail-submit');
+  await selectByText(page, '#momo-approval-user', 'Kofi Manager');
+  await page.fill('#momo-approval-pin', PIN.manager);
+  await page.fill('#momo-approval-reason', 'customer reversed it');
+  await page.click('#momo-approval-submit');
   await expect(row).toHaveCount(0);
   await page.click('#momo-close');
   await page.click('#sales-report');
