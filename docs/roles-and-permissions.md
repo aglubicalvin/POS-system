@@ -20,16 +20,19 @@ missed screen cannot grant a permission the domain refuses.
 | `grn.receive` | yes | yes | yes |
 | `shift.open` / `shift.close` | yes | yes | yes |
 | `shift.approve` (variance) | — | yes | yes |
-| `payment.reconcile` | — | yes | yes |
+| `payment.reconcile` (incl. marking MoMo not received) | — | yes | yes |
 | `report.view` | yes | yes | yes |
 | `report.sales` (till sales report) | — | yes | yes |
 | `user.manage`, `device.register` | — | register | yes |
+| `settings.discount` (cashier discount limit) | — | yes | yes |
 
 ## Thresholds
 
 | Rule | Value | Behaviour |
 | --- | --- | --- |
-| Cashier discount needing approval | above 5% of the line (`CASHIER_MAX_DISCOUNT_BP`), compared in exact pesewas | `checkDiscount` returns `needsApproval`; the till asks for a manager PIN and logs the approval |
+| Cashier discount needing approval | above the till's discount limit: a setting, default 5% (`CASHIER_MAX_DISCOUNT_BP`), pending owner confirmation; compared in exact pesewas | `checkDiscount` returns `needsApproval`; the till asks for a manager PIN and logs the approval. Managers/admins change the limit ("Discount limit"); each change is logged as `setting.changed` |
+| MoMo marked not received | any unconfirmed MoMo taken at the till | Needs a manager PIN and a reason, logged as `payment.failed`; the sale then counts as outstanding |
+| Card, bank or MoMo reference | once per method (and MoMo network) in the till database | A second payment with the same reference is refused |
 | Cashier price change | any change | Needs a manager PIN and a reason; logged with old and new price |
 | Large stock adjustment | above 10 units (`LARGE_ADJUSTMENT_QTY`) | Requires `stock.adjust.large` or an approval |
 | Cash variance needing approval | above GHS 5.00 (`VARIANCE_APPROVAL_THRESHOLD`) | Shift cannot close without an approver |

@@ -45,6 +45,21 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec('DROP TABLE payments_before_0001');
     },
   },
+  {
+    // Till-only settings (the cashier discount limit). Device-local: the table
+    // is not in SCHEMA_SQLITE, which mirrors the server's schema.
+    version: '0002',
+    name: 'till_settings',
+    needed: (db) => tableSql(db, 'till_settings') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE till_settings (
+                 key        TEXT PRIMARY KEY,
+                 value      INTEGER NOT NULL,
+                 updated_by TEXT REFERENCES users(user_id),
+                 updated_at TEXT NOT NULL
+               )`);
+    },
+  },
 ];
 
 /**

@@ -5,6 +5,7 @@ import { assertApproval } from './approvals.ts';
 import { applyRate, priceLine, sum, type Minor } from './money.ts';
 import { enqueue } from './outbox.ts';
 import { can, checkDiscount, PermissionError, type Role } from './permissions.ts';
+import { cashierDiscountLimitBp } from './settings.ts';
 import { requireActiveProduct, type ProductRow } from './products.ts';
 import { nextReceiptNumber, type ReceiptNumber } from './receipt-number.ts';
 import { recordMovement } from './stock.ts';
@@ -136,6 +137,7 @@ interface PricedLine {
  * cart needs. Writes nothing, so a quote and a checkout price identically.
  */
 function priceLines(db: Db, role: Role, lines: CheckoutLineInput[]): PricedLine[] {
+  const discountLimitBp = cashierDiscountLimitBp(db);
   return lines.map((line) => {
     const product = requireActiveProduct(db, line.productId);
     if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
@@ -157,7 +159,7 @@ function priceLines(db: Db, role: Role, lines: CheckoutLineInput[]): PricedLine[
 
     const gross = unitPrice * line.quantity;
     const discount = line.discount ?? 0;
-    const decision = checkDiscount(role, discount, gross);
+    const decision = checkDiscount(role, discount, gross, discountLimitBp);
     if (!decision.allowed) throw new PermissionError(decision.reason ?? 'discount not allowed');
     if (decision.needsApproval) needs.push('sale.discount.approval');
 

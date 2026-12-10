@@ -14,7 +14,8 @@ import {
   type CheckoutLineInput,
 } from '../domain/checkout.ts';
 import { MoneyError } from '../domain/money.ts';
-import { createPayment, confirmPayment, PaymentError, type PaymentMethod } from '../domain/payments.ts';
+import { createPayment, confirmPayment, failPayment, PaymentError, type PaymentMethod } from '../domain/payments.ts';
+import { cashierDiscountLimitBp, percentText, setCashierDiscountLimitBp, SettingsError } from '../domain/settings.ts';
 import {
   findPaymentRow,
   initiateMobileMoneyPayment,
@@ -284,6 +285,25 @@ async function route(
     }
   }
 
+  // ---- Till settings ---------------------------------------------------
+
+  if (method === 'GET' && url === '/api/settings') {
+    return respondJson(res, 200, { cashierDiscountLimitBp: cashierDiscountLimitBp(db) });
+  }
+
+  if (method === 'POST' && url === '/api/settings/discount-limit') {
+    if (!can(session.role, 'settings.discount')) {
+      return respondJson(res, 403, { error: 'only a manager or admin can change the discount limit' });
+    }
+    const body = await readJson(req);
+    try {
+      const limitBp = setCashierDiscountLimitBp(db, { limitBp: body.limitBp, userId: session.userId, deviceId: session.deviceId });
+      return respondJson(res, 200, { cashierDiscountLimitBp: limitBp });
+    } catch (error) {
+      return handleDomainError(res, error);
+    }
+  }
+
   if (method === 'GET' && url === '/api/shift') {
     const shift = openShiftForDevice(db, session.deviceId);
     return respondJson(res, 200, {
@@ -335,7 +355,8 @@ async function route(
         `SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total,
                 s.total, s.created_at, s.status, u.full_name AS cashier_name,
                 (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed') AS received,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed
+                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'failed') AS not_received
            FROM sales s LEFT JOIN users u ON s.cashier_id = u.user_id
           ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
           ORDER BY s.created_at DESC`,
@@ -356,13 +377,21 @@ async function route(
       // Money actually received vs MoMo still waiting to be confirmed: never mixed.
       received: s.received,
       unconfirmed: s.unconfirmed,
-    }));
+      // Still owed by the customer: MoMo marked "not received" (never paid).
+      outstanding: Math.max(0, s.total - s.received - s.unconfirmed),
+      notReceived: s.not_received,
+    }))
+      .map((row) => ({
+        ...row,
+        paymentState: row.outstanding > 0 ? 'outstanding' : row.unconfirmed > 0 ? 'unconfirmed' : 'paid',
+      }));
     return respondJson(res, 200, {
       sales: rows,
       totals: {
         sales: rows.reduce((total, row) => total + row.total, 0),
         received: rows.reduce((total, row) => total + row.received, 0),
         unconfirmed: rows.reduce((total, row) => total + row.unconfirmed, 0),
+        outstanding: rows.reduce((total, row) => total + row.outstanding, 0),
       },
     });
   }
@@ -404,7 +433,7 @@ async function route(
         return respondJson(res, 403, {
           code: 'approval_required',
           actions: quote.approvalsNeeded,
-          error: `a manager must approve this sale (${quote.approvalsNeeded.map(describeApproval).join(' and ')})`,
+          error: `a manager must approve this sale (${quote.approvalsNeeded.map((action) => describeApproval(action, cashierDiscountLimitBp(db))).join(' and ')})`,
         });
       }
       const reason = String(approval.reason ?? '').trim();
@@ -565,6 +594,32 @@ async function route(
     return respondJson(res, 200, { paymentId: confirmed.payment_id, status: confirmed.status });
   }
 
+  // MoMo that never reached the shop's account. A manager decides (PIN +
+  // reason, logged); the sale then shows as outstanding, never as paid.
+  const notReceivedMatch = /^\/api\/payments\/([^/]+)\/not-received$/.exec(url);
+  if (method === 'POST' && notReceivedMatch) {
+    const payment = findPaymentRow(db, decodeURIComponent(notReceivedMatch[1]!));
+    if (!payment) return respondJson(res, 404, { error: 'payment not found' });
+    if (payment.method !== 'mobile_money' || !payment.provider?.startsWith('manual:')) {
+      return respondJson(res, 409, { error: 'only MoMo taken by hand at the till can be marked not received here' });
+    }
+    if (payment.status !== 'pending') return respondJson(res, 409, { error: `payment is already ${payment.status}` });
+    const body = await readJson(req);
+    const approval = body.approval as Record<string, unknown> | undefined;
+    if (!approval) return respondJson(res, 403, { code: 'approval_required', error: 'a manager must approve marking MoMo not received' });
+    const reason = String(approval.reason ?? '').trim();
+    if (!reason) return respondJson(res, 400, { error: 'the manager must give a reason' });
+    const verdict = verifyPin(db, String(approval.approverId ?? ''), String(approval.pin ?? ''), session.deviceId);
+    if (!verdict.ok || !verdict.user) {
+      return respondJson(res, 403, { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason });
+    }
+    if (!can(verdict.user.role, 'payment.reconcile')) {
+      return respondJson(res, 403, { code: 'approval_rejected', error: 'only a manager or admin can mark MoMo not received' });
+    }
+    const failed = failPayment(db, payment.payment_id, reason, verdict.user.user_id);
+    return respondJson(res, 200, { paymentId: failed.payment_id, status: failed.status });
+  }
+
   if (method === 'GET' && url.startsWith('/api/payments/') && url !== '/api/payments/mobile-money/initiate') {
     const paymentId = decodeURIComponent(url.slice('/api/payments/'.length));
     let payment = findPaymentRow(db, paymentId);
@@ -600,6 +655,7 @@ function handleDomainError(res: ServerResponse, error: unknown): void {
     error instanceof CheckoutError ||
     error instanceof ProductError ||
     error instanceof PaymentError ||
+    error instanceof SettingsError ||
     error instanceof MoneyError
   ) {
     return respondJson(res, 400, { error: error.message });
@@ -678,8 +734,8 @@ function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean):
   return plan;
 }
 
-function describeApproval(action: ApprovalAction): string {
-  return action === 'price.override' ? 'price change' : 'discount above 5%';
+function describeApproval(action: ApprovalAction, discountLimitBp: number): string {
+  return action === 'price.override' ? 'price change' : `discount above ${percentText(discountLimitBp)}%`;
 }
 
 function ghs(pesewas: number): string {

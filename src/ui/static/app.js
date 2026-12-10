@@ -121,6 +121,7 @@ async function showTill() {
 function renderManagementButtons() {
   const role = state.user?.role;
   $('sales-report').hidden = !(role === 'manager' || role === 'admin');
+  $('discount-limit').hidden = !(role === 'manager' || role === 'admin');
   $('momo-pending').hidden = false;
 }
 
@@ -347,11 +348,14 @@ async function checkout(approval) {
   }
 }
 
-function askApproval(message) {
-  const managers = state.users.filter((u) => u.role === 'manager' || u.role === 'admin');
-  $('approval-user').innerHTML = managers
+const managerOptions = () =>
+  state.users
+    .filter((u) => u.role === 'manager' || u.role === 'admin')
     .map((u) => `<option value="${escapeHtml(u.userId)}">${escapeHtml(u.fullName)} (${escapeHtml(u.role)})</option>`)
     .join('');
+
+function askApproval(message) {
+  $('approval-user').innerHTML = managerOptions();
   $('approval-message').textContent = message;
   $('approval-error').textContent = '';
   $('approval-pin').value = '';
@@ -411,12 +415,15 @@ async function runReport() {
       .map(
         (s) => `<tr><td>${escapeHtml(s.receiptNumber)}</td><td>${new Date(s.date).toLocaleString()}</td><td>${escapeHtml(
           s.cashierName,
-        )}</td><td>${money(s.total)}</td><td>${money(s.received)}</td><td>${money(s.unconfirmed)}</td></tr>`,
+        )}</td><td>${money(s.total)}</td><td>${money(s.received)}</td><td>${money(s.unconfirmed)}</td><td>${
+          s.outstanding > 0 ? `<strong>${money(s.outstanding)}</strong>` : money(0)
+        }</td></tr>`,
       )
       .join('');
     $('report-total').textContent = money(report.totals.sales);
     $('report-received').textContent = money(report.totals.received);
     $('report-unconfirmed').textContent = money(report.totals.unconfirmed);
+    $('report-outstanding').textContent = money(report.totals.outstanding);
   } catch (error) {
     $('report-error').textContent = error.message;
   }
@@ -435,11 +442,49 @@ async function loadMomo() {
       .map(
         (r) => `<tr data-payment="${escapeHtml(r.paymentId)}"><td>${escapeHtml(r.receiptNumber)}</td><td>${escapeHtml(
           r.network.toUpperCase(),
-        )}</td><td>${escapeHtml(r.reference)}</td><td>${money(r.amount)}</td><td><button type="button" class="momo-confirm">Mark confirmed</button></td></tr>`,
+        )}</td><td>${escapeHtml(r.reference)}</td><td>${money(r.amount)}</td><td><button type="button" class="momo-confirm">Mark confirmed</button> <button type="button" class="momo-not-received">Not received</button></td></tr>`,
       )
       .join('');
   } catch (error) {
     $('momo-error').textContent = error.message;
+  }
+}
+
+function askNotReceived(row) {
+  $('momo-fail-form').dataset.payment = row.dataset.payment;
+  $('momo-fail-message').textContent = `Mark ${row.cells[2].textContent} (${row.cells[3].textContent}) as never received? A manager's PIN and a reason are needed.`;
+  $('momo-fail-user').innerHTML = managerOptions();
+  $('momo-fail-pin').value = '';
+  $('momo-fail-reason').value = '';
+  $('momo-fail-form').hidden = false;
+}
+
+async function markNotReceived(event) {
+  event.preventDefault();
+  $('momo-error').textContent = '';
+  const approval = { approverId: $('momo-fail-user').value, pin: $('momo-fail-pin').value, reason: $('momo-fail-reason').value };
+  try {
+    await api(`/api/payments/${encodeURIComponent($('momo-fail-form').dataset.payment)}/not-received`, {
+      method: 'POST',
+      body: JSON.stringify({ approval }),
+    });
+    $('momo-fail-form').hidden = true;
+    await loadMomo();
+  } catch (error) {
+    $('momo-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;
+  }
+}
+
+async function changeDiscountLimit() {
+  try {
+    const { cashierDiscountLimitBp } = await api('/api/settings');
+    const input = prompt(`Cashier discount limit in % (now ${cashierDiscountLimitBp / 100}%). Above it, a manager must approve.`);
+    if (input === null) return;
+    const limitBp = parseGhs(input); // same two-decimal parsing: "7.5" -> 750 basis points
+    if (limitBp === null) return alert('Type a percentage such as 5 or 7.5');
+    await api('/api/settings/discount-limit', { method: 'POST', body: JSON.stringify({ limitBp }) });
+  } catch (error) {
+    alert(error.message);
   }
 }
 
@@ -506,10 +551,17 @@ $('sales-report').addEventListener('click', openReport);
 $('report-run').addEventListener('click', runReport);
 $('report-close').addEventListener('click', () => $('report-dialog').close());
 $('momo-pending').addEventListener('click', openMomo);
-$('momo-close').addEventListener('click', () => $('momo-dialog').close());
-$('momo-rows').addEventListener('click', (event) => {
-  if (!event.target.classList.contains('momo-confirm')) return;
-  confirmMomo(event.target.closest('tr').dataset.payment);
+$('momo-close').addEventListener('click', () => {
+  $('momo-fail-form').hidden = true;
+  $('momo-dialog').close();
 });
+$('momo-rows').addEventListener('click', (event) => {
+  const row = event.target.closest('tr');
+  if (event.target.classList.contains('momo-confirm')) confirmMomo(row.dataset.payment);
+  if (event.target.classList.contains('momo-not-received')) askNotReceived(row);
+});
+$('momo-fail-form').addEventListener('submit', markNotReceived);
+$('momo-fail-cancel').addEventListener('click', () => ($('momo-fail-form').hidden = true));
+$('discount-limit').addEventListener('click', changeDiscountLimit);
 
 initSession();

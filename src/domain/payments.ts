@@ -61,6 +61,7 @@ export function createPayment(db: Db, input: CreatePaymentInput): PaymentRow {
   return transaction(db, () => {
     const existing = findPaymentByKey(db, key);
     if (existing) return existing;
+    if (input.providerRef !== undefined) assertReferenceUnused(db, input.method, input.provider ?? null, input.providerRef);
 
     const at = nowIso();
     const row: PaymentRow = {
@@ -95,6 +96,26 @@ export function createPayment(db: Db, input: CreatePaymentInput): PaymentRow {
     );
     return row;
   });
+}
+
+/**
+ * A card slip, bank or MoMo reference proves one payment, so it may be used once
+ * per method (and MoMo network) in this till's database, whatever became of the
+ * first payment. Case and surrounding spaces don't make a new reference.
+ */
+function assertReferenceUnused(db: Db, method: PaymentMethod, provider: string | null, reference: string): void {
+  const clash = get<{ receipt_number: string }>(
+    db,
+    `SELECT s.receipt_number FROM payments p JOIN sales s ON s.sale_id = p.sale_id
+      WHERE p.method = ? AND COALESCE(p.provider, '') = ? AND UPPER(TRIM(p.provider_ref)) = UPPER(TRIM(?))
+      LIMIT 1`,
+    method,
+    provider ?? '',
+    reference,
+  );
+  if (clash) {
+    throw new PaymentError(`reference ${reference.trim()} was already used for a payment on receipt ${clash.receipt_number}`);
+  }
 }
 
 export function findPaymentByKey(db: Db, key: string): PaymentRow | undefined {
@@ -149,6 +170,7 @@ function transition(
         method: updated.method,
         amount: updated.amount,
         providerRef: updated.provider_ref,
+        ...(to === 'failed' ? { reason: updated.failure_reason } : {}),
       },
     });
     enqueue(db, {
@@ -167,9 +189,9 @@ export function confirmPayment(db: Db, paymentId: string, providerRef?: string, 
   return transition(db, paymentId, 'confirmed', { provider_ref: providerRef ?? null }, actorId);
 }
 
-/** Provider or cashier marks the attempt failed. Idempotent. */
-export function failPayment(db: Db, paymentId: string, reason: string): PaymentRow {
-  return transition(db, paymentId, 'failed', { failure_reason: reason });
+/** Provider or a person marks the attempt failed. Idempotent. `actorId` is who decided, when a person did. */
+export function failPayment(db: Db, paymentId: string, reason: string, actorId: string | null = null): PaymentRow {
+  return transition(db, paymentId, 'failed', { failure_reason: reason }, actorId);
 }
 
 export interface ReconciliationResult {

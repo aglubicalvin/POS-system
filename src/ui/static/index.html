@@ -36,6 +36,7 @@
       <!-- Only buttons that work, shown only to roles the server lets use them. -->
       <button id="momo-pending">Unconfirmed MoMo</button>
       <button id="sales-report" hidden>Sales report</button>
+      <button id="discount-limit" hidden>Discount limit</button>
     </header>
 
     <main>
@@ -57,7 +58,7 @@
       </aside>
     </main>
 
-    <!-- A manager approves a price change or a discount above 5% with their PIN. -->
+    <!-- A manager approves a price change or a discount above the cashier limit with their PIN. -->
     <dialog id="approval-dialog">
       <form id="approval-form" method="dialog">
         <h3>Manager approval</h3>
@@ -79,10 +80,10 @@
       <label>Cashier <select id="report-cashier"></select></label>
       <button id="report-run" type="button">Show</button>
       <table>
-        <thead><tr><th>Receipt</th><th>Date</th><th>Cashier</th><th>Total</th><th>Received</th><th>Unconfirmed MoMo</th></tr></thead>
+        <thead><tr><th>Receipt</th><th>Date</th><th>Cashier</th><th>Total</th><th>Received</th><th>Unconfirmed MoMo</th><th>Outstanding</th></tr></thead>
         <tbody id="report-rows"></tbody>
       </table>
-      <p>Sales <strong id="report-total"></strong> &middot; Received <strong id="report-received"></strong> &middot; Unconfirmed MoMo <strong id="report-unconfirmed"></strong></p>
+      <p>Sales <strong id="report-total"></strong> &middot; Received <strong id="report-received"></strong> &middot; Unconfirmed MoMo <strong id="report-unconfirmed"></strong> &middot; Outstanding (MoMo not received) <strong id="report-outstanding"></strong></p>
       <p id="report-error" role="alert"></p>
       <button id="report-close" type="button">Close</button>
     </dialog>
@@ -90,11 +91,19 @@
     <!-- MoMo typed in at the till waits here until someone checks it reached the shop's account. -->
     <dialog id="momo-dialog">
       <h3>Unconfirmed MoMo</h3>
-      <p>Mark a payment confirmed only after checking it arrived on the shop's MoMo account.</p>
+      <p>Mark a payment confirmed only after checking it arrived on the shop's MoMo account. If it never arrived, a manager marks it not received and the sale shows as outstanding.</p>
       <table>
         <thead><tr><th>Receipt</th><th>Network</th><th>Reference</th><th>Amount</th><th></th></tr></thead>
         <tbody id="momo-rows"></tbody>
       </table>
+      <form id="momo-fail-form" hidden>
+        <p id="momo-fail-message"></p>
+        <select id="momo-fail-user" aria-label="Manager" required></select>
+        <input id="momo-fail-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" required />
+        <input id="momo-fail-reason" type="text" placeholder="Reason" aria-label="Reason" required />
+        <button id="momo-fail-submit" type="submit">Mark not received</button>
+        <button id="momo-fail-cancel" type="button">Cancel</button>
+      </form>
       <p id="momo-error" role="alert"></p>
       <button id="momo-close" type="button">Close</button>
     </dialog>
@@ -127,7 +136,6 @@
         </table>
         <p><strong>Grand Total:</strong> <span id="grandTotal"></span></p>
       </div>
-      <p>Sync pending &mdash; uploads when the network is back.</p>
       <button id="receipt-close">New sale</button>
     </dialog>
   </section>
