@@ -140,3 +140,55 @@ qa-agent updates `tests/schema.test.ts` (canonical comparison) and
 **Fix an E2E failure.** qa-agent reproduces with `npm run e2e:supabase`, isolates
 whether it is schema, RLS or script logic, fixes the cause, re-runs only that
 suite, and reports the before/after evidence.
+
+## 15. Worktrees, scratch and identity
+
+- **Never under Temp.** Do not create clones, worktrees, scratch copies or build
+  output under `%TEMP%`, `%LOCALAPPDATA%\Temp`, `C:\Windows\Temp` or `/tmp`:
+  Windows maintenance cleanup deletes them.
+- **Location.** Use `C:\work\pos\<task-name>`. Record the path, base SHA and
+  branch in every report.
+- **No unsaved work.** Uncommitted work must not live only in a worktree. Back it
+  up outside Temp, or commit it to a local branch, before ending a session.
+- **Leave other worktrees alone.** Never run `git worktree prune`/`remove`,
+  `reset`, `clean` or `checkout` over another worktree without explicit
+  authorization.
+- **Identity.** Author-side agents act only as `aglubicalvin`. Never sign in as,
+  or act for, a reviewer account.
+- **Android native builds on Windows.** Use a short-path detached worktree (for
+  example `C:\w\<short>`): React Native's CMake/ninja output exceeds MAX_PATH
+  under `C:\work\pos\…`. Do not use `subst`: Gradle resolves it back to `C:` and
+  the build fails on mixed roots. Never run `expo prebuild` in a tracked checkout
+  without checking `git diff` afterwards: it can silently edit `app.json` and
+  `package.json`.
+
+## 16. Attribution
+
+- Commit messages, PR titles and PR descriptions carry **no AI attribution**: no
+  `Co-Authored-By` trailers naming an AI tool or its email, no "Generated with …"
+  lines, no AI badges or links.
+- **Tracked files** (code, docs, comments) carry no AI attribution either. That
+  is a rule for agents and reviewers, **not machine-checked**: the hook and CI
+  below read only commit messages and the PR title and description. A file scan
+  is left out because the checker's own tests must contain the patterns it
+  rejects.
+- **Enforced twice.** Run `lefthook install` once per clone (lefthook from
+  <https://lefthook.dev>, e.g. `npm install -g lefthook`): its commit-msg hook
+  (`lefthook.yml`) rejects such messages. A hook can be skipped with
+  `--no-verify`, so CI (`.github/workflows/attribution.yml`) always checks the PR
+  title and description (every line, Markdown headings included), checks the
+  PR's commit messages committed on or after the cutoff, and lists offending
+  lines. Only commit messages skip lines starting with `#` (git comments).
+- **Cutoff.** One date in `scripts/attribution-cutoff.txt` (UTC). Commits
+  committed before it are pre-rule: CI lists them as "pre-rule, ignored". It is
+  the day the rule was adopted (2026-12-10), so the rule's own commits are
+  checked too; it does not move to the merge date.
+- **What counts.** Attribution, not mentions: a `Co-Authored-By:` trailer (also
+  block-quoted with `>`) naming an AI tool, its address, or a co-author called
+  `AI`; a footer line or link "Generated with/by <AI tool>"; or an image badge
+  naming AI. Tools whose name is also a person's name are matched only by their
+  address. Writing about the rule in prose passes. The tool list cannot be
+  complete; reviewers still read the text.
+- Both run `node scripts/check-attribution.mjs`; run it by hand with
+  `--message-file <file>`, `--range <base>..<head>` or `--text-file <file>`.
+- History is never rewritten to remove old trailers; squash-merge messages drop them.
