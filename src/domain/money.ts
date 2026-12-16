@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 /**
  * Money math in integer minor units (1 GHS = 100 pesewas).
  *
@@ -9,7 +10,7 @@
 
 export type Minor = number;
 
-export class MoneyError extends Error {
+export class MoneyError extends DomainError {
   override name = 'MoneyError';
 }
 

@@ -17,3 +17,7 @@ server/.kotlin/
 
 # Supabase CLI local cache (not source, machine-specific)
 supabase/.temp/
+
+# Playwright output
+test-results/
+playwright-report/

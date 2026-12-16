@@ -11,9 +11,11 @@
     "demo": "node scripts/demo.ts",
     "till": "node scripts/till.ts",
     "contract:emit": "node scripts/emit-contract.ts",
-    "e2e:supabase": "node scripts/e2e-supabase.ts"
+    "e2e:supabase": "node scripts/e2e-supabase.ts",
+    "test:browser": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.4",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",

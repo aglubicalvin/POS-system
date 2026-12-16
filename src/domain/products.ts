@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { eventIdempotencyKey, newUuid } from './ids.ts';
 import { enqueue } from './outbox.ts';
@@ -27,7 +28,7 @@ export interface CreateProductInput {
   lowStockThreshold?: number;
 }
 
-export class ProductError extends Error {
+export class ProductError extends DomainError {
   override name = 'ProductError';
 }
 

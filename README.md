@@ -52,10 +52,12 @@ See `SETUP.md` for full instructions. Short version:
 ```bash
 # till + scripts
 npm install
-npm test                 # 109 passed / 1 skipped
+npm test                 # unit and API suites (vitest)
+npm run test:browser     # till browser tests (Playwright, uses installed Chrome)
 npm run typecheck
 npm run demo             # domain walkthrough
-npm run till             # cashier UI on http://localhost:3000
+# cashier UI, see "Running the till" below
+TILL_DB=./data/till.sqlite TILL_DEVICE_ID=<device-uuid> npm run till
 
 # server (needs PostgreSQL)
 cd server && ./gradlew test
@@ -64,6 +66,33 @@ cd server && ./gradlew test
 # admin app
 cd admin-mobile && npm install && npm start
 ```
+
+## Running the till
+
+```bash
+TILL_DB=./data/till.sqlite TILL_DEVICE_ID=<device-uuid> npm run till
+# → Till UI on http://127.0.0.1:8787
+```
+
+| Setting | Required | Meaning |
+| --- | --- | --- |
+| `TILL_DB` | yes | SQLite file for this till; created (and migrated) if missing. `data/*.sqlite` is git-ignored. |
+| `TILL_DEVICE_ID` | yes in practice | This till's device id in that database. Without it the login screen can't sign anyone in. |
+| `TILL_PORT` | no | Port to listen on; default `8787`. |
+
+- The server listens on **127.0.0.1 only**, so only a browser on the same PC
+  can use it. A second till PC on the shop network can't connect yet.
+- Needs **Node 24 or newer** (it uses the built-in `node:sqlite`).
+- **Setup gap:** there is no setup script yet. The database must already hold
+  this device and the users with their PINs (cashier, manager, admin). The
+  browser tests show how: `tests/browser/fixture.ts` creates them with
+  `registerDevice` and `createUser`.
+- Payment methods at the till: cash, card, bank transfer, MTN MoMo, Telecel
+  Cash, AT Money; a sale can be split across several. Card, bank and MoMo need
+  a reference. MoMo stays **unconfirmed** until a manager or admin marks it
+  confirmed (or not received) under "Unconfirmed MoMo", with a manager PIN and
+  a reason; the sales report keeps it apart from money received. Credit and
+  hire purchase are not taken at the till.
 
 ## Running in development and production
 

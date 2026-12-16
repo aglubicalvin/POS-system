@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { getSale, listSaleItems, type SaleItemRow, type SaleRow } from './checkout.ts';
@@ -15,7 +16,7 @@ import { requireUser } from './users.ts';
  * and reverses stock with its own movements.
  */
 
-export class SaleError extends Error {
+export class SaleError extends DomainError {
   override name = 'SaleError';
 }
 

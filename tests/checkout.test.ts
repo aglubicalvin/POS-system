@@ -104,13 +104,24 @@ describe('checkout', () => {
   it('lets a cashier discount within their limit but not beyond it', () => {
     const productId = store.products['SOAP-BAR']!.product_id; // 800 => gross 800
 
-    // 10% is inside the cashier limit.
+    // 5% is the cashier limit (the rule was 20% before the till P0 fixes).
     const ok = checkout(db, {
       deviceId: store.deviceId,
       cashierId: store.cashier.user_id,
-      lines: [{ productId, quantity: 1, discount: 80 }],
+      lines: [{ productId, quantity: 1, discount: 40 }],
     });
-    expect(ok.sale.discount_total).toBe(80);
+    expect(ok.sale.discount_total).toBe(40);
+
+    // Anything above 5%, even by one pesewa, needs a manager approval.
+    for (const discount of [41, 80]) {
+      expect(() =>
+        checkout(db, {
+          deviceId: store.deviceId,
+          cashierId: store.cashier.user_id,
+          lines: [{ productId, quantity: 1, discount }],
+        }),
+      ).toThrow(PermissionError);
+    }
 
     // 30% needs a manager approval.
     expect(() =>

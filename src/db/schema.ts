@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS sale_items (
 CREATE TABLE IF NOT EXISTS payments (
   payment_id      TEXT PRIMARY KEY,
   sale_id         TEXT NOT NULL,
-  method          TEXT NOT NULL CHECK (method IN ('cash', 'mobile_money', 'card', 'credit')),
+  method          TEXT NOT NULL CHECK (method IN ('cash', 'mobile_money', 'card', 'credit', 'bank_transfer')),
   amount          INTEGER NOT NULL CHECK (amount > 0),
   status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'failed')),
   idempotency_key TEXT NOT NULL,

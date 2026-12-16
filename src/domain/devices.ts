@@ -1,3 +1,4 @@
+import { DomainError } from './errors.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { newDeviceId } from './ids.ts';
@@ -33,7 +34,7 @@ export interface RegisteredDevice {
   token: string;
 }
 
-export class DeviceError extends Error {
+export class DeviceError extends DomainError {
   override name = 'DeviceError';
 }
 

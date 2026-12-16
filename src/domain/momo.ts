@@ -1,6 +1,7 @@
+import { DomainError } from './errors.ts';
 import { appendAudit } from './audit.ts';
 import { get, nowIso, run, type Db } from '../db/db.ts';
-import { confirmPayment, failPayment, type PaymentRow } from './payments.ts';
+import { assertReferenceUnused, confirmPayment, failPayment, type PaymentRow } from './payments.ts';
 
 /**
  * Till-side mobile-money: the ASYNC side of the payment lifecycle.
@@ -18,7 +19,8 @@ import { confirmPayment, failPayment, type PaymentRow } from './payments.ts';
  * Credentials belong to the provider implementation, never to this file.
  */
 
-export class MomoError extends Error {
+export class MomoError extends DomainError {
+  override readonly status = 409;
   override name = 'MomoError';
 }
 
@@ -94,6 +96,7 @@ export async function initiateMobileMoneyPayment(
   if (!initiation.providerRef || !initiation.providerRef.trim()) {
     throw new MomoError('provider did not return a usable reference');
   }
+  assertReferenceUnused(db, 'mobile_money', initiation.provider, initiation.providerRef.trim(), paymentId);
   const at = nowIso();
   run(
     db,
