@@ -1,0 +1,219 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { get } from '../src/db/db.ts';
+import { receiveGoods } from '../src/domain/inventory.ts';
+import { createUser } from '../src/domain/users.ts';
+import { startTillUi, type TillUiHandle } from '../src/ui/server.ts';
+import { seedStore, type SeededStore } from './helpers.ts';
+
+/**
+ * Review 6284708758: a request body of the wrong SHAPE (a null line, a line
+ * that is a number, a body that is an array) is the caller's mistake. It must
+ * come back as a 400 with a message that says what was wrong, never as a 500,
+ * and it must leave nothing behind: no sale, payment, stock movement, audit
+ * entry or outbox event.
+ */
+describe('request body shapes', () => {
+  let store: SeededStore;
+  let till: TillUiHandle;
+  let base: string;
+  let cashier: string;
+  let manager: string;
+  let pendingPaymentId: string;
+
+  const MANAGER_PIN = '4321';
+  const WRITE_TABLES = [
+    'sales',
+    'sale_items',
+    'payments',
+    'stock_movements',
+    'audit_log',
+    'outbox',
+    'approvals',
+    'checkout_requests',
+  ] as const;
+
+  const counts = () =>
+    Object.fromEntries(
+      WRITE_TABLES.map((table) => [table, get<{ n: number }>(store.db, `SELECT COUNT(*) AS n FROM ${table}`)!.n]),
+    );
+
+  const auth = (token: string) => ({ 'content-type': 'application/json', authorization: `Bearer ${token}` });
+
+  async function login(userId: string, pin: string): Promise<string> {
+    const response = await fetch(`${base}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ userId, pin }),
+    });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { token: string }).token;
+  }
+
+  const water = () => store.products['WATER-500']!;
+
+  beforeAll(async () => {
+    store = seedStore();
+    const boss = createUser(store.db, {
+      deviceId: store.deviceId,
+      fullName: 'Yaw Manager',
+      role: 'manager',
+      pin: MANAGER_PIN,
+    });
+    receiveGoods(store.db, {
+      deviceId: store.deviceId,
+      supplierId: store.supplier.supplier_id,
+      receivedBy: store.manager.user_id,
+      reference: 'INV-SHAPES-1',
+      lines: [{ productId: water().product_id, quantity: 50, unitCost: 90 }],
+    });
+    till = await startTillUi(store.db, { port: 0, deviceId: store.deviceId });
+    base = `http://127.0.0.1:${till.port}`;
+    cashier = await login(store.cashier.user_id, '1234');
+    manager = await login(boss.user_id, MANAGER_PIN);
+
+    // One MoMo payment taken by hand, still pending, so the confirm and
+    // not-received handlers get as far as reading their bodies.
+    const lines = [{ productId: water().product_id, quantity: 1 }];
+    const quote = (await (
+      await fetch(`${base}/api/quote`, { method: 'POST', headers: auth(cashier), body: JSON.stringify({ lines }) })
+    ).json()) as { total: number };
+    const sale = await fetch(`${base}/api/checkout`, {
+      method: 'POST',
+      headers: auth(cashier),
+      body: JSON.stringify({
+        lines,
+        payments: [{ method: 'momo_mtn', amount: quote.total, reference: 'SHAPES-MTN-0001' }],
+      }),
+    });
+    expect(sale.status).toBe(201);
+    pendingPaymentId = ((await sale.json()) as { paymentId: string }).paymentId;
+  });
+
+  afterAll(async () => {
+    await till.close();
+  });
+
+  async function post(path: string, rawBody: string, token = cashier): Promise<{ status: number; body: { error?: string } }> {
+    const response = await fetch(`${base}${path}`, { method: 'POST', headers: auth(token), body: rawBody });
+    return { status: response.status, body: (await response.json()) as { error?: string } };
+  }
+
+  const malformedLines: Array<[string, unknown, RegExp]> = [
+    ['a null line', [null], /lines\[0\] must be an object/],
+    ['a number line', [1], /lines\[0\] must be an object/],
+    ['a string line', ['x'], /lines\[0\] must be an object/],
+    ['an array line', [[]], /lines\[0\] must be an object/],
+    ['an empty object line', [{}], /lines\[0\]\.productId must be a non-empty string/],
+    ['a string quantity', [{ productId: 'p', quantity: '2' }], /lines\[0\]\.quantity must be a number/],
+    ['an object discount', [{ productId: 'p', quantity: 1, discount: {} }], /lines\[0\]\.discount must be a number/],
+    ['a string lines', 'water', /lines must be an array/],
+    ['an object lines', { 0: {} }, /lines must be an array/],
+    ['a null lines', null, /lines must be an array/],
+  ];
+
+  for (const [label, lines, message] of malformedLines) {
+    it(`checkout with ${label} is a 400 that writes nothing`, async () => {
+      const before = counts();
+      const result = await post('/api/checkout', JSON.stringify({ lines, paymentMethod: 'cash' }));
+      expect(result.status).toBe(400);
+      expect(result.body.error).toMatch(message);
+      expect(counts()).toEqual(before);
+    });
+  }
+
+  const nonObjectBodies: Array<[string, string]> = [
+    ['null', 'null'],
+    ['an array', JSON.stringify([{ productId: 'p', quantity: 1 }])],
+    ['a string', '"lines"'],
+    ['a number', '42'],
+    ['a boolean', 'true'],
+  ];
+
+  for (const [label, raw] of nonObjectBodies) {
+    it(`checkout with ${label} as the body is a 400 that writes nothing`, async () => {
+      const before = counts();
+      const result = await post('/api/checkout', raw);
+      expect(result.status).toBe(400);
+      expect(result.body.error).toMatch(/request body must be a JSON object/);
+      expect(counts()).toEqual(before);
+    });
+  }
+
+  it('checkout with body that is not JSON at all is a 400 that writes nothing', async () => {
+    const before = counts();
+    const result = await post('/api/checkout', '{"lines": [');
+    expect(result.status).toBe(400);
+    expect(result.body.error).toMatch(/not valid JSON/);
+    expect(counts()).toEqual(before);
+  });
+
+  it('a well-formed checkout still sells (the validation does not refuse good carts)', async () => {
+    const result = await post(
+      '/api/checkout',
+      JSON.stringify({ lines: [{ productId: water().product_id, quantity: 2, discount: 0 }], paymentMethod: 'cash' }),
+    );
+    expect(result.status).toBe(201);
+  });
+
+  // Every POST handler, every malformed shape: never a 5xx, never a write.
+  const SHAPES: string[] = [
+    'null',
+    '[]',
+    '[1]',
+    '"x"',
+    '7',
+    'false',
+    '{"lines": [',
+    '{"lines": [null]}',
+    '{"lines": [1]}',
+    '{"lines": "x"}',
+    '{"payments": [null]}',
+    '{"payments": "cash"}',
+    '{"approval": "x"}',
+    '{"approval": [1]}',
+    '{"approval": {"approverId": 1, "pin": [], "reason": {}}}',
+    '{"userId": {}, "pin": [], "deviceId": 5}',
+    '{"openingFloat": "lots"}',
+    '{"openingFloat": {}}',
+    '{"limitBp": null}',
+    '{"limitBp": "2000"}',
+    '{"sku": {}, "name": [], "unitPrice": "9"}',
+    '{"paymentId": {}}',
+    '{"paymentId": 12}',
+    '{"checkoutKey": {}}',
+  ];
+
+  const handlers = (): Array<[string, string]> => [
+    ['/api/login', cashier],
+    [`/api/products/${water().product_id}`, manager],
+    ['/api/settings/discount-limit', manager],
+    ['/api/shift', cashier],
+    ['/api/quote', cashier],
+    ['/api/checkout', cashier],
+    ['/api/payments/mobile-money/initiate', cashier],
+    [`/api/payments/${pendingPaymentId}/confirm`, manager],
+    [`/api/payments/${pendingPaymentId}/not-received`, manager],
+  ];
+
+  // Some of these shapes are a valid object with no known fields (a product
+  // edit that changes nothing is still an edit), so this sweep asserts only
+  // that no handler crashes; the no-write guarantee is asserted for checkout above.
+  it('no POST handler answers a malformed body with a 5xx', async () => {
+    const failures: string[] = [];
+    for (const [path, token] of handlers()) {
+      for (const raw of SHAPES) {
+        const result = await post(path, raw, token);
+        if (result.status >= 500) failures.push(`${path} ${raw} -> ${result.status} ${result.body.error ?? ''}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it('logout ignores a malformed body without a 5xx', async () => {
+    const throwaway = await login(store.cashier.user_id, '1234');
+    for (const raw of SHAPES) {
+      const result = await post('/api/logout', raw, throwaway);
+      expect(result.status).toBeLessThan(500);
+    }
+  });
+});
