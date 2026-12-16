@@ -14,7 +14,7 @@ import {
   type CheckoutLineInput,
 } from '../domain/checkout.ts';
 import { createPayment, confirmPayment, failPayment, type PaymentMethod, type PaymentRow } from '../domain/payments.ts';
-import { domainErrorStatus } from '../domain/errors.ts';
+import { DomainError, domainErrorStatus } from '../domain/errors.ts';
 import { cashierDiscountLimitBp, percentText, setCashierDiscountLimitBp } from '../domain/settings.ts';
 import {
   findPaymentRow,
@@ -149,7 +149,7 @@ async function route(
     if (typeof deviceId !== 'string' || deviceId === '') {
       return respondJson(res, 400, { error: 'deviceId is required' });
     }
-    const result = verifyPin(db, String(body.userId ?? ''), String(body.pin ?? ''), deviceId);
+    const result = verifyPin(db, optionalString(body, 'userId') ?? '', optionalString(body, 'pin') ?? '', deviceId);
     if (!result.ok || !result.user) return respondJson(res, 401, { ok: false, reason: result.reason });
     const token = randomUUID();
     sessions.set(token, {
@@ -226,9 +226,14 @@ async function route(
     const existing = get<ProductRow>(db, 'SELECT * FROM products WHERE product_id = ?', productId);
     if (!existing) return respondJson(res, 404, { error: 'product not found' });
     // A partial edit keeps the fields it doesn't name.
+    const sku = optionalString(body, 'sku');
+    const name = optionalString(body, 'name');
+    if (body.version !== undefined && !Number.isInteger(body.version)) {
+      return respondJson(res, 400, { error: 'version must be a whole number' });
+    }
     const next = {
-      sku: body.sku === undefined ? existing.sku : String(body.sku).trim(),
-      name: body.name === undefined ? existing.name : String(body.name).trim(),
+      sku: sku === undefined ? existing.sku : sku.trim(),
+      name: name === undefined ? existing.name : name.trim(),
       unitPrice: body.unitPrice === undefined ? existing.unit_price : body.unitPrice,
       costPrice: body.costPrice === undefined ? existing.cost_price : body.costPrice,
       taxRateBp: body.taxRateBp === undefined ? existing.tax_rate_bp : body.taxRateBp,
@@ -322,7 +327,7 @@ async function route(
     const shift = openShift(db, {
       deviceId: session.deviceId,
       userId: session.userId,
-      openingFloat: Number(body.openingFloat ?? 0),
+      openingFloat: optionalNumber(body, 'openingFloat') ?? 0,
     });
     return respondJson(res, 200, { shiftId: shift.shift_id, openedAt: shift.opened_at });
   }
@@ -445,7 +450,7 @@ async function route(
     //    still counts towards the lockout even though nothing else is saved.
     let approver: { userId: string; role: Role; reason: string } | null = null;
     if (quote.approvalsNeeded.length > 0) {
-      const approval = body.approval as Record<string, unknown> | undefined;
+      const approval = parseApproval(body.approval);
       if (!approval) {
         return respondJson(res, 403, {
           code: 'approval_required',
@@ -453,9 +458,9 @@ async function route(
           error: `a manager must approve this sale (${quote.approvalsNeeded.map((action) => describeApproval(action, cashierDiscountLimitBp(db))).join(' and ')})`,
         });
       }
-      const reason = String(approval.reason ?? '').trim();
+      const reason = approval.reason.trim();
       if (!reason) return respondJson(res, 400, { error: 'the manager must give a reason' });
-      const verdict = verifyPin(db, String(approval.approverId ?? ''), String(approval.pin ?? ''), session.deviceId);
+      const verdict = verifyPin(db, approval.approverId, approval.pin, session.deviceId);
       if (!verdict.ok || !verdict.user) {
         return respondJson(res, 403, { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason });
       }
@@ -542,7 +547,7 @@ async function route(
 
   if (method === 'POST' && url === '/api/payments/mobile-money/initiate') {
     const body = await readJson(req);
-    const paymentId = String(body.paymentId ?? '');
+    const paymentId = optionalString(body, 'paymentId') ?? '';
     if (paymentId === '') return respondJson(res, 400, { error: 'paymentId is required' });
     if (!momoProvider) return respondJson(res, 503, { error: 'no mobile-money provider is configured on this till' });
     let result;
@@ -687,11 +692,11 @@ function checkMomoApproval(
   if (!can(session.role, 'payment.reconcile')) {
     return { status: 403, body: { error: `only a manager or admin can ${what} MoMo` } };
   }
-  const approval = body.approval as Record<string, unknown> | undefined;
+  const approval = parseApproval(body.approval);
   if (!approval) return { status: 403, body: { code: 'approval_required', error: `a manager's PIN and a reason are needed to ${what} MoMo` } };
-  const reason = String(approval.reason ?? '').trim();
+  const reason = approval.reason.trim();
   if (!reason) return { status: 400, body: { error: 'the manager must give a reason' } };
-  const verdict = verifyPin(db, String(approval.approverId ?? ''), String(approval.pin ?? ''), session.deviceId);
+  const verdict = verifyPin(db, approval.approverId, approval.pin, session.deviceId);
   if (!verdict.ok || !verdict.user) {
     return { status: 403, body: { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason } };
   }
@@ -730,16 +735,64 @@ function handleDomainError(res: ServerResponse, error: unknown): void {
   throw error instanceof Error ? error : new Error(String(error));
 }
 
+/**
+ * A request body of the wrong shape (a line that is null, a number where a
+ * string belongs): the caller's mistake, answered 400 with what was wrong,
+ * before any domain code runs or anything is written.
+ */
+class BadRequestError extends DomainError {}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A field that may be absent; when present it must be a string. */
+function optionalString(body: Record<string, unknown>, field: string, label = field): string | undefined {
+  const value = body[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new BadRequestError(`${label} must be a string`);
+  return value;
+}
+
+/** A field that may be absent; when present it must be a finite number (the domain checks whole pesewas). */
+function optionalNumber(body: Record<string, unknown>, field: string, label = field): number | undefined {
+  const value = body[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new BadRequestError(`${label} must be a number`);
+  return value;
+}
+
+/** A manager's approval: absent (undefined or null), or an object of strings. */
+function parseApproval(raw: unknown): { approverId: string; pin: string; reason: string } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isObject(raw)) throw new BadRequestError('approval must be an object');
+  return {
+    approverId: optionalString(raw, 'approverId', 'approval.approverId') ?? '',
+    pin: optionalString(raw, 'pin', 'approval.pin') ?? '',
+    reason: optionalString(raw, 'reason', 'approval.reason') ?? '',
+  };
+}
+
 function parseLines(raw: unknown): CheckoutLineInput[] {
-  return (Array.isArray(raw) ? raw : []).map((line: Record<string, unknown>) => ({
-    productId: String(line.productId ?? ''),
-    quantity: Number(line.quantity ?? 0),
-    discount: Number(line.discount ?? 0),
-    ...(line.overrideUnitPrice === undefined ? {} : { overrideUnitPrice: Number(line.overrideUnitPrice) }),
-    ...(typeof line.overrideReason === 'string' && line.overrideReason.trim()
-      ? { overrideReason: line.overrideReason.trim() }
-      : {}),
-  }));
+  if (!Array.isArray(raw)) throw new BadRequestError('lines must be an array of cart lines');
+  return raw.map((line: unknown, index) => {
+    const at = `lines[${index}]`;
+    if (!isObject(line)) throw new BadRequestError(`${at} must be an object with productId and quantity`);
+    if (typeof line.productId !== 'string' || line.productId === '') {
+      throw new BadRequestError(`${at}.productId must be a non-empty string`);
+    }
+    const quantity = optionalNumber(line, 'quantity', `${at}.quantity`);
+    if (quantity === undefined) throw new BadRequestError(`${at}.quantity must be a number`);
+    const overrideUnitPrice = optionalNumber(line, 'overrideUnitPrice', `${at}.overrideUnitPrice`);
+    const overrideReason = line.overrideReason === null ? undefined : optionalString(line, 'overrideReason', `${at}.overrideReason`);
+    return {
+      productId: line.productId,
+      quantity,
+      discount: optionalNumber(line, 'discount', `${at}.discount`) ?? 0,
+      ...(overrideUnitPrice === undefined ? {} : { overrideUnitPrice }),
+      ...(overrideReason?.trim() ? { overrideReason: overrideReason.trim() } : {}),
+    };
+  });
 }
 
 /** How the till takes each payment method. Credit and hire purchase are not taken at the till. */
@@ -766,9 +819,12 @@ function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean):
       ? { error: "credit and hire purchase are not taken at the till yet; record them in the shop's current books" }
       : null;
 
+  if (body.payments !== undefined && !Array.isArray(body.payments)) {
+    return { error: 'payments must be an array of payment lines' };
+  }
   if (!Array.isArray(body.payments)) {
     // Older single-method requests pay the whole total with one method.
-    const method = String(body.paymentMethod ?? 'cash');
+    const method = optionalString(body, 'paymentMethod') ?? 'cash';
     const refused = notAtTill(method);
     if (refused) return refused;
     if (method === 'cash') return [{ method: 'cash', amount: 'total' }];
@@ -778,8 +834,13 @@ function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean):
   }
 
   const plan: PaymentPlanLine[] = [];
-  for (const raw of body.payments as Array<Record<string, unknown>>) {
-    const name = String(raw?.method ?? '');
+  for (const [index, raw] of (body.payments as unknown[]).entries()) {
+    if (!isObject(raw)) return { error: `payments[${index}] must be an object with method and amount` };
+    if (typeof raw.method !== 'string') return { error: `payments[${index}].method must be a string` };
+    if (raw.reference !== undefined && typeof raw.reference !== 'string') {
+      return { error: `payments[${index}].reference must be a string` };
+    }
+    const name = raw.method;
     const refused = notAtTill(name);
     if (refused) return refused;
     const kind = TILL_PAYMENT_METHODS[name];
@@ -824,11 +885,14 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   if (chunks.length === 0) return {};
+  let parsed: unknown;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
-    throw new Error('request body is not valid JSON');
+    throw new BadRequestError('request body is not valid JSON');
   }
+  if (!isObject(parsed)) throw new BadRequestError('request body must be a JSON object');
+  return parsed;
 }
 
 function respondJson(res: ServerResponse, status: number, body: unknown): void {
