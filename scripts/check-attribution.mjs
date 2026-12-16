@@ -19,13 +19,22 @@ const AI_TOOL =
   'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0';
 // After the tool name a footer may only add a model name, a version or a (note): never a sentence.
 const FOOTER_TAIL = '(?:\\s+(?:opus|sonnet|haiku|fable|[\\w.-]*\\d[\\w.-]*|\\([^)]*\\)))*';
-const AI = new RegExp(`\\b(?:${AI_TOOL})\\b|anthropic\\.com`, 'i');
+// Addresses that belong to an AI tool. A bare name such as "Devin" is a person's name
+// too, so that tool is matched only by its address.
+const AI_ADDRESS = 'anthropic\\.com|cognition\\.ai|cognition-labs\\.com|devin\\.ai|devin-ai-integration\\[bot\\]';
+const AI = new RegExp(`\\b(?:${AI_TOOL})\\b|${AI_ADDRESS}`, 'i');
+// A co-author literally named "AI" (case-sensitive, so "Ai Tanaka" or "Kai" pass).
+const AI_NAME = /\bAI\b/;
 
 const RULES = [
   {
-    // A git trailer: the line IS the trailer, naming an AI tool or its email.
+    // A git trailer, also block-quoted ("> "): the line IS the trailer, naming an AI
+    // tool, its address, or a co-author called "AI".
     name: 'AI Co-Authored-By trailer',
-    test: (line) => /^\s*co-authored-by\s*:/i.test(line) && AI.test(line),
+    test: (line) => {
+      const trailer = /^\s*(?:>\s*)*co-authored-by\s*:(.*)$/i.exec(line);
+      return trailer !== null && (AI.test(trailer[1]) || AI_NAME.test(trailer[1]));
+    },
   },
   {
     // A footer line that is only "Generated with/by <AI tool>" (plain, bold, emoji, or as a link).
@@ -51,11 +60,15 @@ const RULES = [
   },
 ];
 
-/** Offending lines of one text, as [{ line, rule, text }]. Git comment lines (#) are ignored. */
-export function findAttribution(text) {
+/**
+ * Offending lines of one text, as [{ line, rule, text }]. Every line is checked,
+ * Markdown headings included. Only a commit message ({ commitMessage: true }) skips
+ * lines starting with "#": git's comment lines, which never reach the commit.
+ */
+export function findAttribution(text, { commitMessage = false } = {}) {
   const hits = [];
   text.split(/\r?\n/).forEach((line, index) => {
-    if (/^#/.test(line)) return;
+    if (commitMessage && /^#/.test(line)) return;
     const rule = RULES.find((r) => r.test(line));
     if (rule) hits.push({ line: index + 1, rule: rule.name, text: line.trim() });
   });
@@ -85,7 +98,8 @@ function main(argv) {
   const [mode, arg, label] = argv;
   let found = 0;
   if (mode === '--message-file' || mode === '--text-file') {
-    found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8')));
+    const commitMessage = mode === '--message-file';
+    found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8'), { commitMessage }));
   } else if (mode === '--range') {
     const cutoff = readCutoff();
     console.log(`checking commit messages committed on or after ${cutoff} (scripts/attribution-cutoff.txt)`);
@@ -97,7 +111,7 @@ function main(argv) {
         console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): pre-rule, ignored`);
         continue;
       }
-      const hits = findAttribution(body ?? '');
+      const hits = findAttribution(body ?? '', { commitMessage: true });
       if (hits.length === 0) console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): ok`);
       found += report(`commit ${sha.slice(0, 7)}`, hits);
     }

@@ -166,19 +166,29 @@ suite, and reports the before/after evidence.
 
 - Commit messages, PR titles and PR descriptions carry **no AI attribution**: no
   `Co-Authored-By` trailers naming an AI tool or its email, no "Generated with …"
-  lines, no AI badges or links. The same applies to tracked files.
+  lines, no AI badges or links.
+- **Tracked files** (code, docs, comments) carry no AI attribution either. That
+  is a rule for agents and reviewers, **not machine-checked**: the hook and CI
+  below read only commit messages and the PR title and description. A file scan
+  is left out because the checker's own tests must contain the patterns it
+  rejects.
 - **Enforced twice.** Run `lefthook install` once per clone (lefthook from
   <https://lefthook.dev>, e.g. `npm install -g lefthook`): its commit-msg hook
   (`lefthook.yml`) rejects such messages. A hook can be skipped with
   `--no-verify`, so CI (`.github/workflows/attribution.yml`) always checks the PR
-  title and description, checks the PR's commit messages committed on or after
-  the cutoff, and lists offending lines.
+  title and description (every line, Markdown headings included), checks the
+  PR's commit messages committed on or after the cutoff, and lists offending
+  lines. Only commit messages skip lines starting with `#` (git comments).
 - **Cutoff.** One date in `scripts/attribution-cutoff.txt` (UTC). Commits
-  committed before it are pre-rule: CI lists them as "pre-rule, ignored". Set it
-  to the date this rule merged.
-- **What counts.** Attribution, not mentions: a `Co-Authored-By:` trailer naming
-  an AI tool or its email, a footer line or link "Generated with/by <AI tool>",
-  or an image badge naming AI. Writing about the rule in prose passes.
+  committed before it are pre-rule: CI lists them as "pre-rule, ignored". It is
+  the day the rule was adopted (2026-12-10), so the rule's own commits are
+  checked too; it does not move to the merge date.
+- **What counts.** Attribution, not mentions: a `Co-Authored-By:` trailer (also
+  block-quoted with `>`) naming an AI tool, its address, or a co-author called
+  `AI`; a footer line or link "Generated with/by <AI tool>"; or an image badge
+  naming AI. Tools whose name is also a person's name are matched only by their
+  address. Writing about the rule in prose passes. The tool list cannot be
+  complete; reviewers still read the text.
 - Both run `node scripts/check-attribution.mjs`; run it by hand with
   `--message-file <file>`, `--range <base>..<head>` or `--text-file <file>`.
 - History is never rewritten to remove old trailers; squash-merge messages drop them.
