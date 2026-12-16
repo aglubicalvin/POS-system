@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- plain .mjs script without type declarations
 import { findAttribution, isCheckedCommit, readCutoff } from '../scripts/check-attribution.mjs';
@@ -71,5 +76,58 @@ describe('cutoff', () => {
     expect(isCheckedCommit(at('2026-12-09T22:10:31Z'), '2026-12-10')).toBe(false);
     expect(isCheckedCommit(at('2026-12-10T00:00:00Z'), '2026-12-10')).toBe(true);
     expect(isCheckedCommit(at('2026-12-10T11:52:52Z'), '2026-12-10')).toBe(true);
+  });
+});
+
+// Review 6314766148.
+const CLI = fileURLToPath(new URL('../scripts/check-attribution.mjs', import.meta.url));
+function runCli(mode: string, text: string): number {
+  const dir = mkdtempSync(join(tmpdir(), 'attribution-'));
+  const file = join(dir, 'text.md');
+  writeFileSync(file, text);
+  try {
+    return spawnSync(process.execPath, [CLI, mode, file], { encoding: 'utf8' }).status ?? -1;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('S1: "#" lines are skipped only in commit messages', () => {
+  const heading = '## Generated with Claude Code';
+  it('fails a heading footer in PR text (the default, and --text-file)', () => {
+    expect(flagged(heading)).toEqual(['"Generated with <AI tool>" line']);
+    expect(runCli('--text-file', `Title\n\n${heading}\n`)).toBe(1);
+  });
+  it('still ignores git comment lines in a commit message (--message-file)', () => {
+    expect(findAttribution(heading, { commitMessage: true })).toEqual([]);
+    expect(runCli('--message-file', `fix: a thing\n\n${heading}\n`)).toBe(0);
+  });
+});
+
+describe('N1/N2: more trailer shapes', () => {
+  it('fails a trailer whose co-author is named AI', () => {
+    expect(flagged('Co-Authored-By: AI Assistant <ai@example.com>')).toEqual(['AI Co-Authored-By trailer']);
+  });
+  it('fails a block-quoted trailer', () => {
+    expect(flagged('> Co-Authored-By: Claude <noreply@anthropic.com>')).toEqual(['AI Co-Authored-By trailer']);
+    expect(flagged('> > Co-authored-by: GitHub Copilot <copilot@github.com>')).toEqual(['AI Co-Authored-By trailer']);
+  });
+  it('fails Devin only with an AI-tool email or domain', () => {
+    expect(flagged('Co-Authored-By: Devin <devin@cognition.ai>')).toEqual(['AI Co-Authored-By trailer']);
+    expect(
+      flagged('Co-authored-by: devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>'),
+    ).toEqual(['AI Co-Authored-By trailer']);
+  });
+  it('passes human co-authors whose names contain Devin or Ai', () => {
+    expect(flagged('Co-authored-by: Devin Smith <devin@gmail.com>')).toEqual([]);
+    expect(flagged('Co-authored-by: Ai Tanaka <ai@example.jp>')).toEqual([]);
+    expect(flagged('Co-authored-by: Kai Mensah <kai@example.com>')).toEqual([]);
+    expect(flagged('> Co-authored-by: Ama Mensah <ama@example.com>')).toEqual([]);
+  });
+});
+
+describe('N3: the cutoff stays on the day the rule was adopted', () => {
+  it('is 2026-12-10, so this rule\'s own commits are checked', () => {
+    expect(readCutoff()).toBe('2026-12-10');
   });
 });
