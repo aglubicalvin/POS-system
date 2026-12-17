@@ -15,7 +15,7 @@ import {
 } from '../domain/checkout.ts';
 import { createPayment, confirmPayment, failPayment, type PaymentMethod, type PaymentRow } from '../domain/payments.ts';
 import { DomainError, domainErrorStatus } from '../domain/errors.ts';
-import { cashierDiscountLimitBp, percentText, setCashierDiscountLimitBp } from '../domain/settings.ts';
+import { cashierDiscountLimitBp, cashVarianceLimit, percentText, setCashierDiscountLimitBp, setCashVarianceLimit } from '../domain/settings.ts';
 import {
   findPaymentRow,
   initiateMobileMoneyPayment,
@@ -29,7 +29,9 @@ import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
-import { closeShift, expectedCash, openShift, openShiftForDevice, VARIANCE_APPROVAL_THRESHOLD } from '../domain/shifts.ts';
+import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
+import { zReport, zReportLayout } from '../reports/z-report.ts';
+import { encodeEscPos } from '../print/receipt.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
 import { can, type Role } from '../domain/permissions.ts';
 import { createUser, getUser, verifyPin } from '../domain/users.ts';
@@ -568,7 +570,19 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   // ---- Till settings ---------------------------------------------------
 
   if (method === 'GET' && url === '/api/settings') {
-    return respondJson(res, 200, { cashierDiscountLimitBp: cashierDiscountLimitBp(db) });
+    return respondJson(res, 200, { cashierDiscountLimitBp: cashierDiscountLimitBp(db), cashVarianceLimit: cashVarianceLimit(db) });
+  }
+
+  if (method === 'POST' && url === '/api/settings/cash-variance-limit') {
+    if (!can(session.role, 'shift.approve')) {
+      return respondJson(res, 403, { error: 'only a manager or admin can change the cash-up limit' });
+    }
+    const body = await readJson(req);
+    try {
+      return respondJson(res, 200, { cashVarianceLimit: setCashVarianceLimit(db, { limit: body.limit, userId: session.userId, deviceId: session.deviceId }) });
+    } catch (error) {
+      return handleDomainError(res, error);
+    }
   }
 
   if (method === 'POST' && url === '/api/settings/discount-limit') {
@@ -586,7 +600,13 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 
   if (method === 'GET' && url === '/api/shift') {
     const shift = openShiftForDevice(db, session.deviceId);
+    const lastClosed = get<{ shift_id: string }>(
+      db,
+      "SELECT shift_id FROM shifts WHERE device_id = ? AND status = 'closed' ORDER BY closed_at DESC LIMIT 1",
+      session.deviceId,
+    );
     return respondJson(res, 200, {
+      lastClosedShiftId: lastClosed?.shift_id ?? null,
       shiftId: shift?.shift_id ?? null,
       openedAt: shift?.opened_at ?? null,
       status: shift?.status ?? null,
@@ -607,14 +627,27 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     // Read the body first: from here to the write nothing awaits, so two
     // cash-ups of one shift cannot both see it open.
     const body = await readJson(req);
-    const cashCount = optionalNumber(body, 'cashCount');
-    if (cashCount === undefined) return respondJson(res, 400, { error: 'cashCount (pesewas counted in the drawer) is required' });
+    let cashCount = optionalNumber(body, 'cashCount');
+    let denominations: DenominationCount | undefined;
+    if (body.denominations !== undefined) {
+      const counted = countDenominations(body.denominations);
+      if (cashCount !== undefined && cashCount !== counted.total) {
+        return respondJson(res, 400, { error: `the notes and coins add up to ${ghs(counted.total)}, not ${ghs(cashCount)}` });
+      }
+      cashCount = counted.total;
+      denominations = counted.counts;
+    }
+    if (cashCount === undefined) {
+      return respondJson(res, 400, { error: 'count the drawer: denominations (notes and coins) or cashCount (pesewas) is required' });
+    }
+    const note = optionalString(body, 'note')?.trim().slice(0, 200);
     if (!can(session.role, 'shift.close')) return respondJson(res, 403, { error: 'you cannot close a shift' });
     const shift = openShiftForDevice(db, session.deviceId);
     if (!shift) return respondJson(res, 409, { error: 'this till has no open shift' });
     const expected = expectedCash(db, shift.shift_id);
     let approverId: string | undefined;
-    if (Number.isInteger(cashCount) && Math.abs(cashCount - expected) > VARIANCE_APPROVAL_THRESHOLD) {
+    let reasonNote: string | undefined;
+    if (Number.isInteger(cashCount) && Math.abs(cashCount - expected) > cashVarianceLimit(db)) {
       const approval = parseApproval(body.approval);
       if (!approval) {
         // Blind count: the cashier is not told the expected amount.
@@ -632,8 +665,17 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         return respondJson(res, 403, { code: 'approval_rejected', error: 'only a manager or admin can approve a cash-up' });
       }
       approverId = verdict.user.user_id;
+      reasonNote = reason;
     }
-    const closed = closeShift(db, { shiftId: shift.shift_id, userId: session.userId, cashCount, ...(approverId ? { approverId } : {}) });
+    const finalNote = reasonNote ?? note;
+    const closed = closeShift(db, {
+      shiftId: shift.shift_id,
+      userId: session.userId,
+      cashCount,
+      ...(approverId ? { approverId } : {}),
+      ...(denominations ? { denominations } : {}),
+      ...(finalNote ? { note: finalNote } : {}),
+    });
     return respondJson(res, 200, {
       shiftId: closed.shift.shift_id,
       cashCount,
@@ -886,6 +928,30 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       return handleDomainError(res, error);
     }
     return respondJson(res, 201, outcome);
+  }
+
+  // ---- Z-report: the shift's cashier, or a manager/admin, once it is closed ----
+
+  const zMatch = /^\/api\/shifts\/([^/]+)\/z-report(\/print)?$/.exec(url);
+  if (zMatch && ((method === 'GET' && !zMatch[2]) || (method === 'POST' && zMatch[2]))) {
+    const shift = getShift(db, decodeURIComponent(zMatch[1]!));
+    if (!shift) return respondJson(res, 404, { error: 'shift not found' });
+    if (shift.user_id !== session.userId && !can(session.role, 'report.sales')) {
+      return respondJson(res, 403, { error: 'only the cashier of this shift or a manager can see its Z-report' });
+    }
+    if (shift.status !== 'closed') return respondJson(res, 409, { error: 'the shift is still open: close it (cash-up) first' });
+    const report = zReport(db, shift.shift_id);
+    if (!zMatch[2]) return respondJson(res, 200, report);
+    if (!context.printing) return respondJson(res, 409, { printed: false, code: 'no_printer', error: 'no receipt printer is set up for this till' });
+    try {
+      const printer = await context.printing.printBytes(encodeEscPos(zReportLayout(report, context.printing.shopName)), session.deviceId);
+      return respondJson(res, 200, { printed: true, printer });
+    } catch (error) {
+      if (error instanceof PrinterError) return respondJson(res, 502, { printed: false, code: 'printer_failed', error: error.message });
+      const status = domainErrorStatus(error);
+      if (status !== undefined) return respondJson(res, status, { printed: false, code: 'no_printer', error: (error as Error).message });
+      throw error;
+    }
   }
 
   // ---- Finding a past sale, refunds and voids ---------------------------

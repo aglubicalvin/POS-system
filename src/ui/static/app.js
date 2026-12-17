@@ -194,37 +194,148 @@ async function refreshShift() {
     : 'No open shift';
   $('open-shift').hidden = Boolean(shift.shiftId);
   $('close-shift').hidden = !shift.shiftId;
+  state.lastClosedShiftId = shift.lastClosedShiftId;
+  $('last-z').hidden = !shift.lastClosedShiftId;
 }
 
-/** Cash-up: the cashier counts the drawer blind; a big difference needs a manager. */
-async function closeShiftFlow() {
-  const input = prompt('Cash counted in the drawer (GHS, e.g. 250.00):', '');
-  if (input === null) return;
-  const cashCount = parseGhs(input);
-  if (cashCount === null) return alert('Enter an amount like 250 or 250.00');
-  await sendCashUp(cashCount);
+/** Ghana cedi notes and coins, in pesewas. GHS 1 and 2 exist as notes and coins: count both together. */
+const DENOMINATIONS = [
+  [20000, 'GHS 200 note'],
+  [10000, 'GHS 100 note'],
+  [5000, 'GHS 50 note'],
+  [2000, 'GHS 20 note'],
+  [1000, 'GHS 10 note'],
+  [500, 'GHS 5 note'],
+  [200, 'GHS 2 (note or coin)'],
+  [100, 'GHS 1 (note or coin)'],
+  [50, '50 pesewas'],
+  [20, '20 pesewas'],
+  [10, '10 pesewas'],
+  [5, '5 pesewas'],
+  [1, '1 pesewa'],
+];
+
+/** Cash-up: the cashier counts the drawer by note and coin, blind; a big difference needs a manager. */
+function closeShiftFlow() {
+  $('cashup-rows').innerHTML = DENOMINATIONS.map(
+    ([value, label]) =>
+      `<tr data-value="${value}"><td>${label}</td><td><input class="cashup-count" type="number" min="0" step="1" value="" aria-label="How many ${label}" /></td><td class="cashup-amount"></td></tr>`,
+  ).join('');
+  $('cashup-note').value = '';
+  $('cashup-approval').hidden = true;
+  $('cashup-error').textContent = '';
+  updateCashupTotal();
+  $('cashup-dialog').showModal();
 }
 
-async function sendCashUp(cashCount, approval) {
+/** { "2000": 3, ... } from the inputs, or null when a count is not a whole number. */
+function cashupCounts() {
+  const counts = {};
+  for (const row of document.querySelectorAll('#cashup-rows tr')) {
+    const text = row.querySelector('.cashup-count').value.trim();
+    if (text === '') continue;
+    if (!/^\d+$/.test(text)) return null;
+    if (Number(text) > 0) counts[row.dataset.value] = Number(text);
+  }
+  return counts;
+}
+
+function updateCashupTotal() {
+  let total = 0;
+  for (const row of document.querySelectorAll('#cashup-rows tr')) {
+    const text = row.querySelector('.cashup-count').value.trim();
+    const amount = /^\d+$/.test(text) ? Number(text) * Number(row.dataset.value) : 0;
+    row.querySelector('.cashup-amount').textContent = amount ? money(amount) : '';
+    total += amount;
+  }
+  $('cashup-total').textContent = money(total);
+}
+
+async function submitCashup(event) {
+  event.preventDefault();
+  const denominations = cashupCounts();
+  if (denominations === null) {
+    $('cashup-error').textContent = 'Each count must be a whole number.';
+    return;
+  }
+  const approval = $('cashup-approval').hidden
+    ? undefined
+    : { approverId: $('cashup-manager').value, pin: $('cashup-pin').value, reason: $('cashup-reason').value };
+  const note = $('cashup-note').value.trim();
   try {
     const result = await api('/api/shift/close', {
       method: 'POST',
-      body: JSON.stringify({ cashCount, ...(approval ? { approval } : {}) }),
+      body: JSON.stringify({ denominations, ...(note ? { note } : {}), ...(approval ? { approval } : {}) }),
     });
-    if ($('approval-dialog').open) $('approval-dialog').close();
-    alert(
-      `Shift closed. Counted ${money(result.cashCount)}, expected ${money(result.expectedCash)}, difference ${money(result.variance)}.`,
-    );
-    refreshShift();
+    $('cashup-dialog').close();
+    await refreshShift();
+    await showZReport(result.shiftId);
   } catch (error) {
-    if (error.body?.code === 'approval_required') return askApproval(error.message, (a) => sendCashUp(cashCount, a));
-    if (error.body?.code === 'approval_rejected') {
-      $('approval-error').textContent = 'Manager PIN not accepted.';
+    if (error.body?.code === 'approval_required') {
+      $('cashup-manager').innerHTML = managerOptions();
+      $('cashup-pin').value = '';
+      $('cashup-reason').value = note;
+      $('cashup-approval').hidden = false;
+      $('cashup-error').textContent = 'The count does not match. Recount, or ask a manager to check it and approve.';
       return;
     }
-    if ($('approval-dialog').open) $('approval-dialog').close();
-    alert(error.message);
+    $('cashup-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;
   }
+}
+
+async function showZReport(shiftId) {
+  const z = await api(`/api/shifts/${encodeURIComponent(shiftId)}/z-report`);
+  state.zShiftId = shiftId;
+  const row = (label, value, strong = false) =>
+    `<tr><th scope="row">${escapeHtml(label)}</th><td>${strong ? `<strong>${escapeHtml(value)}</strong>` : escapeHtml(value)}</td></tr>`;
+  const rows = [
+    row('Till', z.tillName),
+    row('Cashier', z.cashierName),
+    row('Opened', new Date(z.openedAt).toLocaleString()),
+    row('Closed', z.closedAt ? new Date(z.closedAt).toLocaleString() : '-'),
+    row(`Sales (${z.sales.count})`, money(z.sales.total), true),
+    ...z.received.map((r) => row(`${r.label} received`, money(r.amount))),
+    row(`Unconfirmed MoMo (${z.unconfirmedMomo.count})`, money(z.unconfirmedMomo.amount)),
+    ...(z.notReceived.count ? [row(`MoMo not received (${z.notReceived.count})`, money(z.notReceived.amount))] : []),
+    row(`Refunds (${z.refunds.count})`, money(-z.refunds.total)),
+    ...z.refunds.paidOut.map((r) => row(`${r.label} paid back`, money(r.amount))),
+    row('Opening float', money(z.openingFloat)),
+    row('Expected cash', money(z.expectedCash), true),
+    row('Counted', z.counted === null ? '-' : money(z.counted), true),
+    row('Variance', z.variance === null ? '-' : money(z.variance), true),
+    ...(z.approvedBy ? [row('Approved by', z.approvedBy)] : []),
+    ...(z.note ? [row('Note', z.note)] : []),
+  ];
+  $('zreport-rows').innerHTML = rows.join('');
+  $('zreport-print-status').textContent = '';
+  $('zreport-print-status').className = '';
+  $('zreport-dialog').showModal();
+}
+
+async function printZReport() {
+  const status = $('zreport-print-status');
+  status.className = '';
+  status.textContent = 'Printing...';
+  try {
+    await api(`/api/shifts/${encodeURIComponent(state.zShiftId)}/z-report/print`, { method: 'POST' });
+    status.textContent = 'Z-report printed.';
+  } catch (error) {
+    status.className = 'print-problem';
+    status.textContent = `Not printed: ${error.message}. Press Print to try again.`;
+  }
+}
+
+async function saveCashLimit(event) {
+  event.preventDefault();
+  const limit = parseGhs($('cash-limit').value);
+  if (limit === null) {
+    $('manage-error').textContent = 'Enter the limit like 5 or 5.00';
+    return;
+  }
+  manageAction(
+    () => api('/api/settings/cash-variance-limit', { method: 'POST', body: JSON.stringify({ limit }) }),
+    (result) => `Cash-up limit is now ${money(result.cashVarianceLimit)}.`,
+  );
 }
 
 async function openShift() {
@@ -580,6 +691,9 @@ async function openManage() {
   $('manage-error').textContent = '';
   fillStockProducts();
   if (isAdmin) refreshBackupStatus();
+  api('/api/settings')
+    .then((settings) => ($('cash-limit').value = toGhsText(settings.cashVarianceLimit)))
+    .catch(() => undefined);
   $('manage-dialog').showModal();
 }
 
@@ -972,6 +1086,13 @@ $('checkout').addEventListener('click', () => checkout());
 $('receipt-close').addEventListener('click', () => $('receipt').close());
 $('receipt-print-retry').addEventListener('click', () => printReceipt(state.lastSaleId));
 $('find-sale').addEventListener('click', openFindSale);
+$('cashup-rows').addEventListener('input', updateCashupTotal);
+$('cashup-form').addEventListener('submit', submitCashup);
+$('cashup-cancel').addEventListener('click', () => $('cashup-dialog').close());
+$('zreport-print').addEventListener('click', printZReport);
+$('zreport-close').addEventListener('click', () => $('zreport-dialog').close());
+$('last-z').addEventListener('click', () => showZReport(state.lastClosedShiftId).catch((error) => alert(error.message)));
+$('cash-limit-form').addEventListener('submit', saveCashLimit);
 $('sale-search-form').addEventListener('submit', searchSales);
 $('sale-results').addEventListener('click', (event) => {
   const button = event.target.closest('.sale-pick');

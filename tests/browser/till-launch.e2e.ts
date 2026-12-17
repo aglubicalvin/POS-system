@@ -46,24 +46,38 @@ test('17. an admin adds a cashier, a product and its stock in Manage; the cashie
   expect(audited() - before).toBe(3);
 });
 
-test('18. a cashier closes the shift; a short drawer needs a manager', async ({ page, till }) => {
+test('18. a cashier counts the drawer by note and coin; a short drawer needs a manager; the Z-report shows it', async ({ page, till }) => {
   await login(page, till, 'Ama Cashier', PIN.cashier);
-  const answers = ['50.00', '40.00'];
-  page.on('dialog', (dialog) => {
-    if (dialog.type() === 'prompt') void dialog.accept(answers.shift());
-    else void dialog.accept();
-  });
+  page.once('dialog', (dialog) => void dialog.accept('50.00'));
   await page.click('#open-shift');
   await expect(page.locator('#close-shift')).toBeVisible();
   await page.click('#close-shift');
-  await expect(page.locator('#approval-dialog')).toBeVisible();
-  await selectByText(page, '#approval-user', 'Kofi Manager');
-  await page.fill('#approval-pin', PIN.manager);
-  await page.fill('#approval-reason', 'recounted, GHS 10 short');
-  await page.click('#approval-form button[type=submit]');
+  await expect(page.locator('#cashup-dialog')).toBeVisible();
+  // 40.00 counted against 50.00 expected: GHS 10 short.
+  await page.getByLabel('How many GHS 20 note').fill('2');
+  await expect(page.locator('#cashup-total')).toHaveText('GHS 40.00');
+  await page.click('#cashup-submit');
+  await expect(page.locator('#cashup-approval')).toBeVisible();
+  await expect(page.locator('#cashup-dialog')).not.toContainText('50.00');
+  await selectByText(page, '#cashup-manager', 'Kofi Manager');
+  await page.fill('#cashup-pin', PIN.manager);
+  await page.fill('#cashup-reason', 'recounted, GHS 10 short');
+  await page.click('#cashup-submit');
+  await expect(page.locator('#zreport-dialog')).toBeVisible();
+  await expect(page.locator('#zreport-rows')).toContainText('Expected cash');
+  await expect(page.locator('#zreport-rows')).toContainText('-GHS 10.00');
+  await page.click('#zreport-print');
+  await expect(page.locator('#zreport-print-status')).toHaveText('Z-report printed.');
+  expect(till.printer.text(0)).toContain('Z-REPORT');
+  await page.click('#zreport-close');
   await expect(page.locator('#open-shift')).toBeVisible();
+  await expect(page.locator('#last-z')).toBeVisible();
   const shift = till.db.prepare("SELECT status, variance, approved_by FROM shifts").get();
   expect(shift).toEqual({ status: 'closed', variance: -1_000, approved_by: till.manager.user_id });
+  expect(till.db.prepare('SELECT denominations, note FROM cash_counts').get()).toEqual({
+    denominations: '[[2000,2]]',
+    note: 'recounted, GHS 10 short',
+  });
 });
 
 base('19. a till PC on the shop network pairs with an admin PIN, then logs in', async ({ page }) => {

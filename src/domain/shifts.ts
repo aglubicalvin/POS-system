@@ -5,6 +5,8 @@ import { newUuid } from './ids.ts';
 import { enqueue } from './outbox.ts';
 import { can, PermissionError, type Role } from './permissions.ts';
 import { requireUser } from './users.ts';
+import { formatGhs } from './money.ts';
+import { cashVarianceLimit, DEFAULT_CASH_VARIANCE_LIMIT } from './settings.ts';
 
 /**
  * Shifts.
@@ -29,8 +31,35 @@ export interface ShiftRow {
   approved_by: string | null;
 }
 
-/** Variance beyond this (minor units) needs an approving manager on close. */
-export const VARIANCE_APPROVAL_THRESHOLD = 500;
+/** The default limit; the shop's own is the cash_variance_limit setting (src/domain/settings.ts). */
+export const VARIANCE_APPROVAL_THRESHOLD = DEFAULT_CASH_VARIANCE_LIMIT;
+
+/** Ghana cedi notes (GHS 200 down to GHS 1) and coins (GHS 2 down to 1 pesewa), in pesewas. */
+export const GHS_DENOMINATIONS = [20_000, 10_000, 5_000, 2_000, 1_000, 500, 200, 100, 50, 20, 10, 5, 1] as const;
+
+/** A drawer count by note and coin: value (pesewas) -> how many. */
+export type DenominationCount = Map<number, number>;
+
+/** Add up a count by note and coin, refusing anything that is not cedi money. */
+export function countDenominations(raw: unknown): { counts: DenominationCount; total: number } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new ShiftError('denominations must be an object like { "2000": 3, "50": 4 } (value in pesewas: how many)');
+  }
+  const counts: DenominationCount = new Map();
+  let total = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const denomination = Number(key);
+    if (!/^\d+$/.test(key) || !(GHS_DENOMINATIONS as readonly number[]).includes(denomination)) {
+      throw new ShiftError(`${formatGhs(Number.isFinite(denomination) ? Math.trunc(denomination) : 0)} is not a Ghana cedi note or coin`);
+    }
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100_000) {
+      throw new ShiftError(`the count of ${formatGhs(denomination)} must be a whole number of notes or coins`);
+    }
+    if (value > 0) counts.set(denomination, value);
+    total += denomination * value;
+  }
+  return { counts, total };
+}
 
 export class ShiftError extends DomainError {
   override name = 'ShiftError';
@@ -115,7 +144,17 @@ export interface CloseShiftResult {
 
 export function closeShift(
   db: Db,
-  input: { shiftId: string; userId: string; cashCount: number; approverId?: string; at?: string },
+  input: {
+    shiftId: string;
+    userId: string;
+    cashCount: number;
+    approverId?: string;
+    /** The count by note and coin, when the cashier counted that way. */
+    denominations?: DenominationCount;
+    /** Why the drawer is out (the approving manager's reason), or the cashier's own note. */
+    note?: string;
+    at?: string;
+  },
 ): CloseShiftResult {
   if (!Number.isInteger(input.cashCount) || input.cashCount < 0) {
     throw new ShiftError('cash count must be a non-negative integer in minor units');
@@ -128,7 +167,7 @@ export function closeShift(
 
     const expected = expectedCash(db, input.shiftId);
     const variance = input.cashCount - expected;
-    const needsApproval = Math.abs(variance) > VARIANCE_APPROVAL_THRESHOLD;
+    const needsApproval = Math.abs(variance) > cashVarianceLimit(db);
 
     let approverId: string | null = null;
     if (needsApproval) {
@@ -153,6 +192,22 @@ export function closeShift(
       approverId,
       input.shiftId,
     );
+
+    if (input.denominations || input.note) {
+      const denominations = input.denominations
+        ? // [[value, count], ...], largest first (an object would reorder numeric keys).
+          JSON.stringify([...input.denominations].sort((a, b) => b[0] - a[0]))
+        : null;
+      run(
+        db,
+        'INSERT INTO cash_counts (shift_id, denominations, note, counted_by, counted_at) VALUES (?, ?, ?, ?, ?)',
+        input.shiftId,
+        denominations,
+        input.note?.trim() || null,
+        input.userId,
+        at,
+      );
+    }
 
     appendAudit(db, {
       deviceId: shift.device_id,

@@ -180,6 +180,22 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec('CREATE INDEX ix_refund_lines_item ON refund_lines (original_item_id)');
     },
   },
+  {
+    // The cash-up count by note and coin, and the cashier's (or approving
+    // manager's) note. Device-only.
+    version: '0008',
+    name: 'cash_counts',
+    needed: (db) => tableSql(db, 'cash_counts') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE cash_counts (
+                 shift_id      TEXT PRIMARY KEY REFERENCES shifts(shift_id),
+                 denominations TEXT,
+                 note          TEXT,
+                 counted_by    TEXT NOT NULL REFERENCES users(user_id),
+                 counted_at    TEXT NOT NULL
+               )`);
+    },
+  },
 ];
 
 /**
