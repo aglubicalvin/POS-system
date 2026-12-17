@@ -16,6 +16,10 @@ interface Migration {
   up(db: DatabaseSync): void;
 }
 
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
+}
+
 function tableSql(db: DatabaseSync, table: string): string {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as
     | { sql: string }
@@ -100,6 +104,36 @@ export const MIGRATIONS: readonly Migration[] = [
                  response_json TEXT NOT NULL,
                  created_at    TEXT NOT NULL
                )`);
+    },
+  },
+  {
+    // A till PC on the shop network proves which device it is with a long-lived
+    // secret, given once when an admin pairs it. Only the SHA-256 is stored.
+    // Device-only: never synced.
+    version: '0005',
+    name: 'device_pairings',
+    needed: (db) => tableSql(db, 'device_pairings') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE device_pairings (
+                 secret_hash TEXT PRIMARY KEY,
+                 device_id   TEXT NOT NULL REFERENCES devices(device_id),
+                 paired_by   TEXT NOT NULL REFERENCES users(user_id),
+                 paired_at   TEXT NOT NULL,
+                 revoked_at  TEXT
+               )`);
+      db.exec('CREATE INDEX ix_device_pairings_device ON device_pairings (device_id)');
+    },
+  },
+  {
+    // A checkout key belongs to the till and cashier that made the sale: a
+    // retry from anywhere else must never be answered with that sale. Rows
+    // made before this step have no owner and are never replayed.
+    version: '0006',
+    name: 'checkout_requests_owner',
+    needed: (db) => !hasColumn(db, 'checkout_requests', 'device_id'),
+    up: (db) => {
+      db.exec('ALTER TABLE checkout_requests ADD COLUMN device_id TEXT');
+      db.exec('ALTER TABLE checkout_requests ADD COLUMN cashier_id TEXT');
     },
   },
 ];

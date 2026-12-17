@@ -17,10 +17,12 @@ if (!dbPath) {
 }
 
 const db = openDb(dbPath);
+const host = process.env.TILL_HOST || '127.0.0.1';
 const till = await startTillUi(db, {
+  host,
   port: Number(process.env.TILL_PORT ?? 8787),
   deviceId: process.env.TILL_DEVICE_ID,
 });
 
-console.log(`Till UI on http://127.0.0.1:${till.port} (device ${process.env.TILL_DEVICE_ID ?? 'unbound, passed at login'})`);
+console.log(`Till UI on http://${host}:${till.port} (device ${process.env.TILL_DEVICE_ID ?? 'none on this PC: pair a till'})`);
 process.on('SIGINT', () => void till.close().then(() => process.exit(0)));

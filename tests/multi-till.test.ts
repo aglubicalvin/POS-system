@@ -88,11 +88,11 @@ describe('a browser on the shop network', () => {
   });
 
   it('ends a session after the idle limit', async () => {
-    shop = await startShop({ sessionIdleMs: 50 });
-    const [till1] = await threeTills(shop);
-    expect((await till1!.call('GET', '/api/products')).status).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect((await till1!.call('GET', '/api/products')).status).toBe(401);
+    shop = await startShop({ sessionIdleMs: 1_000 });
+    const till1 = await new TillClient(shop.base, shop.tills[0]!.credential).login(shop.tills[0]!.cashier.user_id, PINS.cashier[0]);
+    expect((await till1.call('GET', '/api/products')).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect((await till1.call('GET', '/api/products')).status).toBe(401);
   });
 });
 

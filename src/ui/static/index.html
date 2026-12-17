@@ -26,12 +26,25 @@
     </form>
   </section>
 
+  <section id="pair-view" hidden>
+    <h1>Pair this till</h1>
+    <p>This PC is not yet a till of this shop. An admin pairs it once.</p>
+    <form id="pair-form">
+      <input id="pair-name" required maxlength="32" placeholder="Till name, e.g. TILL-2" aria-label="Till name" />
+      <select id="pair-admin" required aria-label="Admin"></select>
+      <input id="pair-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Admin PIN" required aria-label="Admin PIN" />
+      <button type="submit">Pair this till</button>
+      <p id="pair-error" role="alert"></p>
+    </form>
+  </section>
+
   <section id="till-view" hidden>
     <header>
       <h1>Till</h1>
       <span id="cashier-name"></span>
       <span id="shift-status"></span>
       <button id="open-shift">Open shift</button>
+      <button id="close-shift" hidden>Close shift</button>
       <button id="logout">Log out</button>
       <!-- Only buttons that work, shown only to roles the server lets use them. -->
       <button id="momo-pending">Unconfirmed MoMo</button>

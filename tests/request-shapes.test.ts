@@ -66,7 +66,10 @@ describe('request body shapes', () => {
       reference: 'INV-SHAPES-1',
       lines: [{ productId: water().product_id, quantity: 50, unitCost: 90 }],
     });
-    till = await startTillUi(store.db, { port: 0, deviceId: store.deviceId });
+    // The sweep below sends dozens of malformed logins from one address; the
+    // per-address PIN limit (tests/multi-till.test.ts) would rightly stop them.
+    // Raised here so this file keeps testing body shapes, not the limiter.
+    till = await startTillUi(store.db, { port: 0, deviceId: store.deviceId, pinFailureLimit: 1_000 });
     base = `http://127.0.0.1:${till.port}`;
     cashier = await login(store.cashier.user_id, '1234');
     manager = await login(boss.user_id, MANAGER_PIN);
