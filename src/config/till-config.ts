@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
+import type { PrinterConfig } from '../print/printers.ts';
 
 /**
  * Where a till finds its database and how it listens: till.config.json,
@@ -19,6 +20,8 @@ export interface TillConfig {
   /** A second disk or USB drive for the daily backup; null = no automatic backup. */
   backupDir: string | null;
   backupKeepDays: number;
+  /** Receipt printers, by till name ("TILL-1") or device id. See docs/printing.md. */
+  printers?: Record<string, PrinterConfig>;
 }
 
 export class TillConfigError extends Error {
@@ -75,6 +78,7 @@ export function loadTillConfig(env: Env = process.env, cwd = process.cwd()): Til
   const deviceId = set(env.TILL_DEVICE_ID) ?? file.deviceId;
   if (db) config.db = db;
   if (deviceId) config.deviceId = deviceId;
+  config.printers = readPrinters(file.printers);
   if (!Number.isInteger(config.port) || config.port < 0 || config.port > 65_535) {
     throw new TillConfigError(`port must be a whole number from 0 to 65535, got '${port}'`);
   }
@@ -82,6 +86,36 @@ export function loadTillConfig(env: Env = process.env, cwd = process.cwd()): Til
     throw new TillConfigError(`backupKeepDays must be a whole number of days (1 or more), got '${keep}'`);
   }
   return config;
+}
+
+function readPrinters(raw: unknown): Record<string, PrinterConfig> {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TillConfigError('printers must be an object like { "TILL-1": { "type": "network", "host": "192.168.1.50" } }');
+  }
+  const printers: Record<string, PrinterConfig> = {};
+  for (const [till, entry] of Object.entries(raw as Record<string, unknown>)) {
+    const at = `printers["${till}"]`;
+    const value = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;
+    if (value.type === 'network') {
+      if (typeof value.host !== 'string' || value.host.trim() === '') {
+        throw new TillConfigError(`${at}.host must be the printer's IP address, e.g. "192.168.1.50"`);
+      }
+      const port = value.port ?? 9100;
+      if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65_535) {
+        throw new TillConfigError(`${at}.port must be a port number (usually 9100)`);
+      }
+      printers[till] = { type: 'network', host: value.host.trim(), port: port as number };
+    } else if (value.type === 'windows') {
+      if (typeof value.name !== 'string' || value.name.trim() === '') {
+        throw new TillConfigError(`${at}.name must be the printer's name as Windows shows it`);
+      }
+      printers[till] = { type: 'windows', name: value.name.trim() };
+    } else {
+      throw new TillConfigError(`${at}.type must be "network" (port 9100) or "windows" (a printer installed in Windows)`);
+    }
+  }
+  return printers;
 }
 
 /** Write the config file whole or not at all. */

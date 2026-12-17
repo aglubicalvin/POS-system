@@ -164,3 +164,8 @@ body {
   justify-content: space-between;
   gap: 1rem;
 }
+
+.print-problem {
+  color: #a32121;
+  font-weight: 600;
+}

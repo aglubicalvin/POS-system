@@ -25,6 +25,14 @@ const PAYMENT_METHODS = [
   ['momo_at', 'AT Money'],
 ];
 const NEEDS_REFERENCE = new Set(['card', 'bank_transfer', 'momo_mtn', 'momo_telecel', 'momo_at']);
+/** What the reference is, in the words on the slip or the customer's phone. */
+const REFERENCE_HINT = {
+  card: 'Approval code on the card slip',
+  bank_transfer: "Bank's transaction reference",
+  momo_mtn: 'Transaction ID from the MoMo message',
+  momo_telecel: 'Transaction ID from the Telecel Cash message',
+  momo_at: 'Transaction ID from the AT Money message',
+};
 
 const state = {
   token: sessionStorage.getItem('till-token'),
@@ -34,7 +42,7 @@ const state = {
   /** productId -> { product, quantity, discount, overridePrice, overrideReason } (pesewas) */
   cart: new Map(),
   quote: null,
-  /** [{ method, amount (text), reference }] */
+  /** [{ method, amount (text), reference, tendered (text, cash only) }] */
   payments: [],
   pendingApproval: null,
   /** One idempotency key per cart: reused when the same cart is resent, new when it changes. */
@@ -353,7 +361,7 @@ function changeDiscount(line) {
 /* ----------------------------------------------------------------- payments */
 
 function resetPayments() {
-  state.payments = [{ method: 'cash', amount: '', reference: '' }];
+  state.payments = [{ method: 'cash', amount: '', reference: '', tendered: '' }];
   renderPayments();
 }
 
@@ -376,7 +384,8 @@ function renderPayments() {
         ${PAYMENT_METHODS.map(([value, label]) => `<option value="${value}" ${value === p.method ? 'selected' : ''}>${label}</option>`).join('')}
       </select>
       <input class="pay-amount" inputmode="decimal" placeholder="Amount (GHS)" aria-label="Amount" value="${escapeHtml(p.amount)}" />
-      <input class="pay-ref" placeholder="Reference" aria-label="Reference" value="${escapeHtml(p.reference)}" ${NEEDS_REFERENCE.has(p.method) ? '' : 'hidden'} />
+      <input class="pay-ref" placeholder="${escapeHtml(REFERENCE_HINT[p.method] ?? 'Reference')}" aria-label="Reference" value="${escapeHtml(p.reference)}" ${NEEDS_REFERENCE.has(p.method) ? '' : 'hidden'} />
+      <input class="pay-tendered" inputmode="decimal" placeholder="Cash given (GHS)" aria-label="Cash given" value="${escapeHtml(p.tendered ?? '')}" ${p.method === 'cash' ? '' : 'hidden'} />
       ${index > 0 ? '<button type="button" class="pay-remove" aria-label="Remove payment">&times;</button>' : ''}
     </li>`,
     )
@@ -393,6 +402,13 @@ function updateRemaining() {
     const remaining = total - paid;
     text = remaining === 0 ? 'Payments match the total.' : remaining > 0 ? `Still to pay: ${money(remaining)}` : `Over by ${money(-remaining)}`;
     ready = ready && remaining === 0;
+    const change = changeDue();
+    if (change === null) {
+      text += ' Cash given must be at least the cash amount.';
+      ready = false;
+    } else if (change > 0) {
+      text += ` Change: ${money(change)}`;
+    }
   } else if (total !== null) {
     text = 'Enter each payment amount, e.g. 12.50';
     ready = false;
@@ -401,12 +417,29 @@ function updateRemaining() {
   $('checkout').disabled = !ready || state.checkoutInFlight;
 }
 
+/** Change to give back for cash handed over; 0 when none was typed; null when it is short or not a number. */
+function changeDue() {
+  let change = 0;
+  for (const p of state.payments) {
+    if (p.method !== 'cash' || !String(p.tendered ?? '').trim()) continue;
+    const tendered = parseGhs(p.tendered);
+    const amount = parseGhs(p.amount);
+    if (tendered === null || amount === null || tendered < amount) return null;
+    change += tendered - amount;
+  }
+  return change;
+}
+
 function paymentPayload() {
-  return state.payments.map((p) => ({
-    method: p.method,
-    amount: parseGhs(p.amount),
-    ...(NEEDS_REFERENCE.has(p.method) ? { reference: p.reference.trim() } : {}),
-  }));
+  return state.payments.map((p) => {
+    const tendered = p.method === 'cash' && String(p.tendered ?? '').trim() ? parseGhs(p.tendered) : null;
+    return {
+      method: p.method,
+      amount: parseGhs(p.amount),
+      ...(NEEDS_REFERENCE.has(p.method) ? { reference: p.reference.trim() } : {}),
+      ...(tendered !== null ? { tendered } : {}),
+    };
+  });
 }
 
 /* ----------------------------------------------------------------- checkout */
@@ -474,6 +507,7 @@ function submitApproval(event) {
 }
 
 function showReceipt(receipt) {
+  state.lastSaleId = receipt.saleId;
   $('receipt-number').textContent = `Receipt ${receipt.receiptNumber}`;
   $('receipt-lines').innerHTML = receipt.items
     .map((item) => `<li><span>${item.quantity} × ${escapeHtml(item.name)}</span><span>${money(item.lineTotal)}</span></li>`)
@@ -482,6 +516,7 @@ function showReceipt(receipt) {
   if (receipt.discountTotal > 0) parts.push(`Discount &minus;${money(receipt.discountTotal)}`);
   if (receipt.taxTotal > 0) parts.push(`VAT ${money(receipt.taxTotal)}`);
   parts.push(`<strong>Total ${money(receipt.total)}</strong>`);
+  if (receipt.change > 0) parts.push(`Cash given ${money(receipt.tendered)} &middot; <strong>Change ${money(receipt.change)}</strong>`);
   $('receipt-totals').innerHTML = parts.join(' &middot; ');
   const label = (p) => {
     if (p.method === 'mobile_money') return `${(p.network ?? 'MoMo').toUpperCase()} MoMo`;
@@ -496,6 +531,31 @@ function showReceipt(receipt) {
     )
     .join('');
   $('receipt').showModal();
+  printReceipt(receipt.saleId);
+}
+
+/**
+ * Print on this till's printer. The sale is already saved: a printer problem
+ * only shows here, with a Retry, and never touches the sale.
+ */
+async function printReceipt(saleId, statusId = 'receipt-print-status', retryId = 'receipt-print-retry') {
+  const status = $(statusId);
+  const retry = $(retryId);
+  retry.hidden = true;
+  status.className = '';
+  status.textContent = 'Printing receipt...';
+  try {
+    const result = await api(`/api/sales/${encodeURIComponent(saleId)}/print`, { method: 'POST' });
+    status.textContent = result.copy ? 'Printed (marked COPY).' : 'Receipt printed.';
+  } catch (error) {
+    status.className = 'print-problem';
+    if (error.body?.code === 'no_printer') {
+      status.textContent = 'No receipt printer is set up for this till. The sale is saved.';
+      return;
+    }
+    status.textContent = `Receipt NOT printed: ${error.message}. The sale is saved.`;
+    retry.hidden = false;
+  }
 }
 
 /* ------------------------------------------------------------ manage the shop */
@@ -758,6 +818,7 @@ $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' 
 $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());
 $('receipt-close').addEventListener('click', () => $('receipt').close());
+$('receipt-print-retry').addEventListener('click', () => printReceipt(state.lastSaleId));
 $('cart-lines').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
@@ -781,13 +842,18 @@ $('payment-lines').addEventListener('input', (event) => {
   const payment = state.payments[Number(row.dataset.index)];
   if (event.target.classList.contains('pay-amount')) payment.amount = event.target.value;
   if (event.target.classList.contains('pay-ref')) payment.reference = event.target.value;
+  if (event.target.classList.contains('pay-tendered')) payment.tendered = event.target.value;
   updateRemaining();
 });
 $('payment-lines').addEventListener('change', (event) => {
   if (!event.target.classList.contains('pay-method')) return;
   const row = event.target.closest('.payment-line');
   state.payments[Number(row.dataset.index)].method = event.target.value;
-  row.querySelector('.pay-ref').hidden = !NEEDS_REFERENCE.has(event.target.value);
+  const reference = row.querySelector('.pay-ref');
+  reference.hidden = !NEEDS_REFERENCE.has(event.target.value);
+  reference.placeholder = REFERENCE_HINT[event.target.value] ?? 'Reference';
+  row.querySelector('.pay-tendered').hidden = event.target.value !== 'cash';
+  updateRemaining();
 });
 $('payment-lines').addEventListener('click', (event) => {
   if (!event.target.classList.contains('pay-remove')) return;
@@ -796,7 +862,7 @@ $('payment-lines').addEventListener('click', (event) => {
 });
 $('add-payment').addEventListener('click', () => {
   const remaining = (state.quote?.total ?? 0) - (paymentsTotal() ?? 0);
-  state.payments.push({ method: 'cash', amount: remaining > 0 ? toGhsText(remaining) : '', reference: '' });
+  state.payments.push({ method: 'cash', amount: remaining > 0 ? toGhsText(remaining) : '', reference: '', tendered: '' });
   renderPayments();
 });
 $('approval-form').addEventListener('submit', submitApproval);

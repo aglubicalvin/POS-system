@@ -136,6 +136,50 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec('ALTER TABLE checkout_requests ADD COLUMN cashier_id TEXT');
     },
   },
+  {
+    // Receipts and refunds at the till. Device-only (not in the schema shared
+    // with the server):
+    //  - sale_tenders: cash handed over and change given back;
+    //  - receipt_prints: every print, so the first is the original and every
+    //    later one is marked COPY;
+    //  - refund_details / refund_lines: why a refund was made, who approved it,
+    //    and how many of each ORIGINAL line it gave back, so the same items can
+    //    never be refunded twice.
+    version: '0007',
+    name: 'receipts_and_refunds',
+    needed: (db) => tableSql(db, 'sale_tenders') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE sale_tenders (
+                 sale_id      TEXT PRIMARY KEY REFERENCES sales(sale_id),
+                 tendered     INTEGER NOT NULL CHECK (tendered > 0),
+                 change_given INTEGER NOT NULL CHECK (change_given >= 0)
+               )`);
+      db.exec(`CREATE TABLE receipt_prints (
+                 print_id   TEXT PRIMARY KEY,
+                 sale_id    TEXT NOT NULL REFERENCES sales(sale_id),
+                 device_id  TEXT NOT NULL,
+                 user_id    TEXT NOT NULL REFERENCES users(user_id),
+                 copy       INTEGER NOT NULL CHECK (copy IN (0, 1)),
+                 printed_at TEXT NOT NULL
+               )`);
+      db.exec('CREATE INDEX ix_receipt_prints_sale ON receipt_prints (sale_id)');
+      db.exec(`CREATE TABLE refund_details (
+                 refund_sale_id   TEXT PRIMARY KEY REFERENCES sales(sale_id),
+                 original_sale_id TEXT NOT NULL REFERENCES sales(sale_id),
+                 reason           TEXT NOT NULL,
+                 requested_by     TEXT NOT NULL REFERENCES users(user_id),
+                 approved_by      TEXT NOT NULL REFERENCES users(user_id)
+               )`);
+      db.exec('CREATE INDEX ix_refund_details_original ON refund_details (original_sale_id)');
+      db.exec(`CREATE TABLE refund_lines (
+                 refund_sale_id   TEXT NOT NULL REFERENCES sales(sale_id),
+                 original_item_id TEXT NOT NULL REFERENCES sale_items(item_id),
+                 quantity         INTEGER NOT NULL CHECK (quantity > 0),
+                 PRIMARY KEY (refund_sale_id, original_item_id)
+               )`);
+      db.exec('CREATE INDEX ix_refund_lines_item ON refund_lines (original_item_id)');
+    },
+  },
 ];
 
 /**

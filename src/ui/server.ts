@@ -26,6 +26,9 @@ import {
 import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
 import { createSupplier, receiveGoods } from '../domain/inventory.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
+import { buildReceiptView, type PrintService } from '../print/print-service.ts';
+import { PrinterError } from '../print/printers.ts';
+import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, expectedCash, openShift, openShiftForDevice, VARIANCE_APPROVAL_THRESHOLD } from '../domain/shifts.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
 import { can, type Role } from '../domain/permissions.ts';
@@ -101,6 +104,8 @@ export interface TillUiOptions {
   momoProvider?: MomoProvider;
   /** Daily backups to a second disk or USB drive; absent when none is set up. */
   backups?: BackupService;
+  /** Receipt printers (per till) and the shop name on receipts. */
+  printing?: PrintService;
 }
 
 export interface TillUiHandle {
@@ -159,6 +164,7 @@ interface RouteContext {
   pins: PinAttemptLimiter;
   momoProvider: MomoProvider | undefined;
   backups: BackupService | undefined;
+  printing: PrintService | undefined;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -183,6 +189,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     pins: new PinAttemptLimiter(options.pinFailureLimit ?? 10, options.pinFailureWindowMs ?? 5 * 60 * 1000),
     momoProvider: options.momoProvider,
     backups: options.backups,
+    printing: options.printing,
   };
 
   const server = createServer((req, res) => {
@@ -812,7 +819,23 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
             const status = line.method === 'mobile_money' ? payment : confirmPayment(db, payment.payment_id, undefined, session.userId);
             return { ...status, network: line.network ?? null };
           });
-        const response = checkoutResponse(result, payments);
+        // Cash handed over beyond the cash payment is given back as change: only
+        // the payment amount stays in the drawer (and in expected cash).
+        const tenderLines = plan.filter((line) => line.tendered !== undefined);
+        let tender: { tendered: number; change: number } | null = null;
+        if (tenderLines.length > 0) {
+          const tendered = tenderLines.reduce((total, line) => total + line.tendered!, 0);
+          const cash = tenderLines.reduce((total, line) => total + (line.amount as number), 0);
+          tender = { tendered, change: tendered - cash };
+          run(
+            db,
+            'INSERT INTO sale_tenders (sale_id, tendered, change_given) VALUES (?, ?, ?)',
+            result.sale.sale_id,
+            tender.tendered,
+            tender.change,
+          );
+        }
+        const response = checkoutResponse(result, payments, tender);
         // Stored with the sale, in the same transaction: a retry returns it.
         if (checkoutKey) {
           run(
@@ -837,6 +860,44 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       return handleDomainError(res, error);
     }
     return respondJson(res, 201, outcome);
+  }
+
+  // ---- Receipts ----------------------------------------------------------
+  // Printed AFTER the sale is saved, on the printer of the till asking. A
+  // printer failure is reported (502) and never touches the sale; the first
+  // successful print is the original, every later one is marked COPY.
+
+  const printMatch = /^\/api\/sales\/([^/]+)\/print$/.exec(url);
+  if (method === 'POST' && printMatch) {
+    const saleId = decodeURIComponent(printMatch[1]!);
+    if (!get(db, "SELECT 1 FROM sales WHERE sale_id = ? AND kind <> 'void'", saleId)) {
+      return respondJson(res, 404, { printed: false, error: 'sale not found' });
+    }
+    if (!context.printing) {
+      return respondJson(res, 409, { printed: false, code: 'no_printer', error: 'no receipt printer is set up for this till: see docs/printing.md' });
+    }
+    try {
+      return respondJson(res, 200, await context.printing.printReceipt(saleId, { deviceId: session.deviceId, userId: session.userId }));
+    } catch (error) {
+      if (error instanceof PrinterError) {
+        return respondJson(res, 502, { printed: false, code: 'printer_failed', error: error.message });
+      }
+      const status = domainErrorStatus(error);
+      if (status !== undefined) {
+        return respondJson(res, status, { printed: false, code: status === 409 ? 'no_printer' : 'not_found', error: (error as Error).message });
+      }
+      throw error;
+    }
+  }
+
+  const receiptMatch = /^\/api\/sales\/([^/]+)\/receipt$/.exec(url);
+  if (method === 'GET' && receiptMatch) {
+    const saleId = decodeURIComponent(receiptMatch[1]!);
+    if (!get(db, "SELECT 1 FROM sales WHERE sale_id = ? AND kind <> 'void'", saleId)) return respondJson(res, 404, { error: 'sale not found' });
+    const text = context.printing
+      ? context.printing.receiptText(saleId)
+      : layoutText(receiptLayout(buildReceiptView(db, saleId, 'Shop', false)));
+    return respondJson(res, 200, { text });
   }
 
   // ---- Mobile money ---------------------------------------------------
@@ -948,9 +1009,11 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 function checkoutResponse(
   result: ReturnType<typeof checkout>,
   payments: Array<PaymentRow & { network: string | null }>,
+  tender: { tendered: number; change: number } | null,
 ): Record<string, unknown> {
   const headline = payments.find((p) => p.status === 'pending') ?? payments[0];
   return {
+    ...(tender ? { tendered: tender.tendered, change: tender.change } : {}),
     paymentStatus: headline?.status ?? null,
     receiptNumber: result.receiptNumber,
     saleId: result.sale.sale_id,
@@ -1127,6 +1190,8 @@ interface PaymentPlanLine {
   amount: number | 'total';
   reference?: string;
   network?: string;
+  /** Cash only: what the customer handed over, when more than the amount (change is given back). */
+  tendered?: number;
 }
 
 function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean): PaymentPlanLine[] | { error: string } {
@@ -1168,11 +1233,22 @@ function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean):
     const reference = typeof raw.reference === 'string' ? raw.reference.trim() : '';
     if (kind.needsReference && !reference) return { error: `a ${name.replace('_', ' ')} payment needs its reference` };
     if (reference.length > 64) return { error: 'payment references are at most 64 characters' };
+    const tendered = raw.tendered;
+    if (tendered !== undefined && tendered !== null) {
+      if (kind.method !== 'cash') return { error: 'cash given only applies to cash payments' };
+      if (!Number.isInteger(tendered) || (tendered as number) <= 0) {
+        return { error: 'cash given must be a positive whole number of pesewas' };
+      }
+      if ((tendered as number) < (amount as number)) {
+        return { error: `cash given (${ghs(tendered as number)}) is less than the cash payment (${ghs(amount as number)})` };
+      }
+    }
     plan.push({
       method: kind.method,
       amount: amount as number,
       ...(reference ? { reference } : {}),
       ...(kind.network ? { network: kind.network } : {}),
+      ...(typeof tendered === 'number' ? { tendered } : {}),
     });
   }
   return plan;
