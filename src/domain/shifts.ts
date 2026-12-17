@@ -89,14 +89,14 @@ export function openShift(
   });
 }
 
-/** Cash expected in the drawer: opening float plus confirmed cash takings. */
+/** Cash expected in the drawer: opening float plus confirmed cash takings, less cash refunds paid out. */
 export function expectedCash(db: Db, shiftId: string): number {
   const shift = getShift(db, shiftId);
   if (!shift) throw new ShiftError(`shift ${shiftId} not found`);
   const cash = Number(
     scalar(
       db,
-      `SELECT COALESCE(SUM(p.amount), 0)
+      `SELECT COALESCE(SUM(CASE WHEN s.kind = 'refund' THEN -p.amount ELSE p.amount END), 0)
          FROM payments p
          JOIN sales s ON s.sale_id = p.sale_id
         WHERE s.shift_id = ? AND p.method = 'cash' AND p.status = 'confirmed'`,

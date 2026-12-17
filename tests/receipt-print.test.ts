@@ -1,6 +1,6 @@
-import { createServer, type Server, type Socket } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectedCash } from '../src/domain/shifts.ts';
+import { FakePrinter } from './helpers/fake-printer.ts';
 import { count, onHand, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
 
 /**
@@ -8,36 +8,6 @@ import { count, onHand, PINS, startShop, TillClient, type Shop } from './helpers
  * printer, COPY on every reprint, and a printer that fails never touching
  * the sale. Printers here are fake port-9100 printers on this machine.
  */
-
-class FakePrinter {
-  readonly jobs: Buffer[] = [];
-  private server: Server | undefined;
-  private sockets = new Set<Socket>();
-  port = 0;
-
-  async start(port = 0): Promise<this> {
-    this.server = createServer((socket) => {
-      this.sockets.add(socket);
-      const chunks: Buffer[] = [];
-      socket.on('data', (chunk: Buffer) => chunks.push(chunk));
-      socket.on('end', () => this.jobs.push(Buffer.concat(chunks)));
-      socket.on('close', () => this.sockets.delete(socket));
-    });
-    await new Promise<void>((done) => this.server!.listen(port, '127.0.0.1', () => done()));
-    this.port = (this.server!.address() as { port: number }).port;
-    return this;
-  }
-
-  async stop(): Promise<void> {
-    for (const socket of this.sockets) socket.destroy();
-    await new Promise<void>((done) => (this.server ? this.server.close(() => done()) : done()));
-    this.server = undefined;
-  }
-
-  text(job: number): string {
-    return this.jobs[job]!.toString('latin1');
-  }
-}
 
 describe('receipts: cash given, change and printing', () => {
   let shop: Shop;

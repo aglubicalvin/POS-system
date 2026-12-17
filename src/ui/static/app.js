@@ -301,6 +301,7 @@ function renderCart() {
     })
     .join('');
   $('cart-empty').hidden = lines.length > 0;
+  $('void-cart').hidden = lines.length === 0;
   refreshQuote();
 }
 
@@ -712,7 +713,9 @@ async function runReport() {
     const report = await api(`/api/reports/sales?${query}`);
     $('report-rows').innerHTML = report.sales
       .map(
-        (s) => `<tr><td>${escapeHtml(s.receiptNumber)}</td><td>${new Date(s.date).toLocaleString()}</td><td>${escapeHtml(
+        (s) => `<tr class="${s.kind === 'refund' ? 'refund-row' : ''}"><td>${escapeHtml(s.receiptNumber)}</td><td>${
+          s.kind === 'refund' ? `Refund of ${escapeHtml(s.refundOf ?? '')}` : 'Sale'
+        }</td><td>${new Date(s.date).toLocaleString()}</td><td>${escapeHtml(
           s.cashierName,
         )}</td><td>${money(s.total)}</td><td>${money(s.received)}</td><td>${money(s.unconfirmed)}</td><td>${
           s.outstanding > 0 ? `<strong>${money(s.outstanding)}</strong>` : money(0)
@@ -720,6 +723,8 @@ async function runReport() {
       )
       .join('');
     $('report-total').textContent = money(report.totals.sales);
+    $('report-refunds').textContent = money(report.totals.refunds);
+    $('report-net').textContent = money(report.totals.net);
     $('report-received').textContent = money(report.totals.received);
     $('report-unconfirmed').textContent = money(report.totals.unconfirmed);
     $('report-outstanding').textContent = money(report.totals.outstanding);
@@ -803,6 +808,153 @@ async function changeDiscountLimit() {
   }
 }
 
+/* ------------------------------------------------- find a sale, refund, void */
+
+const REFUND_LABELS = {
+  cash: 'Cash from the drawer',
+  card: 'Back to the card',
+  bank_transfer: 'Back by bank transfer',
+  mobile_money: 'Back to MoMo',
+  momo_mtn: 'Back to MTN MoMo',
+  momo_telecel: 'Back to Telecel Cash',
+  momo_at: 'Back to AT Money',
+};
+
+async function openFindSale() {
+  $('sale-search').value = '';
+  $('sale-detail').hidden = true;
+  $('sale-message').textContent = '';
+  $('sale-error').textContent = '';
+  $('sale-dialog').showModal();
+  await searchSales();
+}
+
+async function searchSales(event) {
+  event?.preventDefault();
+  $('sale-error').textContent = '';
+  try {
+    const q = $('sale-search').value.trim();
+    const rows = await api(`/api/sales/find${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    $('sale-results').innerHTML = rows.length
+      ? rows
+          .map(
+            (r) =>
+              `<li><button type="button" class="sale-pick" data-sale="${escapeHtml(r.saleId)}">${escapeHtml(r.receiptNumber)}</button> ${new Date(
+                r.createdAt,
+              ).toLocaleString()} &middot; ${escapeHtml(r.tillName)} &middot; ${escapeHtml(r.cashierName)} &middot; ${money(r.total)}${
+                r.status === 'refunded' ? ' &middot; <em>refunded</em>' : ''
+              }</li>`,
+          )
+          .join('')
+      : '<li>No sale found.</li>';
+  } catch (error) {
+    $('sale-error').textContent = error.message;
+  }
+}
+
+async function showSale(saleId) {
+  $('sale-error').textContent = '';
+  $('refund-form').hidden = true;
+  $('sale-print-status').textContent = '';
+  $('sale-print-retry').hidden = true;
+  try {
+    const sale = await api(`/api/sales/${encodeURIComponent(saleId)}`);
+    state.foundSale = sale;
+    $('sale-detail-title').textContent = `Receipt ${sale.receiptNumber}`;
+    $('sale-detail-meta').textContent = `${new Date(sale.createdAt).toLocaleString()} · ${sale.tillName} · ${sale.cashierName} · total ${money(sale.total)}`;
+    $('sale-items').innerHTML = sale.items
+      .map(
+        (i) => `<tr data-item="${escapeHtml(i.itemId)}"><td>${escapeHtml(i.name)}</td><td>${i.quantity}</td><td>${i.refunded}</td><td>${
+          i.refundable > 0
+            ? `<input class="refund-qty" type="number" min="0" max="${i.refundable}" value="0" aria-label="Refund how many ${escapeHtml(i.name)}" />`
+            : '-'
+        }</td><td>${money(i.lineTotal)}</td></tr>`,
+      )
+      .join('');
+    $('sale-payments').innerHTML = sale.payments
+      .map(
+        (p) =>
+          `<li>${escapeHtml(p.label)} ${money(p.amount)}${p.reference ? ` (ref ${escapeHtml(p.reference)})` : ''}${
+            p.status === 'pending' ? ' — <strong>unconfirmed</strong>' : p.status === 'failed' ? ' — not received' : ''
+          }</li>`,
+      )
+      .join('');
+    $('sale-refunds').innerHTML = sale.refunds
+      .map((r) => `<li>Refund ${escapeHtml(r.receiptNumber)}: ${money(r.total)}${r.reason ? ` (${escapeHtml(r.reason)})` : ''}</li>`)
+      .join('');
+    const left = sale.items.some((i) => i.refundable > 0);
+    $('sale-refund').hidden = !left;
+    $('sale-void').hidden = !left;
+    $('sale-detail').hidden = false;
+  } catch (error) {
+    $('sale-error').textContent = error.message;
+  }
+}
+
+/** "refund" (the items ticked) or "void" (everything left). */
+function startRefund(kind) {
+  const sale = state.foundSale;
+  $('sale-message').textContent = '';
+  $('sale-error').textContent = '';
+  const lines = [...document.querySelectorAll('#sale-items tr[data-item]')]
+    .map((row) => ({ itemId: row.dataset.item, quantity: Number(row.querySelector('.refund-qty')?.value ?? 0) }))
+    .filter((line) => Number.isInteger(line.quantity) && line.quantity > 0);
+  if (kind === 'refund' && lines.length === 0) {
+    $('sale-error').textContent = 'Enter how many of each item to refund.';
+    return;
+  }
+  state.refund = { kind, lines };
+  const methods = ['cash', ...new Set(sale.payments.filter((p) => p.status === 'confirmed' && p.method !== 'cash').map((p) => p.refundAs))];
+  $('refund-method').innerHTML = methods.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(REFUND_LABELS[m] ?? m)}</option>`).join('');
+  $('refund-reference').hidden = true;
+  $('refund-reference').value = '';
+  $('refund-manager').innerHTML = managerOptions();
+  $('refund-pin').value = '';
+  $('refund-reason').value = '';
+  $('refund-summary').textContent =
+    kind === 'void'
+      ? `Void ${sale.receiptNumber}: refund everything not yet refunded and put it back in stock.`
+      : `Refund ${lines.reduce((n, l) => n + l.quantity, 0)} item(s) from ${sale.receiptNumber}.`;
+  $('refund-form').hidden = false;
+}
+
+async function submitRefund(event) {
+  event.preventDefault();
+  const sale = state.foundSale;
+  const { kind, lines } = state.refund;
+  const method = $('refund-method').value;
+  const body = {
+    refundMethod: method,
+    ...(method === 'cash' ? {} : { reference: $('refund-reference').value.trim() }),
+    approval: { approverId: $('refund-manager').value, pin: $('refund-pin').value, reason: $('refund-reason').value },
+    ...(kind === 'refund' ? { lines } : {}),
+  };
+  try {
+    const result = await api(`/api/sales/${encodeURIComponent(sale.saleId)}/${kind}`, { method: 'POST', body: JSON.stringify(body) });
+    $('refund-form').hidden = true;
+    $('sale-message').textContent = `Refund ${result.receiptNumber}: give back ${money(result.refundedTotal)} (${REFUND_LABELS[method] ?? method}).`;
+    await showSale(sale.saleId);
+    state.lastPrintedId = result.refundSaleId;
+    printReceipt(result.refundSaleId, 'sale-print-status', 'sale-print-retry');
+    refreshProducts();
+  } catch (error) {
+    $('sale-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;
+  }
+}
+
+async function voidCart() {
+  if (!confirm('Void this cart? Nothing has been sold; the items go back on the shelf.')) return;
+  try {
+    await api('/api/cart/void', { method: 'POST', body: JSON.stringify({ lines: cartLines() }) });
+  } catch (error) {
+    $('checkout-error').textContent = error.message;
+    return;
+  }
+  state.cart.clear();
+  resetPayments();
+  renderCart();
+}
+
 /* -------------------------------------------------------------------- wiring */
 
 $('login-form').addEventListener('submit', login);
@@ -819,6 +971,24 @@ $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());
 $('receipt-close').addEventListener('click', () => $('receipt').close());
 $('receipt-print-retry').addEventListener('click', () => printReceipt(state.lastSaleId));
+$('find-sale').addEventListener('click', openFindSale);
+$('sale-search-form').addEventListener('submit', searchSales);
+$('sale-results').addEventListener('click', (event) => {
+  const button = event.target.closest('.sale-pick');
+  if (button) showSale(button.dataset.sale);
+});
+$('sale-reprint').addEventListener('click', () => {
+  state.lastPrintedId = state.foundSale.saleId;
+  printReceipt(state.foundSale.saleId, 'sale-print-status', 'sale-print-retry');
+});
+$('sale-print-retry').addEventListener('click', () => printReceipt(state.lastPrintedId, 'sale-print-status', 'sale-print-retry'));
+$('sale-refund').addEventListener('click', () => startRefund('refund'));
+$('sale-void').addEventListener('click', () => startRefund('void'));
+$('refund-method').addEventListener('change', () => ($('refund-reference').hidden = $('refund-method').value === 'cash'));
+$('refund-form').addEventListener('submit', submitRefund);
+$('refund-cancel').addEventListener('click', () => ($('refund-form').hidden = true));
+$('sale-close').addEventListener('click', () => $('sale-dialog').close());
+$('void-cart').addEventListener('click', voidCart);
 $('cart-lines').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;

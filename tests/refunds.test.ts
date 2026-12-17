@@ -108,8 +108,8 @@ describe('refunds and voids', () => {
   });
 
   it('a discount is given back in proportion, and refunding every item one by one returns exactly what was paid', async () => {
-    // 3 x 1.50 with 1.00 off the line = 3.50 paid; thirds of 1.00 do not divide evenly.
-    const sale = await sell(3, [{ method: 'cash', amount: 350 }], [{ productId: water(), quantity: 3, discount: 100 }]);
+    // 3 x 1.50 with 0.20 off the line (within the cashier's 5%) = 4.30 paid; thirds of 0.20 do not divide evenly.
+    const sale = await sell(3, [{ method: 'cash', amount: 430 }], [{ productId: water(), quantity: 3, discount: 20 }]);
     const itemId = sale.items[0].itemId;
     const refunded: number[] = [];
     for (let i = 0; i < 3; i += 1) {
@@ -117,7 +117,7 @@ describe('refunds and voids', () => {
       expect(reply.status).toBe(201);
       refunded.push(reply.body.refundedTotal);
     }
-    expect(refunded.reduce((a, b) => a + b, 0)).toBe(350);
+    expect(refunded.reduce((a, b) => a + b, 0)).toBe(430);
   });
 
   it('a refund needs a manager PIN and a reason; a cashier cannot approve one; nothing is written when it is refused', async () => {

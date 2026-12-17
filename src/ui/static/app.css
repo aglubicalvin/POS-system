@@ -169,3 +169,41 @@ body {
   color: #a32121;
   font-weight: 600;
 }
+
+.refund-row td {
+  color: #a32121;
+}
+
+#sale-dialog,
+#cashup-dialog,
+#zreport-dialog {
+  border: none;
+  border-radius: 10px;
+  padding: 1.2rem;
+  min-width: 420px;
+  max-width: 760px;
+}
+
+#sale-results {
+  list-style: none;
+  padding: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+#sale-results li {
+  padding: 0.25rem 0;
+}
+
+#sale-items input {
+  width: 4rem;
+}
+
+#refund-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  border: 1px solid #d8dde3;
+  border-radius: 8px;
+}

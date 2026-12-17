@@ -33,6 +33,17 @@ import { closeShift, expectedCash, openShift, openShiftForDevice, VARIANCE_APPRO
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
 import { can, type Role } from '../domain/permissions.ts';
 import { createUser, getUser, verifyPin } from '../domain/users.ts';
+import {
+  NothingToRefundError,
+  refundableMoney,
+  refundedByItem,
+  refundSale,
+  remainingRefundLines,
+  type RefundLine,
+  type RefundMethodInput,
+} from '../domain/sales.ts';
+import { listSaleItems } from '../domain/checkout.ts';
+import { paymentLabel } from '../print/print-service.ts';
 
 /** 
  * The first slice of the Till UI: a cashier-facing web app over the REAL domain 
@@ -662,16 +673,21 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const sales = db
       .prepare(
         `SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total,
-                s.total, s.created_at, s.status, u.full_name AS cashier_name,
+                s.total, s.created_at, s.status, s.kind, o.receipt_number AS refund_of, u.full_name AS cashier_name,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed' AND p.method = 'cash') AS received_cash,
                 (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed') AS received,
                 (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed,
                 (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'failed') AS not_received
            FROM sales s LEFT JOIN users u ON s.cashier_id = u.user_id
+           LEFT JOIN sales o ON o.sale_id = s.original_sale_id
           ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
           ORDER BY s.created_at DESC`,
       )
       .all(...params) as Array<Record<string, any>>;
     const rows = sales.map((s) => ({
+      kind: (s.kind === 'sale' ? 'sale' : 'refund') as 'sale' | 'refund',
+      ...(s.refund_of ? { refundOf: s.refund_of } : {}),
+      receivedCash: s.received_cash,
       saleId: s.sale_id,
       receiptNumber: s.receipt_number,
       date: s.created_at,
@@ -690,17 +706,27 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       outstanding: Math.max(0, s.total - s.received - s.unconfirmed),
       notReceived: s.not_received,
     }))
-      .map((row) => ({
-        ...row,
-        paymentState: row.outstanding > 0 ? 'outstanding' : row.unconfirmed > 0 ? 'unconfirmed' : 'paid',
-      }));
+      .map((row) =>
+        row.kind === 'refund'
+          ? // A refund is money going OUT: never counted as a sale or as money received.
+            { ...row, outstanding: 0, unconfirmed: 0, paymentState: 'refund' }
+          : { ...row, paymentState: row.outstanding > 0 ? 'outstanding' : row.unconfirmed > 0 ? 'unconfirmed' : 'paid' },
+      );
+    const salesRows = rows.filter((row) => row.kind === 'sale');
+    const refundRows = rows.filter((row) => row.kind === 'refund');
+    const add = (list: typeof rows, pick: (row: (typeof rows)[number]) => number) => list.reduce((total, row) => total + pick(row), 0);
+    const salesTotal = add(salesRows, (row) => row.total);
+    const refundsTotal = add(refundRows, (row) => row.total);
     return respondJson(res, 200, {
       sales: rows,
       totals: {
-        sales: rows.reduce((total, row) => total + row.total, 0),
-        received: rows.reduce((total, row) => total + row.received, 0),
-        unconfirmed: rows.reduce((total, row) => total + row.unconfirmed, 0),
-        outstanding: rows.reduce((total, row) => total + row.outstanding, 0),
+        sales: salesTotal,
+        refunds: refundsTotal,
+        net: salesTotal - refundsTotal,
+        received: add(salesRows, (row) => row.received),
+        refundedCash: add(refundRows, (row) => row.receivedCash),
+        unconfirmed: add(salesRows, (row) => row.unconfirmed),
+        outstanding: add(salesRows, (row) => row.outstanding),
       },
     });
   }
@@ -860,6 +886,159 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       return handleDomainError(res, error);
     }
     return respondJson(res, 201, outcome);
+  }
+
+  // ---- Finding a past sale, refunds and voids ---------------------------
+  // A refund (or voiding a completed sale, which refunds whatever is left)
+  // needs a manager's PIN and a reason, puts the stock back, and records how
+  // the money went back. Voiding a cart that was never sold needs no PIN.
+
+  if (method === 'GET' && url === '/api/sales/find') {
+    const q = (new URL(req.url ?? '/', 'http://localhost').searchParams.get('q') ?? '').trim();
+    if (q.length > 64) return respondJson(res, 400, { error: 'search for at most 64 characters of a receipt number' });
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}`;
+    const rows = db
+      .prepare(
+        `SELECT s.sale_id, s.receipt_number, s.created_at, s.total, s.status, d.name AS till_name, u.full_name AS cashier_name
+           FROM sales s LEFT JOIN devices d ON d.device_id = s.device_id LEFT JOIN users u ON u.user_id = s.cashier_id
+          WHERE s.kind = 'sale' ${q ? "AND (s.receipt_number = ? OR s.receipt_number LIKE ? ESCAPE '\\')" : ''}
+          ORDER BY s.created_at DESC, s.rowid DESC LIMIT 20`,
+      )
+      .all(...(q ? [q, like] : [])) as Array<Record<string, any>>;
+    return respondJson(
+      res,
+      200,
+      rows.map((r) => ({
+        saleId: r.sale_id,
+        receiptNumber: r.receipt_number,
+        createdAt: r.created_at,
+        total: r.total,
+        status: r.status,
+        tillName: r.till_name ?? 'Unknown',
+        cashierName: r.cashier_name ?? 'Unknown',
+      })),
+    );
+  }
+
+  if (method === 'POST' && url === '/api/cart/void') {
+    const body = await readJson(req);
+    const lines = parseLines(body.lines);
+    appendAudit(db, {
+      deviceId: session.deviceId,
+      actorId: session.userId,
+      action: 'cart.voided',
+      entityType: 'cart',
+      entityId: randomUUID(),
+      details: { lines: lines.map((line) => ({ productId: line.productId, quantity: line.quantity })) },
+    });
+    return respondJson(res, 200, { ok: true });
+  }
+
+  const refundMatch = /^\/api\/sales\/([^/]+)\/(refund|void)$/.exec(url);
+  if (method === 'POST' && refundMatch) {
+    // Body first: from the checks to the write nothing awaits.
+    const body = await readJson(req);
+    const saleId = decodeURIComponent(refundMatch[1]!);
+    const voiding = refundMatch[2] === 'void';
+    const sale = get<{ kind: string; receipt_number: string }>(db, 'SELECT kind, receipt_number FROM sales WHERE sale_id = ?', saleId);
+    if (!sale || sale.kind !== 'sale') return respondJson(res, 404, { error: 'sale not found' });
+    let lines: RefundLine[];
+    if (voiding) {
+      lines = remainingRefundLines(db, saleId);
+      if (lines.length === 0) return respondJson(res, 409, { error: `nothing left to refund on ${sale.receipt_number}` });
+    } else {
+      lines = parseRefundLines(body.lines);
+    }
+    const refundMethod = parseRefundMethod(body);
+    if ('error' in refundMethod) return respondJson(res, 400, { error: refundMethod.error });
+    const shift = openShiftForDevice(db, session.deviceId);
+    if (!shift) return respondJson(res, 409, { error: 'open a shift on this till before giving a refund' });
+    const approved = checkManagerApproval(context, session, body, 'refund', address);
+    if ('status' in approved) return respondJson(res, approved.status, approved.body);
+    try {
+      const { refund, refundedTotal } = refundSale(db, {
+        deviceId: session.deviceId,
+        saleId,
+        userId: session.userId,
+        approverId: approved.approverId,
+        reason: approved.reason,
+        lines,
+        shiftId: shift.shift_id,
+        refundMethod: refundMethod.method,
+      });
+      return respondJson(res, 201, {
+        refundSaleId: refund.sale_id,
+        receiptNumber: refund.receipt_number,
+        originalReceipt: sale.receipt_number,
+        refundedTotal,
+        method: refundMethod.method.method,
+        reference: refundMethod.method.reference ?? null,
+      });
+    } catch (error) {
+      if (error instanceof NothingToRefundError) return respondJson(res, 409, { error: error.message });
+      return handleDomainError(res, error);
+    }
+  }
+
+  const saleMatch = /^\/api\/sales\/([^/]+)$/.exec(url);
+  if (method === 'GET' && saleMatch) {
+    const saleId = decodeURIComponent(saleMatch[1]!);
+    const sale = get<Record<string, any>>(
+      db,
+      `SELECT s.*, d.name AS till_name, u.full_name AS cashier_name FROM sales s
+         LEFT JOIN devices d ON d.device_id = s.device_id LEFT JOIN users u ON u.user_id = s.cashier_id
+        WHERE s.sale_id = ? AND s.kind = 'sale'`,
+      saleId,
+    );
+    if (!sale) return respondJson(res, 404, { error: 'sale not found' });
+    const refunded = refundedByItem(db, saleId);
+    const payments = db
+      .prepare('SELECT method, provider, provider_ref, amount, status FROM payments WHERE sale_id = ? ORDER BY created_at, rowid')
+      .all(saleId) as Array<{ method: string; provider: string | null; provider_ref: string | null; amount: number; status: string }>;
+    const refunds = db
+      .prepare(
+        `SELECT r.sale_id, r.receipt_number, r.total, r.created_at, rd.reason FROM sales r
+           LEFT JOIN refund_details rd ON rd.refund_sale_id = r.sale_id
+          WHERE r.original_sale_id = ? AND r.kind = 'refund' ORDER BY r.created_at, r.rowid`,
+      )
+      .all(saleId) as Array<Record<string, any>>;
+    return respondJson(res, 200, {
+      saleId,
+      receiptNumber: sale.receipt_number,
+      createdAt: sale.created_at,
+      status: sale.status,
+      tillName: sale.till_name ?? 'Unknown',
+      cashierName: sale.cashier_name ?? 'Unknown',
+      subtotal: sale.subtotal,
+      discountTotal: sale.discount_total,
+      taxTotal: sale.tax_total,
+      total: sale.total,
+      items: listSaleItems(db, saleId).map((item) => {
+        const done = refunded.get(item.item_id) ?? 0;
+        return {
+          itemId: item.item_id,
+          sku: item.sku,
+          name: item.name,
+          quantity: item.quantity,
+          unitPrice: item.unit_price,
+          discount: item.discount,
+          lineTotal: item.line_total,
+          refunded: done,
+          refundable: item.quantity - done,
+        };
+      }),
+      payments: payments.map((p) => ({
+        method: p.method,
+        label: paymentLabel(p.method, p.provider),
+        amount: p.amount,
+        status: p.status,
+        reference: p.provider_ref,
+        // How to send money back this way (for the refund form).
+        refundAs: refundMethodName(p.method, p.provider),
+      })),
+      refunds: refunds.map((r) => ({ refundSaleId: r.sale_id, receiptNumber: r.receipt_number, total: r.total, createdAt: r.created_at, reason: r.reason })),
+      money: refundableMoney(db, saleId),
+    });
   }
 
   // ---- Receipts ----------------------------------------------------------
@@ -1073,6 +1252,72 @@ function checkMomoApproval(
     return { status: 403, body: { code: 'approval_rejected', error: `only a manager or admin can ${what} MoMo` } };
   }
   return { approverId: verdict.user.user_id, reason };
+}
+
+/**
+ * A manager's PIN and a reason for this action, checked like a checkout
+ * approval: wrong PINs count towards the per-address limit, and the approver
+ * must be a manager or admin. The logged-in user may be a cashier.
+ */
+function checkManagerApproval(
+  context: RouteContext,
+  session: Session,
+  body: Record<string, unknown>,
+  what: string,
+  address: string,
+): { approverId: string; reason: string } | { status: number; body: Record<string, unknown> } {
+  const approval = parseApproval(body.approval);
+  if (!approval) return { status: 403, body: { code: 'approval_required', error: `a manager's PIN and a reason are needed for a ${what}` } };
+  const reason = approval.reason.trim();
+  if (!reason) return { status: 400, body: { error: `the manager must give a reason for the ${what}` } };
+  if (context.pins.blocked(address)) return { status: 429, body: TOO_MANY };
+  const verdict = verifyPin(context.db, approval.approverId, approval.pin, session.deviceId);
+  if (!verdict.ok || !verdict.user) {
+    if (verdict.reason === 'bad-pin') context.pins.fail(address);
+    return { status: 403, body: { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason } };
+  }
+  if (!can(verdict.user.role, 'sale.refund')) {
+    return { status: 403, body: { code: 'approval_rejected', error: `only a manager or admin can approve a ${what}` } };
+  }
+  return { approverId: verdict.user.user_id, reason };
+}
+
+function parseRefundLines(raw: unknown): RefundLine[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new BadRequestError('lines must list the items to refund');
+  return raw.map((line: unknown, index) => {
+    const at = `lines[${index}]`;
+    if (!isObject(line)) throw new BadRequestError(`${at} must be an object with itemId and quantity`);
+    if (typeof line.itemId !== 'string' || line.itemId === '') throw new BadRequestError(`${at}.itemId must be a non-empty string`);
+    const quantity = optionalNumber(line, 'quantity', `${at}.quantity`);
+    if (quantity === undefined) throw new BadRequestError(`${at}.quantity must be a number`);
+    return { itemId: line.itemId, quantity };
+  });
+}
+
+/** The refund form's methods: cash, or back the way it was paid. */
+const REFUND_METHODS: Record<string, { method: PaymentMethod; provider?: string }> = {
+  cash: { method: 'cash' },
+  card: { method: 'card' },
+  bank_transfer: { method: 'bank_transfer' },
+  mobile_money: { method: 'mobile_money' },
+  momo_mtn: { method: 'mobile_money', provider: 'manual:mtn' },
+  momo_telecel: { method: 'mobile_money', provider: 'manual:telecel' },
+  momo_at: { method: 'mobile_money', provider: 'manual:at' },
+};
+
+function refundMethodName(method: string, provider: string | null): string {
+  if (method !== 'mobile_money') return method;
+  return provider?.startsWith('manual:') ? `momo_${provider.slice('manual:'.length)}` : 'mobile_money';
+}
+
+function parseRefundMethod(body: Record<string, unknown>): { method: RefundMethodInput } | { error: string } {
+  const name = optionalString(body, 'refundMethod');
+  if (!name) return { error: 'say how the money goes back: refundMethod cash, card, bank_transfer or a MoMo network' };
+  const kind = REFUND_METHODS[name];
+  if (!kind) return { error: `unknown refund method '${name}'` };
+  const reference = optionalString(body, 'reference')?.trim() ?? '';
+  if (reference.length > 64) return { error: 'references are at most 64 characters' };
+  return { method: { method: kind.method, ...(kind.provider ? { provider: kind.provider } : {}), ...(reference ? { reference } : {}) } };
 }
 
 function replayCheckout(
