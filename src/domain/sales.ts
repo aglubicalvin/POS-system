@@ -188,6 +188,55 @@ export function refundableMoney(db: Db, saleId: string): { received: Minor; give
   return { received, givenBack, unconfirmed, left: received - givenBack };
 }
 
+/**
+ * Money of a sale received by one method (confirmed only; for MoMo optionally
+ * one network), already refunded to that method, and what is left to give back
+ * that way. Amounts in minor units.
+ */
+export function refundableByMethod(
+  db: Db,
+  saleId: string,
+  method: PaymentMethod,
+  provider: string | null = null,
+): { received: Minor; unconfirmed: Minor; refunded: Minor; left: Minor; provider: string | null } {
+  const paid = (status: string) =>
+    Number(
+      scalar(
+        db,
+        'SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND method = ? AND status = ? AND (? IS NULL OR provider = ?)',
+        saleId,
+        method,
+        status,
+        provider,
+        provider,
+      ) ?? 0,
+    );
+  const received = paid('confirmed');
+  const unconfirmed = paid('pending');
+  const refunded = Number(
+    scalar(
+      db,
+      `SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN sales r ON r.sale_id = p.sale_id
+        WHERE r.original_sale_id = ? AND r.kind = 'refund' AND p.method = ? AND p.status = 'confirmed'
+          AND (? IS NULL OR p.provider = ?)`,
+      saleId,
+      method,
+      provider,
+      provider,
+    ) ?? 0,
+  );
+  const first = get<{ provider: string | null }>(
+    db,
+    `SELECT provider FROM payments WHERE sale_id = ? AND method = ? AND status = 'confirmed'
+       AND (? IS NULL OR provider = ?) ORDER BY created_at LIMIT 1`,
+    saleId,
+    method,
+    provider,
+    provider,
+  );
+  return { received, unconfirmed, refunded, left: received - refunded, provider: first?.provider ?? null };
+}
+
 /** Every line of a sale with what is left to refund: for "void a completed sale" (refund everything left). */
 export function remainingRefundLines(db: Db, saleId: string): RefundLine[] {
   const refunded = refundedByItem(db, saleId);
@@ -291,35 +340,37 @@ export function refundSale(
     const discountTotal = sum(planned.map((p) => p.discount));
     const taxTotal = sum(planned.map((p) => p.tax));
 
-    // Where the money goes back, and never more than was received.
+    // Where the money goes back: only the way it came, and to each method never
+    // more than the sale received that way (MoMo: confirmed only) less what was
+    // already refunded to it. The whole-sale cap below stays as a safety net for
+    // refunds recorded before refunds carried their own payment.
     let payout: { method: PaymentMethod; provider: string | null; reference: string | null } | null = null;
     if (input.refundMethod) {
       const { method } = input.refundMethod;
+      const wanted = input.refundMethod.provider ?? null;
+      const network = wanted?.startsWith('manual:') ? ` (${wanted.slice(7).toUpperCase()})` : '';
+      const byMethod = refundableByMethod(db, original.sale_id, method, method === 'cash' ? null : wanted);
+      if (byMethod.received === 0 && byMethod.unconfirmed === 0) {
+        throw new SaleError(
+          method === 'cash'
+            ? 'this sale was not paid in cash: refund it the way it was paid'
+            : `this sale was not paid by ${METHOD_NAMES[method] ?? method}${network}: refund in cash or the way it was paid`,
+        );
+      }
+      const unconfirmedNote = (amount: Minor) =>
+        amount > 0 ? `; ${ghs(amount)} of MoMo is not confirmed yet: confirm it or mark it not received first` : '';
+      if (refundedTotal > byMethod.left) {
+        const to = method === 'cash' ? 'in cash' : `to ${METHOD_NAMES[method] ?? method}${network}`;
+        const momoPending = method === 'cash' || method === 'mobile_money' ? refundableMoney(db, original.sale_id).unconfirmed : 0;
+        throw new SaleError(`only ${ghs(Math.max(0, byMethod.left))} can still be refunded ${to}` + unconfirmedNote(momoPending));
+      }
       const money = refundableMoney(db, original.sale_id);
       if (refundedTotal > money.left) {
-        throw new SaleError(
-          `only ${ghs(Math.max(0, money.left))} of this sale was received and not yet refunded` +
-            (money.unconfirmed > 0
-              ? `; ${ghs(money.unconfirmed)} of MoMo is not confirmed yet: confirm it or mark it not received first`
-              : ''),
-        );
+        throw new SaleError(`only ${ghs(Math.max(0, money.left))} of this sale was received and not yet refunded` + unconfirmedNote(money.unconfirmed));
       }
       let provider: string | null = null;
       if (method !== 'cash') {
-        const paidThatWay = get<{ provider: string | null }>(
-          db,
-          `SELECT provider FROM payments WHERE sale_id = ? AND method = ? AND status = 'confirmed'
-             AND (? IS NULL OR provider = ?) ORDER BY created_at LIMIT 1`,
-          original.sale_id,
-          method,
-          input.refundMethod.provider ?? null,
-          input.refundMethod.provider ?? null,
-        );
-        if (!paidThatWay) {
-          const network = input.refundMethod.provider?.startsWith('manual:') ? ` (${input.refundMethod.provider.slice(7).toUpperCase()})` : '';
-          throw new SaleError(`this sale was not paid by ${METHOD_NAMES[method] ?? method}${network}: refund in cash or the way it was paid`);
-        }
-        provider = paidThatWay.provider;
+        provider = byMethod.provider;
         if (!input.refundMethod.reference?.trim()) throw new SaleError(REFERENCE_NEEDED[method] ?? 'this refund needs a reference');
       }
       payout = { method, provider, reference: method === 'cash' ? null : input.refundMethod.reference!.trim() };
