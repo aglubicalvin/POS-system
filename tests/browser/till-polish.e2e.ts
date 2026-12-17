@@ -56,6 +56,8 @@ test('28. the scan box has focus after login, after the receipt closes, after a 
   };
 
   await login(page, till, 'Ama Cashier', PIN.cashier);
+  await expect(search).toBeFocused();
+  // Opening the shift (a button click) hands the focus back to the box too.
   await openShift(page, '20.00');
   await expect(search).toBeFocused();
   await scan();

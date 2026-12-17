@@ -176,6 +176,7 @@ async function showTill() {
   if (state.users.length === 0) state.users = await api('/api/users');
   await refreshProducts();
   await refreshShift();
+  focusScan();
 }
 
 /** Only buttons that work, and only for roles the server allows (it re-checks). */
@@ -345,7 +346,8 @@ async function openShift() {
   if (openingFloat === null) return alert('Enter an amount like 50 or 50.00');
   try {
     await api('/api/shift', { method: 'POST', body: JSON.stringify({ openingFloat }) });
-    refreshShift();
+    await refreshShift();
+    focusScan();
   } catch (error) {
     alert(error.message);
   }
@@ -409,6 +411,16 @@ function scanSubmit(event) {
   addToCart(product.productId);
   $('product-search').value = '';
   filterCatalog();
+  focusScan();
+}
+
+/**
+ * Put the cursor in the scan box so the next scan needs no click. Never while
+ * a dialog (PIN, cash-up, payment check, receipt, ...) is open: a PIN or a
+ * reference typed there must not land in the search box.
+ */
+function focusScan() {
+  if ($('till-view').hidden || document.querySelector('dialog[open]')) return;
   $('product-search').focus();
 }
 
@@ -1263,6 +1275,7 @@ async function voidCart() {
   state.cart.clear();
   resetPayments();
   renderCart();
+  focusScan();
 }
 
 /* -------------------------------------------------------------------- wiring */
@@ -1280,6 +1293,8 @@ $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' 
 $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());
 $('receipt-close').addEventListener('click', () => $('receipt').close());
+// However the receipt closes (button or Esc), the next scan goes in the box.
+$('receipt').addEventListener('close', focusScan);
 $('receipt-print-retry').addEventListener('click', () => printReceipt(state.lastSaleId));
 $('find-sale').addEventListener('click', openFindSale);
 $('cashup-rows').addEventListener('input', updateCashupTotal);
@@ -1330,7 +1345,10 @@ $('cart-lines').addEventListener('click', (event) => {
 });
 $('catalog').addEventListener('click', (event) => {
   const card = event.target.closest('.product');
-  if (card && !card.classList.contains('out-of-stock')) addToCart(card.dataset.product);
+  if (card && !card.classList.contains('out-of-stock')) {
+    addToCart(card.dataset.product);
+    focusScan();
+  }
 });
 $('payment-lines').addEventListener('input', (event) => {
   const row = event.target.closest('.payment-line');
