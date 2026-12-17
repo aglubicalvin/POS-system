@@ -11,6 +11,7 @@
     "demo": "node scripts/demo.ts",
     "till": "node scripts/till.ts",
     "till:setup": "node scripts/till-setup.ts",
+    "till:restore": "node scripts/till-restore.ts",
     "contract:emit": "node scripts/emit-contract.ts",
     "e2e:supabase": "node scripts/e2e-supabase.ts",
     "test:browser": "playwright test"

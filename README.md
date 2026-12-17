@@ -128,6 +128,38 @@ empty overrides the file.
   sale, payment and stock change is one SQLite transaction (WAL). The last
   unit sells once; a card or MoMo reference is used once across all tills.
 
+**Backups.** Give setup a folder on a second disk or a USB drive (or set
+`backupDir` in `till.config.json`, for example `"backupDir": "E:\\till-backups"`,
+then restart the till). The till then:
+
+- backs up once a day while it runs (it checks every hour, so a PC that is off
+  at night still gets one), using SQLite's online backup, safe while tills sell;
+- writes each backup as one file, `till-<date>T<time>Z.sqlite`, checked with
+  SQLite's integrity check before it gets that name;
+- keeps 30 days (`backupKeepDays`) and deletes only its own files;
+- if the drive is missing, logs `BACKUP FAILED` and keeps selling; an admin
+  sees the reason under **Manage → Backup**, where **Back up now** makes one
+  at once (audited).
+
+Keep the USB drive plugged in, and every week or so copy the newest backup
+somewhere away from the shop.
+
+**Restore** (a damaged PC, or moving to a new one):
+
+```
+npm run till:restore
+```
+
+1. Stop the till first (on a Windows install: `Stop-Service BusinessStoreTill`
+   in an administrator PowerShell). Restore refuses while it is running.
+2. Give it the backup file. It checks the file before changing anything: a
+   sound database, holding a till, every till's audit log intact, stock levels
+   matching the stock ledger. It prints the number of sales and the last sale.
+3. On a new PC it asks for the data folder and writes `till.config.json`. On a
+   PC that already has a till you must type `RESTORE`; the old database is kept
+   beside it as `till.sqlite.before-restore-<time>.sqlite`.
+4. Start the till again. Sales made after that backup are not in it.
+
 **At the till:**
 
 - Payment methods: cash, card, bank transfer, MTN MoMo, Telecel Cash, AT

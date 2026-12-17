@@ -18,6 +18,7 @@ describe('request body shapes', () => {
   let base: string;
   let cashier: string;
   let manager: string;
+  let admin: string;
   let pendingPaymentId: string;
 
   const MANAGER_PIN = '4321';
@@ -73,6 +74,8 @@ describe('request body shapes', () => {
     base = `http://127.0.0.1:${till.port}`;
     cashier = await login(store.cashier.user_id, '1234');
     manager = await login(boss.user_id, MANAGER_PIN);
+    const owner = createUser(store.db, { fullName: 'Efua Admin', role: 'admin', pin: '7788' });
+    admin = await login(owner.user_id, '7788');
 
     // One MoMo payment taken by hand, still pending, so the confirm and
     // not-received handlers get as far as reading their bodies.
@@ -196,6 +199,12 @@ describe('request body shapes', () => {
     ['/api/payments/mobile-money/initiate', cashier],
     [`/api/payments/${pendingPaymentId}/confirm`, manager],
     [`/api/payments/${pendingPaymentId}/not-received`, manager],
+    ['/api/shift/close', cashier],
+    ['/api/users', admin],
+    ['/api/products', manager],
+    ['/api/stock/receive', manager],
+    ['/api/backup', admin],
+    ['/api/pair', cashier],
   ];
 
   // Some of these shapes are a valid object with no known fields (a product

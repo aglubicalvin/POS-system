@@ -24,6 +24,7 @@ interface Answers {
   dataDir: string;
   tillName?: string;
   network?: string;
+  backupDir?: string;
   adminName?: string;
   pin?: string;
   pinAgain?: string;
@@ -35,6 +36,7 @@ function runSetup(dir: string, answers: Answers) {
     answers.dataDir,
     answers.tillName ?? '',
     answers.network ?? '',
+    answers.backupDir ?? '',
     answers.adminName ?? 'Esi Admin',
     answers.pin ?? ADMIN_PIN,
     answers.pinAgain ?? answers.pin ?? ADMIN_PIN,
@@ -81,11 +83,13 @@ describe('npm run till:setup', () => {
     }
   });
 
-  it('listens on the shop network only when asked', () => {
+  it('listens on the shop network only when asked, and keeps the backup folder', () => {
     const dir = freshDir();
-    expect(runSetup(dir, { dataDir: join(dir, 'data'), network: 'y', tillName: 'COUNTER' }).status).toBe(0);
+    const usb = join(dir, 'usb');
+    expect(runSetup(dir, { dataDir: join(dir, 'data'), network: 'y', tillName: 'COUNTER', backupDir: usb }).status).toBe(0);
     const config = JSON.parse(readFileSync(join(dir, 'till.config.json'), 'utf8'));
     expect(config.host).toBe('0.0.0.0');
+    expect(config.backupDir).toBe(usb);
   });
 
   it('refuses to run twice, and changes nothing the second time', () => {

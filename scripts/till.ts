@@ -5,12 +5,15 @@
  *
  * It reads till.config.json (written by `npm run till:setup`; another file
  * with TILL_CONFIG). Any of TILL_DB, TILL_DEVICE_ID, TILL_HOST, TILL_PORT and
- * TILL_BACKUP_DIR, when set, override the file. With host 127.0.0.1 only this
+ * TILL_BACKUP_DIR, when set, override the file. With a backup folder set it
+ * backs up once a day (checked hourly) and keeps 30 days. With host 127.0.0.1 only this
  * PC can use it; with 0.0.0.0 the shop's other tills can too, once an admin
  * pairs each of them.
  */
+import { join } from 'node:path';
 import { configPath, loadTillConfig, TillConfigError, type TillConfig } from '../src/config/till-config.ts';
 import { openDb } from '../src/db/db.ts';
+import { BackupService } from '../src/ops/backup.ts';
 import { startTillUi } from '../src/ui/server.ts';
 
 let config: TillConfig;
@@ -29,7 +32,9 @@ if (!config.db) {
 }
 
 const db = openDb(config.db);
+const backups = config.backupDir ? new BackupService(db, { dir: config.backupDir, keepDays: config.backupKeepDays }) : undefined;
 const till = await startTillUi(db, {
+  ...(backups ? { backups } : {}),
   host: config.host,
   port: config.port,
   ...(config.deviceId ? { deviceId: config.deviceId } : {}),
@@ -38,7 +43,17 @@ const till = await startTillUi(db, {
 console.log(
   `Till UI on http://${config.host}:${till.port} (${config.shopName ?? 'shop'}; this PC's till ${config.deviceId ?? 'none: pair it'})`,
 );
+if (backups) {
+  console.log(`Daily backup to ${backups.dir}, kept ${backups.keepDays} days`);
+  backups.start((result, status) => {
+    if (result === 'done') console.log(`Backed up to ${join(status.backupDir, status.lastFile ?? '')}`);
+    if (result === 'failed') console.error(`BACKUP FAILED: ${status.lastError}`);
+  });
+} else {
+  console.log('No backup folder set: add backupDir to till.config.json (see README).');
+}
 const stop = () => void till.close().then(() => {
+  backups?.stop();
   db.close();
   process.exit(0);
 });

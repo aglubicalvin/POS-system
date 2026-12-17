@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -37,7 +37,7 @@ function snapshot(db: Db | DatabaseSync) {
     sales: rows('SELECT sale_id, device_id, receipt_number, cashier_id, total FROM sales ORDER BY sale_id'),
     payments: rows('SELECT payment_id, sale_id, method, amount, status FROM payments ORDER BY payment_id'),
     stock: rows('SELECT product_id, quantity FROM stock_on_hand ORDER BY product_id'),
-    movements: rows('SELECT COUNT(*) AS n, SUM(quantity) AS net FROM stock_movements'),
+    movements: rows('SELECT COUNT(*) AS n, SUM(quantity_delta) AS net FROM stock_movements'),
     audit: rows('SELECT device_id, MAX(seq) AS seq, COUNT(*) AS n FROM audit_log GROUP BY device_id ORDER BY device_id'),
     lastHashes: rows(
       'SELECT a.device_id, a.hash FROM audit_log a WHERE a.seq = (SELECT MAX(seq) FROM audit_log b WHERE b.device_id = a.device_id) ORDER BY a.device_id',
@@ -76,6 +76,19 @@ function restore(cwd: string, input: string[], env: Record<string, string> = {})
     timeout: 30_000,
   });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
+}
+
+/** The same, without blocking this process (so a server in it can still answer). */
+function restoreAsync(cwd: string, input: string[]): Promise<{ status: number | null; output: string }> {
+  const child = spawn(process.execPath, [RESTORE], {
+    cwd,
+    env: { ...process.env, TILL_CONFIG: join(cwd, 'till.config.json'), TILL_DB: '', TILL_DEVICE_ID: '' },
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  child.stderr.on('data', (chunk) => (output += chunk));
+  child.stdin.end(`${input.join('\n')}\n`);
+  return new Promise((resolve) => child.on('close', (status) => resolve({ status, output })));
 }
 
 const backupFiles = (dir: string) => readdirSync(dir).filter((name) => /^till-\d{8}T\d{9}Z\.sqlite$/.test(name));
@@ -305,8 +318,8 @@ describe('npm run till:restore', () => {
     try {
       const port = (running.address() as AddressInfo).port;
       writeFileSync(join(pc, 'till.config.json'), JSON.stringify({ db: join(pc, 'till.sqlite'), host: '127.0.0.1', port, backupDir: null, backupKeepDays: 30 }));
-      const result = restore(pc, [file, 'RESTORE']);
-      expect(result.status).not.toBe(0);
+      const result = await restoreAsync(pc, [file, 'RESTORE']);
+      expect(result.status, result.output).not.toBe(0);
       expect(result.output).toMatch(/stop the till/i);
       expect(existsSync(join(pc, 'till.sqlite'))).toBe(false);
     } finally {

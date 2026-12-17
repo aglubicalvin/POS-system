@@ -54,6 +54,7 @@ const shopName = await ask('Shop name: ');
 const dataDir = resolve(await ask('Folder for the till database [./data]: ', { fallback: './data' }));
 const tillName = await ask('Name of this till [TILL-1]: ', { fallback: 'TILL-1' });
 const network = (await ask('Let other tills on the shop network connect to this PC? (y/N): ')).toLowerCase();
+const backupAnswer = await ask('Daily backup folder on a second disk or USB drive, for example E:\\till-backups (Enter to skip): ');
 const adminName = await ask("First admin's full name: ");
 const pin = await ask('Admin PIN (4 to 8 digits): ', { secret: true });
 const pinAgain = await ask('Admin PIN again: ', { secret: true });
@@ -99,7 +100,7 @@ const settings: TillConfig = {
   deviceId,
   host: network.startsWith('y') ? '0.0.0.0' : DEFAULTS.host,
   port: DEFAULTS.port,
-  backupDir: DEFAULTS.backupDir,
+  backupDir: backupAnswer ? resolve(backupAnswer) : DEFAULTS.backupDir,
   backupKeepDays: DEFAULTS.backupKeepDays,
 };
 writeConfigFile(config, settings);
@@ -117,7 +118,8 @@ TILL_DEVICE_ID=${deviceId}
 Next:
   1. Start the till:   npm run till
   2. On this PC open http://127.0.0.1:${settings.port} and log in as ${adminName}.
-  3. Add managers and cashiers, products and stock from the Manage button.`);
+  3. Add managers and cashiers, products and stock from the Manage button.
+  ${settings.backupDir ? `Backups: daily to ${settings.backupDir}, kept 30 days.` : 'No backup folder yet: set backupDir in till.config.json (see README).'}`);
 if (settings.host === '0.0.0.0') {
   console.log(`  4. On each other till PC, open http://<this PC's address>:${settings.port} and
      have an admin pair it. Keep the till server on the shop's own wired or

@@ -25,6 +25,7 @@ import {
 } from '../domain/momo.ts';
 import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
 import { createSupplier, receiveGoods } from '../domain/inventory.ts';
+import { BackupError, type BackupService } from '../ops/backup.ts';
 import { closeShift, expectedCash, openShift, openShiftForDevice, VARIANCE_APPROVAL_THRESHOLD } from '../domain/shifts.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
 import { can, type Role } from '../domain/permissions.ts';
@@ -55,6 +56,8 @@ import { createUser, getUser, verifyPin } from '../domain/users.ts';
  *   POST /api/products         — managers/admins: add a product (audited)
  *   POST /api/products/:id     — edit a product (managers/admins only; audited)
  *   POST /api/stock/receive    — managers/admins: record a delivery (audited)
+ *   GET  /api/backup           — admins: backup folder and last backup
+ *   POST /api/backup           — admins: back up now (audited)
  *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
  *                                and cashier filters; received vs unconfirmed money
  *   POST /api/quote            — price a cart without saving; lists approvals needed
@@ -96,6 +99,8 @@ export interface TillUiOptions {
    * attempts stay pending until a provider is attached.
    */
   momoProvider?: MomoProvider;
+  /** Daily backups to a second disk or USB drive; absent when none is set up. */
+  backups?: BackupService;
 }
 
 export interface TillUiHandle {
@@ -153,6 +158,7 @@ interface RouteContext {
   sessionIdleMs: number;
   pins: PinAttemptLimiter;
   momoProvider: MomoProvider | undefined;
+  backups: BackupService | undefined;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -176,6 +182,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     sessionIdleMs: options.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS,
     pins: new PinAttemptLimiter(options.pinFailureLimit ?? 10, options.pinFailureWindowMs ?? 5 * 60 * 1000),
     momoProvider: options.momoProvider,
+    backups: options.backups,
   };
 
   const server = createServer((req, res) => {
@@ -513,6 +520,31 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     });
     const onHandNow = get<{ quantity: number }>(db, 'SELECT quantity FROM stock_on_hand WHERE product_id = ?', productId)?.quantity ?? 0;
     return respondJson(res, 201, { grnId: received.grnId, productId, onHand: onHandNow });
+  }
+
+  if (url === '/api/backup' && (method === 'GET' || method === 'POST')) {
+    if (!can(session.role, 'user.manage')) return respondJson(res, 403, { error: 'only an admin can manage backups' });
+    const backups = context.backups;
+    if (method === 'GET') {
+      return respondJson(res, 200, backups ? backups.status() : { backupDir: null, keepDays: null, lastBackupAt: null, lastFile: null, lastError: null });
+    }
+    await readJson(req);
+    if (!backups) return respondJson(res, 409, { error: 'no backup folder is set for this till (backupDir in till.config.json)' });
+    try {
+      const made = await backups.backupNow();
+      appendAudit(db, {
+        deviceId: session.deviceId,
+        actorId: session.userId,
+        action: 'backup.created',
+        entityType: 'backup',
+        entityId: made.file,
+        details: { file: made.file, bytes: made.bytes, removed: made.removed.length },
+      });
+      return respondJson(res, 201, { file: made.file, at: made.at, bytes: made.bytes });
+    } catch (error) {
+      if (error instanceof BackupError) return respondJson(res, 503, { error: error.message });
+      throw error;
+    }
   }
 
   // ---- Till settings ---------------------------------------------------
