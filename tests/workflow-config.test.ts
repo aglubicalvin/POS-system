@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -266,7 +266,20 @@ describe('identity probe exit-status and evidence handling', () => {
  * Nothing here contacts a database, a network or GitHub: the stub only prints
  * text the real ProbeState would print.
  */
-describe('probe step evidence generation (bash, stub probe)', () => {
+/**
+ * Each runStep starts about a dozen processes (bash, the stub's own bash, cat,
+ * awk, grep, sed, tee, rm). Under Git Bash on Windows every one of them is a
+ * slow fork emulation: measured 1.3-3.1 s per runStep on an idle PC, and
+ * several times that while the full suite's other workers load the CPU. The
+ * default 20 s test timeout was not about a hang, so these tests get their own
+ * limit: one child's own cap (STEP_CHILD_TIMEOUT_MS) plus margin. A test that
+ * needs several runs starts them concurrently (runStepAsync), so it still
+ * finishes within about one run's time.
+ */
+const STEP_CHILD_TIMEOUT_MS = 60_000;
+const STEP_TEST_TIMEOUT_MS = STEP_CHILD_TIMEOUT_MS + 30_000;
+
+describe('probe step evidence generation (bash, stub probe)', { timeout: STEP_TEST_TIMEOUT_MS }, () => {
   const harness = extractProbeStep(identityWorkflowText(workflowsDir));
   const bash = findBash();
   const run = bash ? it : it.skip;
@@ -294,8 +307,8 @@ describe('probe step evidence generation (bash, stub probe)', () => {
     dir: string;
   }
 
-  /** Execute the step body with a stub probe that prints `output` and exits `status`. */
-  function runStep(probeOutput: string, probeStatus: number): StepRun {
+  /** A temp directory holding the step body and a stub probe that prints `output` and exits `status`. */
+  function prepareStep(probeOutput: string, probeStatus: number): { dir: string; serverDir: string; scriptPath: string } {
     const dir = mkdtempSync(join(tmpdir(), 'probe-step-'));
     const serverDir = join(dir, 'server');
     // The step starts with `cd server`; this directory holds the stub gradlew.
@@ -312,26 +325,42 @@ describe('probe step evidence generation (bash, stub probe)', () => {
     chmodSync(stubPath, 0o755);
     const scriptPath = join(dir, 'step.sh');
     writeFileSync(scriptPath, harness.script, 'utf8');
+    return { dir, serverDir, scriptPath };
+  }
 
+  const stepEnv = () => ({ PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' });
+
+  /** What the step left behind. */
+  function collect(dir: string, serverDir: string, status: number | null, stdout: string): StepRun {
+    const evidencePath = join(serverDir, harness.evidenceFile);
+    const evidence = existsSync(evidencePath) ? parseEvidence(readFileSync(evidencePath, 'utf8')) : null;
+    return { status, stdout, evidence, rawExists: existsSync(join(serverDir, harness.rawFile)), dir };
+  }
+
+  /** Execute the step body with a stub probe that prints `output` and exits `status`. */
+  function runStep(probeOutput: string, probeStatus: number): StepRun {
+    const { dir, serverDir, scriptPath } = prepareStep(probeOutput, probeStatus);
     const executed = spawnSync(bash as string, ['-eo', 'pipefail', scriptPath], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+      env: stepEnv(),
       // A wedged child must not hang the suite forever.
-      timeout: 60_000,
+      timeout: STEP_CHILD_TIMEOUT_MS,
     });
+    return collect(dir, serverDir, executed.status, `${executed.stdout ?? ''}${executed.stderr ?? ''}`);
+  }
 
-    const evidencePath = join(serverDir, harness.evidenceFile);
-    const evidence = existsSync(evidencePath)
-      ? parseEvidence(readFileSync(evidencePath, 'utf8'))
-      : null;
-    return {
-      status: executed.status,
-      stdout: `${executed.stdout ?? ''}${executed.stderr ?? ''}`,
-      evidence,
-      rawExists: existsSync(join(serverDir, harness.rawFile)),
-      dir,
-    };
+  /** The same, without blocking: several runs of one test go at once. */
+  function runStepAsync(probeOutput: string, probeStatus: number): Promise<StepRun> {
+    const { dir, serverDir, scriptPath } = prepareStep(probeOutput, probeStatus);
+    return new Promise((resolve, reject) => {
+      const child = spawn(bash as string, ['-eo', 'pipefail', scriptPath], { cwd: dir, env: stepEnv(), timeout: STEP_CHILD_TIMEOUT_MS });
+      let output = '';
+      child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
+      child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
+      child.once('error', reject);
+      child.once('close', (status) => resolve(collect(dir, serverDir, status, output)));
+    });
   }
 
   /** A stub `gradlew` that prints the output file and returns a status. */
@@ -510,14 +539,13 @@ describe('probe step evidence generation (bash, stub probe)', () => {
     }
   });
 
-  run('preserves the probe exit code rather than collapsing it to 1', () => {
-    for (const status of [2, 3, 4, 5]) {
-      const result = runStep('  probe_status=error', status);
-      try {
-        expect(result.status).toBe(status);
-      } finally {
-        rmSync(result.dir, { recursive: true, force: true });
-      }
+  run('preserves the probe exit code rather than collapsing it to 1', async () => {
+    // Four separate runs, started together (see STEP_TEST_TIMEOUT_MS).
+    const results = await Promise.all([2, 3, 4, 5].map((status) => runStepAsync('  probe_status=error', status)));
+    try {
+      expect(results.map((result) => result.status)).toEqual([2, 3, 4, 5]);
+    } finally {
+      for (const result of results) rmSync(result.dir, { recursive: true, force: true });
     }
   });
 
