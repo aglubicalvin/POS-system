@@ -11,7 +11,10 @@
     2. keeps the till's data in C:\ProgramData\BusinessStore (not the code
        folder, so updating the code never touches the data), readable only by
        Administrators, SYSTEM and the till service;
-    3. runs "npm run till:setup" there the first time;
+    3. runs "npm run till:setup" there the first time; if till.config.json is
+       already there (for example after "npm run till:restore") but lacks the
+       shop network or backup settings, asks for them (or takes -ShopNetwork
+       and -BackupDir) and writes them;
     4. downloads WinSW v2.15.0 (WinSW-x64.exe) and refuses it unless its
        SHA-256 matches the one GitHub publishes for that release;
     5. installs the service BusinessStoreTill, running node directly (no npm
@@ -22,6 +25,8 @@
     7. starts the service and checks the till answers.
 
   Use -WhatIf to see every step without changing anything.
+  Use -ShopNetwork Yes|No and -BackupDir <folder> (or -BackupDir none) to
+  answer the network and backup questions without being asked.
   Use -Uninstall to remove the service and the firewall rule (never the data).
 
 .EXAMPLE
@@ -35,6 +40,8 @@ param(
   [string]$DataDir = (Join-Path $env:ProgramData 'BusinessStore'),
   [int]$Port = 8787,
   [switch]$InstallNode,
+  [ValidateSet('', 'Yes', 'No')][string]$ShopNetwork = '',
+  [string]$BackupDir = '',
   [switch]$Uninstall
 )
 
@@ -138,7 +145,7 @@ if (-not (Test-Path $logDir) -and $PSCmdlet.ShouldProcess($logDir, 'Create log f
   New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 }
 if (Test-Path $configFile) {
-  Write-Host "Already set up: $configFile"
+  Write-Host "Set up already: $configFile"
 } elseif ($PSCmdlet.ShouldProcess($configFile, 'Run npm run till:setup (asks the shop name, admin and PIN)')) {
   Write-Host 'Answer the questions. For the database folder press Enter: it goes in' (Join-Path $DataDir 'data')
   $env:TILL_CONFIG = $configFile
@@ -152,9 +159,63 @@ if (Test-Path $configFile) {
   }
 }
 $config = if (Test-Path $configFile) { Get-Content $configFile -Raw | ConvertFrom-Json } else { $null }
-$onNetwork = $config -and $config.host -eq '0.0.0.0'
-$backupDir = if ($config -and $config.backupDir) { [string]$config.backupDir } else { $null }
-if ($config -and $config.port) { $Port = [int]$config.port }
+
+# A config written by a restore (or by hand) may lack the shop network or
+# backup settings: ask for them rather than install a till that the other
+# tills cannot reach, or that never backs up.
+function Read-Answer([string]$question, [string]$flag) {
+  try {
+    return (Read-Host $question).Trim()
+  } catch {
+    throw "No one to ask: run again with $flag."
+  }
+}
+# A config value, or $null when the file has no such key (StrictMode refuses a missing property).
+function Get-Setting($object, [string]$name) {
+  if ($object -and $object.PSObject.Properties.Name -contains $name) { return $object.$name }
+  return $null
+}
+if ($config) {
+  $hasHost = [bool](Get-Setting $config 'host')
+  $hasBackup = [bool](Get-Setting $config 'backupDir')
+  $lacking = @()
+  if (-not $hasHost) { $lacking += 'shop network' }
+  if (-not $hasBackup) { $lacking += 'backup' }
+  if ($lacking.Count -gt 0) {
+    $noun = if ($lacking.Count -gt 1) { 'settings' } else { 'setting' }
+    Write-Host "$configFile lacks the $($lacking -join ' and ') $noun."
+  }
+  $changes = @()
+  $newHost = $null
+  if ($ShopNetwork) {
+    $newHost = if ($ShopNetwork -eq 'Yes') { '0.0.0.0' } else { '127.0.0.1' }
+  } elseif (-not $hasHost) {
+    $answer = Read-Answer 'Let other tills on the shop network connect to this PC? (y/N)' '-ShopNetwork Yes|No'
+    if (@('', 'y', 'yes', 'n', 'no') -notcontains $answer.ToLower()) { throw 'Answer y or n for the shop network. Nothing was installed.' }
+    $newHost = if ($answer.ToLower().StartsWith('y')) { '0.0.0.0' } else { '127.0.0.1' }
+  }
+  $newBackup = $null
+  $setBackup = $false
+  if ($BackupDir) {
+    $setBackup = $true
+    $newBackup = if ($BackupDir -eq 'none') { $null } else { [IO.Path]::GetFullPath($BackupDir) }
+  } elseif (-not $hasBackup) {
+    $answer = Read-Answer 'Daily backup folder on a second disk or USB drive, for example E:\till-backups (Enter to skip)' '-BackupDir <folder> (or -BackupDir none)'
+    $setBackup = $true
+    $newBackup = if ($answer) { [IO.Path]::GetFullPath($answer) } else { $null }
+  }
+  if ($newHost -and $newHost -ne (Get-Setting $config 'host')) { $changes += "host $newHost" }
+  if ($setBackup -and $newBackup -ne (Get-Setting $config 'backupDir')) { $changes += "backupDir $(if ($newBackup) { $newBackup } else { 'none' })" }
+  if ($newHost) { $config | Add-Member -NotePropertyName host -NotePropertyValue $newHost -Force }
+  if ($setBackup) { $config | Add-Member -NotePropertyName backupDir -NotePropertyValue $newBackup -Force }
+  if ($changes.Count -gt 0 -and $PSCmdlet.ShouldProcess($configFile, "Set $($changes -join ' and ')")) {
+    # UTF-8 without a BOM: the till reads it with JSON.parse.
+    [IO.File]::WriteAllText($configFile, ($config | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+  }
+}
+$onNetwork = (Get-Setting $config 'host') -eq '0.0.0.0'
+$backupDir = if (Get-Setting $config 'backupDir') { [string](Get-Setting $config 'backupDir') } else { $null }
+if (Get-Setting $config 'port') { $Port = [int](Get-Setting $config 'port') }
 
 # ---------------------------------------------------------------- 4. WinSW, checked
 Write-Step "Service wrapper WinSW v2.15.0 in $serviceDir"
@@ -191,6 +252,9 @@ $xml = @"
   <onfailure action="restart" delay="60 sec"/>
   <resetfailure>1 hour</resetfailure>
   <stoptimeout>15 sec</stoptimeout>
+  <requiredPrivileges>
+    <privilege>SeChangeNotifyPrivilege</privilege>
+  </requiredPrivileges>
   <logpath>$logDir</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>

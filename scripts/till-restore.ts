@@ -7,21 +7,52 @@
  * It checks the file first: a sound SQLite database, holding a till, with
  * every till's audit chain intact and stock that matches its ledger. Then:
  *
- * - on a NEW PC (no till.config.json) it asks for the data folder, puts the
- *   backup there and writes till.config.json;
+ * - on a NEW PC (no till.config.json) it asks for the data folder, whether
+ *   other tills on the shop network may connect, and the daily backup folder
+ *   (the same questions as setup), puts the backup there and writes
+ *   till.config.json with the shop name from the backup;
  * - on a PC that already has a till, the till must be stopped, and you must
  *   type RESTORE. The current database is kept beside it as
- *   till.sqlite.before-restore-<time>.sqlite, never deleted.
+ *   till.sqlite.before-restore-<time>.sqlite, never deleted. Its
+ *   till.config.json is kept as it is.
+ *
+ * The new-PC questions can be answered with flags instead:
+ *   npm run till:restore -- --shop-network=yes --backup-dir=E:\till-backups
+ *   npm run till:restore -- --shop-network=no --no-backup
  */
 import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
-import { configPath, DEFAULTS, loadTillConfig, readConfigFile, TillConfigError, writeConfigFile } from '../src/config/till-config.ts';
+import { configPath, DEFAULTS, loadTillConfig, TillConfigError, writeConfigFile } from '../src/config/till-config.ts';
 import { openDb, type Db } from '../src/db/db.ts';
 import { verifyChain } from '../src/domain/audit.ts';
 import { verifyStockCache } from '../src/domain/stock.ts';
 import { integrityOf } from '../src/ops/backup.ts';
+
+/** --shop-network=yes|no, --backup-dir=PATH, --no-backup; anything else is refused. */
+function readFlags(argv: string[]): { network?: boolean; backupDir?: string | null } {
+  const flags: { network?: boolean; backupDir?: string | null } = {};
+  for (const arg of argv) {
+    const [name, value] = arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined];
+    if (name === '--shop-network' && (value === 'yes' || value === 'no')) flags.network = value === 'yes';
+    else if (name === '--backup-dir' && value) {
+      if (flags.backupDir === null) fail('Give either --backup-dir or --no-backup, not both. Nothing was changed.');
+      flags.backupDir = resolve(value);
+    } else if (name === '--no-backup' && value === undefined) {
+      if (typeof flags.backupDir === 'string') fail('Give either --backup-dir or --no-backup, not both. Nothing was changed.');
+      flags.backupDir = null;
+    } else {
+      fail(`Unknown option ${arg}. Use --shop-network=yes|no and --backup-dir=PATH or --no-backup. Nothing was changed.`);
+    }
+  }
+  return flags;
+}
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+const flags = readFlags(process.argv.slice(2));
 
 const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
 const lines = rl[Symbol.asyncIterator]();
@@ -45,6 +76,7 @@ interface Checked {
   audit: number;
   lastSaleAt: string | null;
   serverTill: { device_id: string; name: string } | undefined;
+  shopName: string | undefined;
 }
 
 /** Everything a backup must pass before it replaces anything. */
@@ -70,7 +102,18 @@ function checkBackup(path: string): Checked {
     const setup = db.prepare("SELECT entity_id FROM audit_log WHERE action = 'shop.setup' ORDER BY occurred_at LIMIT 1").get() as
       | { entity_id: string }
       | undefined;
+    const setupDetails = db
+      .prepare("SELECT details FROM audit_log WHERE action = 'shop.setup' ORDER BY occurred_at LIMIT 1")
+      .get() as { details: string | null } | undefined;
+    let shopName: string | undefined;
+    try {
+      const parsed = setupDetails?.details ? (JSON.parse(setupDetails.details) as { shopName?: unknown }) : {};
+      if (typeof parsed.shopName === 'string' && parsed.shopName) shopName = parsed.shopName;
+    } catch {
+      shopName = undefined;
+    }
     return {
+      shopName,
       sales: n('SELECT COUNT(*) AS n FROM sales'),
       payments: n('SELECT COUNT(*) AS n FROM payments'),
       products: n('SELECT COUNT(*) AS n FROM products'),
@@ -115,7 +158,12 @@ console.log(
 );
 
 let dbPath: string;
+let network = false;
+let backupDir: string | null = null;
 if (current?.db) {
+  if (flags.network !== undefined || flags.backupDir !== undefined) {
+    console.log(`\nThis PC already has a till: its settings in ${config} are kept, so --shop-network and --backup-dir are not used.`);
+  }
   dbPath = current.db;
   if (await tillIsRunning(current.port)) stop('The till is running. Stop the till first (docs/install-windows.md, "Stop and start"), then restore. Nothing was changed.');
   if (existsSync(dbPath)) {
@@ -126,6 +174,20 @@ if (current?.db) {
   const dataDir = resolve(await ask('Folder for the till database [./data]: ', './data'));
   dbPath = join(dataDir, 'till.sqlite');
   if (existsSync(dbPath)) stop(`${dbPath} already exists. Choose an empty folder. Nothing was changed.`);
+  // The same two questions as setup, so the restored PC is a working shop server.
+  if (flags.network === undefined) {
+    const answer = (await ask('Let other tills on the shop network connect to this PC? (y/N): ')).toLowerCase();
+    if (!['', 'y', 'yes', 'n', 'no'].includes(answer)) stop('Answer y or n for the shop network. Nothing was changed.');
+    network = answer.startsWith('y');
+  } else {
+    network = flags.network;
+  }
+  if (flags.backupDir === undefined) {
+    const answer = await ask('Daily backup folder on a second disk or USB drive, for example E:\\till-backups (Enter to skip): ');
+    backupDir = answer ? resolve(answer) : null;
+  } else {
+    backupDir = flags.backupDir;
+  }
 }
 rl.close();
 
@@ -148,16 +210,29 @@ if (after.sales !== checked.sales || after.payments !== checked.payments || afte
 }
 
 if (!hasConfig) {
-  const file0 = readConfigFile(config);
   writeConfigFile(config, {
-    ...DEFAULTS,
-    ...file0,
+    ...(checked.shopName ? { shopName: checked.shopName } : {}),
     db: dbPath,
     ...(checked.serverTill ? { deviceId: checked.serverTill.device_id } : {}),
+    host: network ? '0.0.0.0' : DEFAULTS.host,
+    port: DEFAULTS.port,
+    backupDir,
+    backupKeepDays: DEFAULTS.backupKeepDays,
   });
 }
 
 console.log(`
 Restored to ${dbPath}.
-${hasConfig ? '' : `Settings written to ${config} (this PC is till ${checked.serverTill?.name}).\n`}Start the till again:  npm run till
+${hasConfig ? '' : `Settings written to ${config} (this PC is till ${checked.serverTill?.name}${checked.shopName ? ` of ${checked.shopName}` : ''}).\n`}Start the till again:  npm run till
 Other till PCs keep their pairing; if one asks to pair again, an admin pairs it.`);
+if (!hasConfig) {
+  console.log(
+    backupDir
+      ? `Backups: daily to ${backupDir}, kept ${DEFAULTS.backupKeepDays} days.`
+      : 'No backup folder yet: set backupDir in till.config.json (see README), or restore again with --backup-dir.',
+  );
+  if (network) {
+    console.log(`Other tills: open http://<this PC's address>:${DEFAULTS.port}. Keep the till server on the shop's own wired or
+private network, never on guest Wi-Fi.`);
+  }
+}

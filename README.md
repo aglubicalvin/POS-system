@@ -158,9 +158,14 @@ npm run till:restore
 2. Give it the backup file. It checks the file before changing anything: a
    sound database, holding a till, every till's audit log intact, stock levels
    matching the stock ledger. It prints the number of sales and the last sale.
-3. On a new PC it asks for the data folder and writes `till.config.json`. On a
+3. On a new PC it asks the data folder, whether other tills on the shop
+   network may connect, and the backup folder (as setup does; or give
+   `-- --shop-network=yes --backup-dir=E:\till-backups`), and writes
+   `till.config.json` with the shop name from the backup. See
+   [docs/install-windows.md](docs/install-windows.md), "Disaster recovery". On a
    PC that already has a till you must type `RESTORE`; the old database is kept
-   beside it as `till.sqlite.before-restore-<time>.sqlite`.
+   beside it as `till.sqlite.before-restore-<time>.sqlite`, and its settings
+   are kept.
 4. Start the till again. Sales made after that backup are not in it.
 
 **At the till:**
