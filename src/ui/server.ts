@@ -1516,6 +1516,15 @@ function parseLines(raw: unknown): CheckoutLineInput[] {
 }
 
 /** How the till takes each payment method. Credit and hire purchase are not taken at the till. */
+/** What to type when a payment's reference is missing, in the words on the slip or the customer's phone. */
+const REFERENCE_NEEDED: Record<string, string> = {
+  card: 'Card payment: enter the approval code printed on the card machine slip',
+  bank_transfer: "Bank transfer: enter the bank's transaction reference",
+  momo_mtn: "MTN MoMo payment: enter the transaction ID from the customer's MoMo message",
+  momo_telecel: "Telecel Cash payment: enter the transaction ID from the customer's Telecel Cash message",
+  momo_at: "AT Money payment: enter the transaction ID from the customer's AT Money message",
+};
+
 const TILL_PAYMENT_METHODS: Record<string, { method: PaymentMethod; needsReference: boolean; network?: string }> = {
   cash: { method: 'cash', needsReference: false },
   card: { method: 'card', needsReference: true },
@@ -1572,7 +1581,7 @@ function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean):
       return { error: 'each payment amount must be a positive whole number of pesewas' };
     }
     const reference = typeof raw.reference === 'string' ? raw.reference.trim() : '';
-    if (kind.needsReference && !reference) return { error: `a ${name.replace('_', ' ')} payment needs its reference` };
+    if (kind.needsReference && !reference) return { error: REFERENCE_NEEDED[name] ?? `${name} payment: enter its reference` };
     if (reference.length > 64) return { error: 'payment references are at most 64 characters' };
     const tendered = raw.tendered;
     if (tendered !== undefined && tendered !== null) {

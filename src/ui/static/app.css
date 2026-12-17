@@ -107,16 +107,51 @@ body {
   padding: 0;
 }
 
+/* Each cart line: the product name gets its own full-width row (it wraps,
+   never squeezed beside the buttons), the line total on the right, the
+   buttons on a row below. */
 #cart-lines li {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'name name'
+    'controls total'
+    'notes notes';
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0;
+  gap: 0.3rem 0.5rem;
+  padding: 0.5rem 0;
   border-bottom: 1px solid #eef1f4;
 }
 
 #cart-lines .name {
-  flex: 1;
+  grid-area: name;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#cart-lines .line-total {
+  grid-area: total;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#cart-lines .controls {
+  grid-area: controls;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+#cart-lines .qty {
+  min-width: 1.6rem;
+  text-align: center;
+}
+
+#cart-lines .notes {
+  grid-area: notes;
+  color: #5a6a7a;
 }
 
 #cart-lines button,

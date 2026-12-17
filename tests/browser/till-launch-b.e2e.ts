@@ -124,7 +124,7 @@ test('24. a cart line keeps the product name readable and its buttons inside the
   await addToCart(page, 'Rechargeable LED lantern', 2);
   await addToCart(page, 'Sachet Water 500ml');
   const layout = await page.evaluate(() =>
-    [...document.querySelectorAll('#cart-lines li')].map((li) => {
+    [...(globalThis as any).document.querySelectorAll('#cart-lines li')].map((li) => {
       const box = li.getBoundingClientRect();
       const name = li.querySelector('.name')!;
       return {

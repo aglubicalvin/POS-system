@@ -400,14 +400,16 @@ function renderCart() {
       return `
     <li data-product="${escapeHtml(product.productId)}">
       <span class="name">${escapeHtml(product.name)}</span>
-      <button data-cart="dec" aria-label="One less">&minus;</button>
-      <strong>${quantity}</strong>
-      <button data-cart="inc" aria-label="One more">+</button>
-      <span>${money(unit * quantity - discount)}</span>
-      <button data-cart="price" title="Change price (a manager must approve)">Price</button>
-      <button data-cart="discount" title="Discount (above 5% a manager must approve)">Discount</button>
-      <button data-cart="del" aria-label="Remove">&times;</button>
-      ${notes.length ? `<small>${notes.join(' · ')}</small>` : ''}
+      <span class="line-total">${money(unit * quantity - discount)}</span>
+      <span class="controls">
+        <button data-cart="dec" aria-label="One less">&minus;</button>
+        <strong class="qty">${quantity}</strong>
+        <button data-cart="inc" aria-label="One more">+</button>
+        <button data-cart="price" title="Change price (a manager must approve)">Price</button>
+        <button data-cart="discount" title="Discount (above 5% a manager must approve)">Discount</button>
+        <button data-cart="del" aria-label="Remove">&times;</button>
+      </span>
+      ${notes.length ? `<small class="notes">${notes.join(' · ')}</small>` : ''}
     </li>`;
     })
     .join('');
