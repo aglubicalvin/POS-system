@@ -107,16 +107,51 @@ body {
   padding: 0;
 }
 
+/* Each cart line: the product name gets its own full-width row (it wraps,
+   never squeezed beside the buttons), the line total on the right, the
+   buttons on a row below. */
 #cart-lines li {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'name name'
+    'controls total'
+    'notes notes';
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0;
+  gap: 0.3rem 0.5rem;
+  padding: 0.5rem 0;
   border-bottom: 1px solid #eef1f4;
 }
 
 #cart-lines .name {
-  flex: 1;
+  grid-area: name;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#cart-lines .line-total {
+  grid-area: total;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#cart-lines .controls {
+  grid-area: controls;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+#cart-lines .qty {
+  min-width: 1.6rem;
+  text-align: center;
+}
+
+#cart-lines .notes {
+  grid-area: notes;
+  color: #5a6a7a;
 }
 
 #cart-lines button,
@@ -163,4 +198,87 @@ body {
   display: flex;
   justify-content: space-between;
   gap: 1rem;
+}
+
+.print-problem {
+  color: #a32121;
+  font-weight: 600;
+}
+
+.refund-row td {
+  color: #a32121;
+}
+
+#sale-dialog,
+#cashup-dialog,
+#zreport-dialog {
+  border: none;
+  border-radius: 10px;
+  padding: 1.2rem;
+  min-width: 420px;
+  max-width: 760px;
+}
+
+#sale-results {
+  list-style: none;
+  padding: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+#sale-results li {
+  padding: 0.25rem 0;
+}
+
+#sale-items input {
+  width: 4rem;
+}
+
+#refund-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  border: 1px solid #d8dde3;
+  border-radius: 8px;
+}
+
+.import-bad td {
+  color: #a32121;
+}
+
+#import-table {
+  font-size: 0.85rem;
+  border-collapse: collapse;
+}
+
+#import-table td,
+#import-table th {
+  padding: 0.2rem 0.4rem;
+  border-bottom: 1px solid #eef1f4;
+  text-align: left;
+}
+
+#products-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+#product-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem 0.7rem;
+  font-size: 1rem;
+}
+
+#scan-message {
+  color: #a32121;
+  margin: 0;
+  min-height: 1.2em;
+}
+
+#catalog .product[hidden] {
+  display: none;
 }

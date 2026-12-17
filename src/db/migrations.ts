@@ -136,6 +136,93 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec('ALTER TABLE checkout_requests ADD COLUMN cashier_id TEXT');
     },
   },
+  {
+    // Receipts and refunds at the till. Device-only (not in the schema shared
+    // with the server):
+    //  - sale_tenders: cash handed over and change given back;
+    //  - receipt_prints: every print, so the first is the original and every
+    //    later one is marked COPY;
+    //  - refund_details / refund_lines: why a refund was made, who approved it,
+    //    and how many of each ORIGINAL line it gave back, so the same items can
+    //    never be refunded twice.
+    version: '0007',
+    name: 'receipts_and_refunds',
+    needed: (db) => tableSql(db, 'sale_tenders') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE sale_tenders (
+                 sale_id      TEXT PRIMARY KEY REFERENCES sales(sale_id),
+                 tendered     INTEGER NOT NULL CHECK (tendered > 0),
+                 change_given INTEGER NOT NULL CHECK (change_given >= 0)
+               )`);
+      db.exec(`CREATE TABLE receipt_prints (
+                 print_id   TEXT PRIMARY KEY,
+                 sale_id    TEXT NOT NULL REFERENCES sales(sale_id),
+                 device_id  TEXT NOT NULL,
+                 user_id    TEXT NOT NULL REFERENCES users(user_id),
+                 copy       INTEGER NOT NULL CHECK (copy IN (0, 1)),
+                 printed_at TEXT NOT NULL
+               )`);
+      db.exec('CREATE INDEX ix_receipt_prints_sale ON receipt_prints (sale_id)');
+      db.exec(`CREATE TABLE refund_details (
+                 refund_sale_id   TEXT PRIMARY KEY REFERENCES sales(sale_id),
+                 original_sale_id TEXT NOT NULL REFERENCES sales(sale_id),
+                 reason           TEXT NOT NULL,
+                 requested_by     TEXT NOT NULL REFERENCES users(user_id),
+                 approved_by      TEXT NOT NULL REFERENCES users(user_id)
+               )`);
+      db.exec('CREATE INDEX ix_refund_details_original ON refund_details (original_sale_id)');
+      db.exec(`CREATE TABLE refund_lines (
+                 refund_sale_id   TEXT NOT NULL REFERENCES sales(sale_id),
+                 original_item_id TEXT NOT NULL REFERENCES sale_items(item_id),
+                 quantity         INTEGER NOT NULL CHECK (quantity > 0),
+                 PRIMARY KEY (refund_sale_id, original_item_id)
+               )`);
+      db.exec('CREATE INDEX ix_refund_lines_item ON refund_lines (original_item_id)');
+    },
+  },
+  {
+    // The cash-up count by note and coin, and the cashier's (or approving
+    // manager's) note. Device-only.
+    version: '0008',
+    name: 'cash_counts',
+    needed: (db) => tableSql(db, 'cash_counts') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE cash_counts (
+                 shift_id      TEXT PRIMARY KEY REFERENCES shifts(shift_id),
+                 denominations TEXT,
+                 note          TEXT,
+                 counted_by    TEXT NOT NULL REFERENCES users(user_id),
+                 counted_at    TEXT NOT NULL
+               )`);
+    },
+  },
+  {
+    // Getting the shop's data in. Device-only:
+    //  - product_details: barcode and whether the product is serial-tracked
+    //    (the shared products table has neither yet);
+    //  - imports: one row per imported file, by content hash, so the same file
+    //    cannot be imported twice.
+    version: '0009',
+    name: 'product_details_and_imports',
+    needed: (db) => tableSql(db, 'imports') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE product_details (
+                 product_id     TEXT PRIMARY KEY REFERENCES products(product_id),
+                 barcode        TEXT UNIQUE,
+                 serial_tracked INTEGER NOT NULL DEFAULT 0 CHECK (serial_tracked IN (0, 1))
+               )`);
+      db.exec(`CREATE TABLE imports (
+                 import_id    TEXT PRIMARY KEY,
+                 kind         TEXT NOT NULL CHECK (kind IN ('products', 'opening-stock')),
+                 content_hash TEXT NOT NULL,
+                 file_name    TEXT NOT NULL,
+                 row_count    INTEGER NOT NULL CHECK (row_count > 0),
+                 imported_by  TEXT NOT NULL REFERENCES users(user_id),
+                 imported_at  TEXT NOT NULL,
+                 UNIQUE (kind, content_hash)
+               )`);
+    },
+  },
 ];
 
 /**

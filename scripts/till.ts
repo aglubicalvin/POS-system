@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { configPath, loadTillConfig, TillConfigError, type TillConfig } from '../src/config/till-config.ts';
 import { openDb } from '../src/db/db.ts';
 import { BackupService } from '../src/ops/backup.ts';
+import { PrintService } from '../src/print/print-service.ts';
 import { startTillUi } from '../src/ui/server.ts';
 
 let config: TillConfig;
@@ -33,8 +34,10 @@ if (!config.db) {
 
 const db = openDb(config.db);
 const backups = config.backupDir ? new BackupService(db, { dir: config.backupDir, keepDays: config.backupKeepDays }) : undefined;
+const printing = new PrintService(db, { shopName: config.shopName ?? 'Shop', printers: config.printers ?? {} });
 const till = await startTillUi(db, {
   ...(backups ? { backups } : {}),
+  printing,
   host: config.host,
   port: config.port,
   ...(config.deviceId ? { deviceId: config.deviceId } : {}),
@@ -42,6 +45,12 @@ const till = await startTillUi(db, {
 
 console.log(
   `Till UI on http://${config.host}:${till.port} (${config.shopName ?? 'shop'}; this PC's till ${config.deviceId ?? 'none: pair it'})`,
+);
+const printerTills = Object.keys(config.printers ?? {});
+console.log(
+  printerTills.length
+    ? `Receipt printers for ${printerTills.join(', ')}`
+    : 'No receipt printer set up: receipts show on screen only (see docs/printing.md).',
 );
 if (backups) {
   console.log(`Daily backup to ${backups.dir}, kept ${backups.keepDays} days`);

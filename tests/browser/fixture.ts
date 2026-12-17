@@ -6,6 +6,8 @@ import { createSupplier, receiveGoods } from '../../src/domain/inventory.ts';
 import { createProduct, type ProductRow } from '../../src/domain/products.ts';
 import { createUser, type UserRow } from '../../src/domain/users.ts';
 import { startTillUi, type TillUiHandle } from '../../src/ui/server.ts';
+import { PrintService } from '../../src/print/print-service.ts';
+import { FakePrinter } from '../helpers/fake-printer.ts';
 
 /**
  * One isolated till per test: a fresh in-memory SQLite store with fake data,
@@ -23,11 +25,13 @@ export interface Till {
   manager: UserRow;
   admin: UserRow;
   products: Record<'WATER-500' | 'SOAP-BAR' | 'TV-32', ProductRow>;
+  /** The till's receipt printer (a fake one on port 9100 of this machine). */
+  printer: FakePrinter;
 }
 
 export const PIN = { cashier: '1111', manager: '2222', admin: '3333' } as const;
 
-function seed(): Omit<Till, 'base'> {
+function seed(): Omit<Till, 'base' | 'printer'> {
   const db = openDb(':memory:');
   const { device } = registerDevice(db, { storeId: 'store-e2e', name: 'TILL-E2E', model: 'browser' });
   const deviceId = device.device_id;
@@ -60,11 +64,17 @@ function seed(): Omit<Till, 'base'> {
 export const test = base.extend<{ till: Till }>({
   till: async ({}, use) => {
     const seeded = seed();
-    const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId });
-    await use({ ...seeded, base: `http://127.0.0.1:${handle.port}` });
+    const printer = await new FakePrinter().start();
+    const printing = new PrintService(seeded.db, {
+      shopName: 'Fake Shop',
+      printers: { 'TILL-E2E': { type: 'network', host: '127.0.0.1', port: printer.port } },
+    });
+    const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId, printing });
+    await use({ ...seeded, printer, base: `http://127.0.0.1:${handle.port}` });
     // The browser may still hold keep-alive connections; drop them so close() returns.
     handle.server.closeAllConnections();
     await handle.close();
+    await printer.stop();
   },
 });
 

@@ -15,7 +15,7 @@ import {
 } from '../domain/checkout.ts';
 import { createPayment, confirmPayment, failPayment, type PaymentMethod, type PaymentRow } from '../domain/payments.ts';
 import { DomainError, domainErrorStatus } from '../domain/errors.ts';
-import { cashierDiscountLimitBp, percentText, setCashierDiscountLimitBp } from '../domain/settings.ts';
+import { cashierDiscountLimitBp, cashVarianceLimit, percentText, setCashierDiscountLimitBp, setCashVarianceLimit } from '../domain/settings.ts';
 import {
   findPaymentRow,
   initiateMobileMoneyPayment,
@@ -26,10 +26,27 @@ import {
 import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
 import { createSupplier, receiveGoods } from '../domain/inventory.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
-import { closeShift, expectedCash, openShift, openShiftForDevice, VARIANCE_APPROVAL_THRESHOLD } from '../domain/shifts.ts';
+import { buildReceiptView, type PrintService } from '../print/print-service.ts';
+import { PrinterError } from '../print/printers.ts';
+import { layoutText, receiptLayout } from '../print/receipt.ts';
+import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
+import { zReport, zReportLayout } from '../reports/z-report.ts';
+import { encodeEscPos } from '../print/receipt.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
 import { can, type Role } from '../domain/permissions.ts';
 import { createUser, getUser, verifyPin } from '../domain/users.ts';
+import {
+  NothingToRefundError,
+  refundableMoney,
+  refundedByItem,
+  refundSale,
+  remainingRefundLines,
+  type RefundLine,
+  type RefundMethodInput,
+} from '../domain/sales.ts';
+import { listSaleItems } from '../domain/checkout.ts';
+import { importCsv, productDetails, type ImportKind } from '../domain/import.ts';
+import { paymentLabel } from '../print/print-service.ts';
 
 /** 
  * The first slice of the Till UI: a cashier-facing web app over the REAL domain 
@@ -101,6 +118,8 @@ export interface TillUiOptions {
   momoProvider?: MomoProvider;
   /** Daily backups to a second disk or USB drive; absent when none is set up. */
   backups?: BackupService;
+  /** Receipt printers (per till) and the shop name on receipts. */
+  printing?: PrintService;
 }
 
 export interface TillUiHandle {
@@ -159,6 +178,7 @@ interface RouteContext {
   pins: PinAttemptLimiter;
   momoProvider: MomoProvider | undefined;
   backups: BackupService | undefined;
+  printing: PrintService | undefined;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -183,6 +203,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     pins: new PinAttemptLimiter(options.pinFailureLimit ?? 10, options.pinFailureWindowMs ?? 5 * 60 * 1000),
     momoProvider: options.momoProvider,
     backups: options.backups,
+    printing: options.printing,
   };
 
   const server = createServer((req, res) => {
@@ -191,6 +212,12 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
       // anything else is a fault: logged here, generic body out.
       const status = domainErrorStatus(error);
       if (status !== undefined) return respondJson(res, status, { error: (error as Error).message });
+      // Another connection held the write lock longer than the till waits: nothing
+      // was written (the transaction rolled back), and trying again will work.
+      if (isDatabaseBusy(error)) {
+        console.warn(`till: ${req.method} ${req.url}: database busy, answered 503`);
+        return respondJson(res, 503, { code: 'busy', retryable: true, error: 'the till is busy: try again in a moment' });
+      }
       console.error(`till: ${req.method} ${req.url} failed`, error);
       respondJson(res, 500, { error: 'internal error' });
     });
@@ -301,7 +328,10 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   }
 
   if (method === 'GET' && url === '/api/products') {
+    const details = productDetails(db);
     const products = listProducts(db).map((product) => ({
+      barcode: details.get(product.product_id)?.barcode ?? null,
+      serialTracked: details.get(product.product_id)?.serialTracked ?? false,
       productId: product.product_id,
       sku: product.sku,
       name: product.name,
@@ -550,7 +580,19 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   // ---- Till settings ---------------------------------------------------
 
   if (method === 'GET' && url === '/api/settings') {
-    return respondJson(res, 200, { cashierDiscountLimitBp: cashierDiscountLimitBp(db) });
+    return respondJson(res, 200, { cashierDiscountLimitBp: cashierDiscountLimitBp(db), cashVarianceLimit: cashVarianceLimit(db) });
+  }
+
+  if (method === 'POST' && url === '/api/settings/cash-variance-limit') {
+    if (!can(session.role, 'shift.approve')) {
+      return respondJson(res, 403, { error: 'only a manager or admin can change the cash-up limit' });
+    }
+    const body = await readJson(req);
+    try {
+      return respondJson(res, 200, { cashVarianceLimit: setCashVarianceLimit(db, { limit: body.limit, userId: session.userId, deviceId: session.deviceId }) });
+    } catch (error) {
+      return handleDomainError(res, error);
+    }
   }
 
   if (method === 'POST' && url === '/api/settings/discount-limit') {
@@ -568,7 +610,13 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 
   if (method === 'GET' && url === '/api/shift') {
     const shift = openShiftForDevice(db, session.deviceId);
+    const lastClosed = get<{ shift_id: string }>(
+      db,
+      "SELECT shift_id FROM shifts WHERE device_id = ? AND status = 'closed' ORDER BY closed_at DESC LIMIT 1",
+      session.deviceId,
+    );
     return respondJson(res, 200, {
+      lastClosedShiftId: lastClosed?.shift_id ?? null,
       shiftId: shift?.shift_id ?? null,
       openedAt: shift?.opened_at ?? null,
       status: shift?.status ?? null,
@@ -589,14 +637,27 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     // Read the body first: from here to the write nothing awaits, so two
     // cash-ups of one shift cannot both see it open.
     const body = await readJson(req);
-    const cashCount = optionalNumber(body, 'cashCount');
-    if (cashCount === undefined) return respondJson(res, 400, { error: 'cashCount (pesewas counted in the drawer) is required' });
+    let cashCount = optionalNumber(body, 'cashCount');
+    let denominations: DenominationCount | undefined;
+    if (body.denominations !== undefined) {
+      const counted = countDenominations(body.denominations);
+      if (cashCount !== undefined && cashCount !== counted.total) {
+        return respondJson(res, 400, { error: `the notes and coins add up to ${ghs(counted.total)}, not ${ghs(cashCount)}` });
+      }
+      cashCount = counted.total;
+      denominations = counted.counts;
+    }
+    if (cashCount === undefined) {
+      return respondJson(res, 400, { error: 'count the drawer: denominations (notes and coins) or cashCount (pesewas) is required' });
+    }
+    const note = optionalString(body, 'note')?.trim().slice(0, 200);
     if (!can(session.role, 'shift.close')) return respondJson(res, 403, { error: 'you cannot close a shift' });
     const shift = openShiftForDevice(db, session.deviceId);
     if (!shift) return respondJson(res, 409, { error: 'this till has no open shift' });
     const expected = expectedCash(db, shift.shift_id);
     let approverId: string | undefined;
-    if (Number.isInteger(cashCount) && Math.abs(cashCount - expected) > VARIANCE_APPROVAL_THRESHOLD) {
+    let reasonNote: string | undefined;
+    if (Number.isInteger(cashCount) && Math.abs(cashCount - expected) > cashVarianceLimit(db)) {
       const approval = parseApproval(body.approval);
       if (!approval) {
         // Blind count: the cashier is not told the expected amount.
@@ -614,8 +675,17 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         return respondJson(res, 403, { code: 'approval_rejected', error: 'only a manager or admin can approve a cash-up' });
       }
       approverId = verdict.user.user_id;
+      reasonNote = reason;
     }
-    const closed = closeShift(db, { shiftId: shift.shift_id, userId: session.userId, cashCount, ...(approverId ? { approverId } : {}) });
+    const finalNote = reasonNote ?? note;
+    const closed = closeShift(db, {
+      shiftId: shift.shift_id,
+      userId: session.userId,
+      cashCount,
+      ...(approverId ? { approverId } : {}),
+      ...(denominations ? { denominations } : {}),
+      ...(finalNote ? { note: finalNote } : {}),
+    });
     return respondJson(res, 200, {
       shiftId: closed.shift.shift_id,
       cashCount,
@@ -655,16 +725,21 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const sales = db
       .prepare(
         `SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total,
-                s.total, s.created_at, s.status, u.full_name AS cashier_name,
+                s.total, s.created_at, s.status, s.kind, o.receipt_number AS refund_of, u.full_name AS cashier_name,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed' AND p.method = 'cash') AS received_cash,
                 (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed') AS received,
                 (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed,
                 (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'failed') AS not_received
            FROM sales s LEFT JOIN users u ON s.cashier_id = u.user_id
+           LEFT JOIN sales o ON o.sale_id = s.original_sale_id
           ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
           ORDER BY s.created_at DESC`,
       )
       .all(...params) as Array<Record<string, any>>;
     const rows = sales.map((s) => ({
+      kind: (s.kind === 'sale' ? 'sale' : 'refund') as 'sale' | 'refund',
+      ...(s.refund_of ? { refundOf: s.refund_of } : {}),
+      receivedCash: s.received_cash,
       saleId: s.sale_id,
       receiptNumber: s.receipt_number,
       date: s.created_at,
@@ -683,17 +758,27 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       outstanding: Math.max(0, s.total - s.received - s.unconfirmed),
       notReceived: s.not_received,
     }))
-      .map((row) => ({
-        ...row,
-        paymentState: row.outstanding > 0 ? 'outstanding' : row.unconfirmed > 0 ? 'unconfirmed' : 'paid',
-      }));
+      .map((row) =>
+        row.kind === 'refund'
+          ? // A refund is money going OUT: never counted as a sale or as money received.
+            { ...row, outstanding: 0, unconfirmed: 0, paymentState: 'refund' }
+          : { ...row, paymentState: row.outstanding > 0 ? 'outstanding' : row.unconfirmed > 0 ? 'unconfirmed' : 'paid' },
+      );
+    const salesRows = rows.filter((row) => row.kind === 'sale');
+    const refundRows = rows.filter((row) => row.kind === 'refund');
+    const add = (list: typeof rows, pick: (row: (typeof rows)[number]) => number) => list.reduce((total, row) => total + pick(row), 0);
+    const salesTotal = add(salesRows, (row) => row.total);
+    const refundsTotal = add(refundRows, (row) => row.total);
     return respondJson(res, 200, {
       sales: rows,
       totals: {
-        sales: rows.reduce((total, row) => total + row.total, 0),
-        received: rows.reduce((total, row) => total + row.received, 0),
-        unconfirmed: rows.reduce((total, row) => total + row.unconfirmed, 0),
-        outstanding: rows.reduce((total, row) => total + row.outstanding, 0),
+        sales: salesTotal,
+        refunds: refundsTotal,
+        net: salesTotal - refundsTotal,
+        received: add(salesRows, (row) => row.received),
+        refundedCash: add(refundRows, (row) => row.receivedCash),
+        unconfirmed: add(salesRows, (row) => row.unconfirmed),
+        outstanding: add(salesRows, (row) => row.outstanding),
       },
     });
   }
@@ -812,7 +897,23 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
             const status = line.method === 'mobile_money' ? payment : confirmPayment(db, payment.payment_id, undefined, session.userId);
             return { ...status, network: line.network ?? null };
           });
-        const response = checkoutResponse(result, payments);
+        // Cash handed over beyond the cash payment is given back as change: only
+        // the payment amount stays in the drawer (and in expected cash).
+        const tenderLines = plan.filter((line) => line.tendered !== undefined);
+        let tender: { tendered: number; change: number } | null = null;
+        if (tenderLines.length > 0) {
+          const tendered = tenderLines.reduce((total, line) => total + line.tendered!, 0);
+          const cash = tenderLines.reduce((total, line) => total + (line.amount as number), 0);
+          tender = { tendered, change: tendered - cash };
+          run(
+            db,
+            'INSERT INTO sale_tenders (sale_id, tendered, change_given) VALUES (?, ?, ?)',
+            result.sale.sale_id,
+            tender.tendered,
+            tender.change,
+          );
+        }
+        const response = checkoutResponse(result, payments, tender);
         // Stored with the sale, in the same transaction: a retry returns it.
         if (checkoutKey) {
           run(
@@ -837,6 +938,247 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       return handleDomainError(res, error);
     }
     return respondJson(res, 201, outcome);
+  }
+
+  // ---- Importing products and opening stock (admins) ----------------------
+  // A dry run previews every row; nothing is saved unless every row is good;
+  // the same file cannot be imported twice.
+
+  const importMatch = /^\/api\/import\/(products|opening-stock)$/.exec(url);
+  if (method === 'POST' && importMatch) {
+    if (!can(session.role, 'user.manage')) {
+      req.resume();
+      return respondJson(res, 403, { error: 'only an admin can import the shop\'s data' });
+    }
+    const body = await readJson(req, IMPORT_MAX_BYTES);
+    const csv = body.csv;
+    if (typeof csv !== 'string') return respondJson(res, 400, { error: 'csv must be the text of the file' });
+    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') return respondJson(res, 400, { error: 'dryRun must be true or false' });
+    const fileName = (optionalString(body, 'fileName') ?? 'import.csv').slice(0, 120);
+    const result = importCsv(db, {
+      kind: importMatch[1] as ImportKind,
+      csv,
+      dryRun: body.dryRun !== false,
+      fileName,
+      userId: session.userId,
+      deviceId: session.deviceId,
+    });
+    return respondJson(res, result.dryRun ? 200 : result.ok ? 201 : 422, result);
+  }
+
+  // ---- Z-report: the shift's cashier, or a manager/admin, once it is closed ----
+
+  const zMatch = /^\/api\/shifts\/([^/]+)\/z-report(\/print)?$/.exec(url);
+  if (zMatch && ((method === 'GET' && !zMatch[2]) || (method === 'POST' && zMatch[2]))) {
+    const shift = getShift(db, decodeURIComponent(zMatch[1]!));
+    if (!shift) return respondJson(res, 404, { error: 'shift not found' });
+    if (shift.user_id !== session.userId && !can(session.role, 'report.sales')) {
+      return respondJson(res, 403, { error: 'only the cashier of this shift or a manager can see its Z-report' });
+    }
+    if (shift.status !== 'closed') return respondJson(res, 409, { error: 'the shift is still open: close it (cash-up) first' });
+    const report = zReport(db, shift.shift_id);
+    if (!zMatch[2]) return respondJson(res, 200, report);
+    if (!context.printing) return respondJson(res, 409, { printed: false, code: 'no_printer', error: 'no receipt printer is set up for this till' });
+    try {
+      const printer = await context.printing.printBytes(encodeEscPos(zReportLayout(report, context.printing.shopName)), session.deviceId);
+      return respondJson(res, 200, { printed: true, printer });
+    } catch (error) {
+      if (error instanceof PrinterError) return respondJson(res, 502, { printed: false, code: 'printer_failed', error: error.message });
+      const status = domainErrorStatus(error);
+      if (status !== undefined) return respondJson(res, status, { printed: false, code: 'no_printer', error: (error as Error).message });
+      throw error;
+    }
+  }
+
+  // ---- Finding a past sale, refunds and voids ---------------------------
+  // A refund (or voiding a completed sale, which refunds whatever is left)
+  // needs a manager's PIN and a reason, puts the stock back, and records how
+  // the money went back. Voiding a cart that was never sold needs no PIN.
+
+  if (method === 'GET' && url === '/api/sales/find') {
+    const q = (new URL(req.url ?? '/', 'http://localhost').searchParams.get('q') ?? '').trim();
+    if (q.length > 64) return respondJson(res, 400, { error: 'search for at most 64 characters of a receipt number' });
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}`;
+    const rows = db
+      .prepare(
+        `SELECT s.sale_id, s.receipt_number, s.created_at, s.total, s.status, d.name AS till_name, u.full_name AS cashier_name
+           FROM sales s LEFT JOIN devices d ON d.device_id = s.device_id LEFT JOIN users u ON u.user_id = s.cashier_id
+          WHERE s.kind = 'sale' ${q ? "AND (s.receipt_number = ? OR s.receipt_number LIKE ? ESCAPE '\\')" : ''}
+          ORDER BY s.created_at DESC, s.rowid DESC LIMIT 20`,
+      )
+      .all(...(q ? [q, like] : [])) as Array<Record<string, any>>;
+    return respondJson(
+      res,
+      200,
+      rows.map((r) => ({
+        saleId: r.sale_id,
+        receiptNumber: r.receipt_number,
+        createdAt: r.created_at,
+        total: r.total,
+        status: r.status,
+        tillName: r.till_name ?? 'Unknown',
+        cashierName: r.cashier_name ?? 'Unknown',
+      })),
+    );
+  }
+
+  if (method === 'POST' && url === '/api/cart/void') {
+    const body = await readJson(req);
+    const lines = parseLines(body.lines);
+    appendAudit(db, {
+      deviceId: session.deviceId,
+      actorId: session.userId,
+      action: 'cart.voided',
+      entityType: 'cart',
+      entityId: randomUUID(),
+      details: { lines: lines.map((line) => ({ productId: line.productId, quantity: line.quantity })) },
+    });
+    return respondJson(res, 200, { ok: true });
+  }
+
+  const refundMatch = /^\/api\/sales\/([^/]+)\/(refund|void)$/.exec(url);
+  if (method === 'POST' && refundMatch) {
+    // Body first: from the checks to the write nothing awaits.
+    const body = await readJson(req);
+    const saleId = decodeURIComponent(refundMatch[1]!);
+    const voiding = refundMatch[2] === 'void';
+    const sale = get<{ kind: string; receipt_number: string }>(db, 'SELECT kind, receipt_number FROM sales WHERE sale_id = ?', saleId);
+    if (!sale || sale.kind !== 'sale') return respondJson(res, 404, { error: 'sale not found' });
+    let lines: RefundLine[];
+    if (voiding) {
+      lines = remainingRefundLines(db, saleId);
+      if (lines.length === 0) return respondJson(res, 409, { error: `nothing left to refund on ${sale.receipt_number}` });
+    } else {
+      lines = parseRefundLines(body.lines);
+    }
+    const refundMethod = parseRefundMethod(body);
+    if ('error' in refundMethod) return respondJson(res, 400, { error: refundMethod.error });
+    const shift = openShiftForDevice(db, session.deviceId);
+    if (!shift) return respondJson(res, 409, { error: 'open a shift on this till before giving a refund' });
+    const approved = checkManagerApproval(context, session, body, 'refund', address);
+    if ('status' in approved) return respondJson(res, approved.status, approved.body);
+    try {
+      const { refund, refundedTotal } = refundSale(db, {
+        deviceId: session.deviceId,
+        saleId,
+        userId: session.userId,
+        approverId: approved.approverId,
+        reason: approved.reason,
+        lines,
+        shiftId: shift.shift_id,
+        refundMethod: refundMethod.method,
+      });
+      return respondJson(res, 201, {
+        refundSaleId: refund.sale_id,
+        receiptNumber: refund.receipt_number,
+        originalReceipt: sale.receipt_number,
+        refundedTotal,
+        method: refundMethod.method.method,
+        reference: refundMethod.method.reference ?? null,
+      });
+    } catch (error) {
+      if (error instanceof NothingToRefundError) return respondJson(res, 409, { error: error.message });
+      return handleDomainError(res, error);
+    }
+  }
+
+  const saleMatch = /^\/api\/sales\/([^/]+)$/.exec(url);
+  if (method === 'GET' && saleMatch) {
+    const saleId = decodeURIComponent(saleMatch[1]!);
+    const sale = get<Record<string, any>>(
+      db,
+      `SELECT s.*, d.name AS till_name, u.full_name AS cashier_name FROM sales s
+         LEFT JOIN devices d ON d.device_id = s.device_id LEFT JOIN users u ON u.user_id = s.cashier_id
+        WHERE s.sale_id = ? AND s.kind = 'sale'`,
+      saleId,
+    );
+    if (!sale) return respondJson(res, 404, { error: 'sale not found' });
+    const refunded = refundedByItem(db, saleId);
+    const payments = db
+      .prepare('SELECT method, provider, provider_ref, amount, status FROM payments WHERE sale_id = ? ORDER BY created_at, rowid')
+      .all(saleId) as Array<{ method: string; provider: string | null; provider_ref: string | null; amount: number; status: string }>;
+    const refunds = db
+      .prepare(
+        `SELECT r.sale_id, r.receipt_number, r.total, r.created_at, rd.reason FROM sales r
+           LEFT JOIN refund_details rd ON rd.refund_sale_id = r.sale_id
+          WHERE r.original_sale_id = ? AND r.kind = 'refund' ORDER BY r.created_at, r.rowid`,
+      )
+      .all(saleId) as Array<Record<string, any>>;
+    return respondJson(res, 200, {
+      saleId,
+      receiptNumber: sale.receipt_number,
+      createdAt: sale.created_at,
+      status: sale.status,
+      tillName: sale.till_name ?? 'Unknown',
+      cashierName: sale.cashier_name ?? 'Unknown',
+      subtotal: sale.subtotal,
+      discountTotal: sale.discount_total,
+      taxTotal: sale.tax_total,
+      total: sale.total,
+      items: listSaleItems(db, saleId).map((item) => {
+        const done = refunded.get(item.item_id) ?? 0;
+        return {
+          itemId: item.item_id,
+          sku: item.sku,
+          name: item.name,
+          quantity: item.quantity,
+          unitPrice: item.unit_price,
+          discount: item.discount,
+          lineTotal: item.line_total,
+          refunded: done,
+          refundable: item.quantity - done,
+        };
+      }),
+      payments: payments.map((p) => ({
+        method: p.method,
+        label: paymentLabel(p.method, p.provider),
+        amount: p.amount,
+        status: p.status,
+        reference: p.provider_ref,
+        // How to send money back this way (for the refund form).
+        refundAs: refundMethodName(p.method, p.provider),
+      })),
+      refunds: refunds.map((r) => ({ refundSaleId: r.sale_id, receiptNumber: r.receipt_number, total: r.total, createdAt: r.created_at, reason: r.reason })),
+      money: refundableMoney(db, saleId),
+    });
+  }
+
+  // ---- Receipts ----------------------------------------------------------
+  // Printed AFTER the sale is saved, on the printer of the till asking. A
+  // printer failure is reported (502) and never touches the sale; the first
+  // successful print is the original, every later one is marked COPY.
+
+  const printMatch = /^\/api\/sales\/([^/]+)\/print$/.exec(url);
+  if (method === 'POST' && printMatch) {
+    const saleId = decodeURIComponent(printMatch[1]!);
+    if (!get(db, "SELECT 1 FROM sales WHERE sale_id = ? AND kind <> 'void'", saleId)) {
+      return respondJson(res, 404, { printed: false, error: 'sale not found' });
+    }
+    if (!context.printing) {
+      return respondJson(res, 409, { printed: false, code: 'no_printer', error: 'no receipt printer is set up for this till: see docs/printing.md' });
+    }
+    try {
+      return respondJson(res, 200, await context.printing.printReceipt(saleId, { deviceId: session.deviceId, userId: session.userId }));
+    } catch (error) {
+      if (error instanceof PrinterError) {
+        return respondJson(res, 502, { printed: false, code: 'printer_failed', error: error.message });
+      }
+      const status = domainErrorStatus(error);
+      if (status !== undefined) {
+        return respondJson(res, status, { printed: false, code: status === 409 ? 'no_printer' : 'not_found', error: (error as Error).message });
+      }
+      throw error;
+    }
+  }
+
+  const receiptMatch = /^\/api\/sales\/([^/]+)\/receipt$/.exec(url);
+  if (method === 'GET' && receiptMatch) {
+    const saleId = decodeURIComponent(receiptMatch[1]!);
+    if (!get(db, "SELECT 1 FROM sales WHERE sale_id = ? AND kind <> 'void'", saleId)) return respondJson(res, 404, { error: 'sale not found' });
+    const text = context.printing
+      ? context.printing.receiptText(saleId)
+      : layoutText(receiptLayout(buildReceiptView(db, saleId, 'Shop', false)));
+    return respondJson(res, 200, { text });
   }
 
   // ---- Mobile money ---------------------------------------------------
@@ -948,9 +1290,11 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 function checkoutResponse(
   result: ReturnType<typeof checkout>,
   payments: Array<PaymentRow & { network: string | null }>,
+  tender: { tendered: number; change: number } | null,
 ): Record<string, unknown> {
   const headline = payments.find((p) => p.status === 'pending') ?? payments[0];
   return {
+    ...(tender ? { tendered: tender.tendered, change: tender.change } : {}),
     paymentStatus: headline?.status ?? null,
     receiptNumber: result.receiptNumber,
     saleId: result.sale.sale_id,
@@ -1010,6 +1354,72 @@ function checkMomoApproval(
     return { status: 403, body: { code: 'approval_rejected', error: `only a manager or admin can ${what} MoMo` } };
   }
   return { approverId: verdict.user.user_id, reason };
+}
+
+/**
+ * A manager's PIN and a reason for this action, checked like a checkout
+ * approval: wrong PINs count towards the per-address limit, and the approver
+ * must be a manager or admin. The logged-in user may be a cashier.
+ */
+function checkManagerApproval(
+  context: RouteContext,
+  session: Session,
+  body: Record<string, unknown>,
+  what: string,
+  address: string,
+): { approverId: string; reason: string } | { status: number; body: Record<string, unknown> } {
+  const approval = parseApproval(body.approval);
+  if (!approval) return { status: 403, body: { code: 'approval_required', error: `a manager's PIN and a reason are needed for a ${what}` } };
+  const reason = approval.reason.trim();
+  if (!reason) return { status: 400, body: { error: `the manager must give a reason for the ${what}` } };
+  if (context.pins.blocked(address)) return { status: 429, body: TOO_MANY };
+  const verdict = verifyPin(context.db, approval.approverId, approval.pin, session.deviceId);
+  if (!verdict.ok || !verdict.user) {
+    if (verdict.reason === 'bad-pin') context.pins.fail(address);
+    return { status: 403, body: { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason } };
+  }
+  if (!can(verdict.user.role, 'sale.refund')) {
+    return { status: 403, body: { code: 'approval_rejected', error: `only a manager or admin can approve a ${what}` } };
+  }
+  return { approverId: verdict.user.user_id, reason };
+}
+
+function parseRefundLines(raw: unknown): RefundLine[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new BadRequestError('lines must list the items to refund');
+  return raw.map((line: unknown, index) => {
+    const at = `lines[${index}]`;
+    if (!isObject(line)) throw new BadRequestError(`${at} must be an object with itemId and quantity`);
+    if (typeof line.itemId !== 'string' || line.itemId === '') throw new BadRequestError(`${at}.itemId must be a non-empty string`);
+    const quantity = optionalNumber(line, 'quantity', `${at}.quantity`);
+    if (quantity === undefined) throw new BadRequestError(`${at}.quantity must be a number`);
+    return { itemId: line.itemId, quantity };
+  });
+}
+
+/** The refund form's methods: cash, or back the way it was paid. */
+const REFUND_METHODS: Record<string, { method: PaymentMethod; provider?: string }> = {
+  cash: { method: 'cash' },
+  card: { method: 'card' },
+  bank_transfer: { method: 'bank_transfer' },
+  mobile_money: { method: 'mobile_money' },
+  momo_mtn: { method: 'mobile_money', provider: 'manual:mtn' },
+  momo_telecel: { method: 'mobile_money', provider: 'manual:telecel' },
+  momo_at: { method: 'mobile_money', provider: 'manual:at' },
+};
+
+function refundMethodName(method: string, provider: string | null): string {
+  if (method !== 'mobile_money') return method;
+  return provider?.startsWith('manual:') ? `momo_${provider.slice('manual:'.length)}` : 'mobile_money';
+}
+
+function parseRefundMethod(body: Record<string, unknown>): { method: RefundMethodInput } | { error: string } {
+  const name = optionalString(body, 'refundMethod');
+  if (!name) return { error: 'say how the money goes back: refundMethod cash, card, bank_transfer or a MoMo network' };
+  const kind = REFUND_METHODS[name];
+  if (!kind) return { error: `unknown refund method '${name}'` };
+  const reference = optionalString(body, 'reference')?.trim() ?? '';
+  if (reference.length > 64) return { error: 'references are at most 64 characters' };
+  return { method: { method: kind.method, ...(kind.provider ? { provider: kind.provider } : {}), ...(reference ? { reference } : {}) } };
 }
 
 function replayCheckout(
@@ -1112,6 +1522,15 @@ function parseLines(raw: unknown): CheckoutLineInput[] {
 }
 
 /** How the till takes each payment method. Credit and hire purchase are not taken at the till. */
+/** What to type when a payment's reference is missing, in the words on the slip or the customer's phone. */
+const REFERENCE_NEEDED: Record<string, string> = {
+  card: 'Card payment: enter the approval code printed on the card machine slip',
+  bank_transfer: "Bank transfer: enter the bank's transaction reference",
+  momo_mtn: "MTN MoMo payment: enter the transaction ID from the customer's MoMo message",
+  momo_telecel: "Telecel Cash payment: enter the transaction ID from the customer's Telecel Cash message",
+  momo_at: "AT Money payment: enter the transaction ID from the customer's AT Money message",
+};
+
 const TILL_PAYMENT_METHODS: Record<string, { method: PaymentMethod; needsReference: boolean; network?: string }> = {
   cash: { method: 'cash', needsReference: false },
   card: { method: 'card', needsReference: true },
@@ -1127,6 +1546,8 @@ interface PaymentPlanLine {
   amount: number | 'total';
   reference?: string;
   network?: string;
+  /** Cash only: what the customer handed over, when more than the amount (change is given back). */
+  tendered?: number;
 }
 
 function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean): PaymentPlanLine[] | { error: string } {
@@ -1166,13 +1587,24 @@ function parsePayments(body: Record<string, unknown>, hasMomoProvider: boolean):
       return { error: 'each payment amount must be a positive whole number of pesewas' };
     }
     const reference = typeof raw.reference === 'string' ? raw.reference.trim() : '';
-    if (kind.needsReference && !reference) return { error: `a ${name.replace('_', ' ')} payment needs its reference` };
+    if (kind.needsReference && !reference) return { error: REFERENCE_NEEDED[name] ?? `${name} payment: enter its reference` };
     if (reference.length > 64) return { error: 'payment references are at most 64 characters' };
+    const tendered = raw.tendered;
+    if (tendered !== undefined && tendered !== null) {
+      if (kind.method !== 'cash') return { error: 'cash given only applies to cash payments' };
+      if (!Number.isInteger(tendered) || (tendered as number) <= 0) {
+        return { error: 'cash given must be a positive whole number of pesewas' };
+      }
+      if ((tendered as number) < (amount as number)) {
+        return { error: `cash given (${ghs(tendered as number)}) is less than the cash payment (${ghs(amount as number)})` };
+      }
+    }
     plan.push({
       method: kind.method,
       amount: amount as number,
       ...(reference ? { reference } : {}),
       ...(kind.network ? { network: kind.network } : {}),
+      ...(typeof tendered === 'number' ? { tendered } : {}),
     });
   }
   return plan;
@@ -1216,9 +1648,40 @@ function bearer(req: IncomingMessage): string | undefined {
   return header.slice(7).trim() || undefined;
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** Request bodies are small; an import file may be bigger, within reason. */
+const BODY_MAX_BYTES = 1024 * 1024;
+const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+
+class TooLargeError extends DomainError {
+  override readonly status = 413;
+}
+
+/** SQLITE_BUSY (5) or SQLITE_LOCKED (6), including their extended codes. */
+function isDatabaseBusy(error: unknown): boolean {
+  const errcode = (error as { errcode?: unknown } | null)?.errcode;
+  return (
+    (error as { code?: unknown } | null)?.code === 'ERR_SQLITE_ERROR' &&
+    typeof errcode === 'number' &&
+    ((errcode & 0xff) === 5 || (errcode & 0xff) === 6)
+  );
+}
+
+async function readJson(req: IncomingMessage, maxBytes = BODY_MAX_BYTES): Promise<Record<string, unknown>> {
+  const declared = Number(req.headers['content-length'] ?? 0);
+  if (declared > maxBytes) {
+    req.resume();
+    throw new TooLargeError(`the request is too large (at most ${Math.round(maxBytes / 1024 / 1024)} MB)`);
+  }
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > maxBytes) {
+      req.resume();
+      throw new TooLargeError(`the request is too large (at most ${Math.round(maxBytes / 1024 / 1024)} MB)`);
+    }
+    chunks.push(chunk as Buffer);
+  }
   if (chunks.length === 0) return {};
   let parsed: unknown;
   try {

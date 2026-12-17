@@ -176,6 +176,34 @@ npm run till:restore
   confirmed (or not received) under "Unconfirmed MoMo", with a manager PIN and
   a reason; the sales report keeps it apart from money received. Credit and
   hire purchase are not taken at the till.
+- **Scanning:** the box above the products takes a barcode scanner (USB,
+  set to type the code then Enter) or a typed SKU: Enter adds the product,
+  +1 if it is already in the cart. Typing a name filters the products.
+- **A busy server:** if the database is briefly busy, the till tries the sale
+  again by itself (same sale, never twice); if it still cannot, it says so
+  and **Sell** again is safe.
+- **Cash given and change:** for a cash payment, type what the customer
+  handed over; the till shows the change and prints it on the receipt.
+- **Receipts** print on each till's 80 mm receipt printer (network port 9100,
+  or a Windows printer queue) from the server PC. A printer problem never
+  stops or undoes a sale: the till says why and offers **Retry print**. Every
+  later print of the same receipt says **COPY**. Setup: [docs/printing.md](docs/printing.md).
+- **Refunds and voids:** **Find sale** looks up a receipt; choose the items
+  to give back (stock returns to the shelf) and how the money goes back
+  (cash, or to the customer's card or MoMo with its reference). A manager
+  approves with a PIN and a reason; a refund receipt prints. Items can't be
+  refunded twice, and no more than was received can be given back. **Void
+  sale** refunds everything left. **Void cart** clears a sale not yet made,
+  no PIN needed. The sales report shows refunds on their own rows and totals.
+- **Cash-up:** **Close shift** asks for a count of each Ghana cedi note and
+  coin, without showing what the drawer should hold. A difference over the
+  cash-up limit (GHS 5.00 unless a manager changes it in **Manage**) needs a
+  manager PIN and a note. The Z-report for the shift then shows on screen
+  and prints: sales and money received by method, unconfirmed MoMo, refunds,
+  expected cash, counted cash and the variance. **Last Z-report** reprints it.
+- **Importing the shop's data:** admins import products and opening stock
+  from CSV under **Manage**, with a preview first. Templates, examples and
+  steps: [docs/import/README.md](docs/import/README.md).
 
 ## Running in development and production
 

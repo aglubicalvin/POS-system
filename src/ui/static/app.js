@@ -25,6 +25,14 @@ const PAYMENT_METHODS = [
   ['momo_at', 'AT Money'],
 ];
 const NEEDS_REFERENCE = new Set(['card', 'bank_transfer', 'momo_mtn', 'momo_telecel', 'momo_at']);
+/** What the reference is, in the words on the slip or the customer's phone. */
+const REFERENCE_HINT = {
+  card: 'Approval code on the card slip',
+  bank_transfer: "Bank's transaction reference",
+  momo_mtn: 'Transaction ID from the MoMo message',
+  momo_telecel: 'Transaction ID from the Telecel Cash message',
+  momo_at: 'Transaction ID from the AT Money message',
+};
 
 const state = {
   token: sessionStorage.getItem('till-token'),
@@ -34,7 +42,7 @@ const state = {
   /** productId -> { product, quantity, discount, overridePrice, overrideReason } (pesewas) */
   cart: new Map(),
   quote: null,
-  /** [{ method, amount (text), reference }] */
+  /** [{ method, amount (text), reference, tendered (text, cash only) }] */
   payments: [],
   pendingApproval: null,
   /** One idempotency key per cart: reused when the same cart is resent, new when it changes. */
@@ -186,37 +194,148 @@ async function refreshShift() {
     : 'No open shift';
   $('open-shift').hidden = Boolean(shift.shiftId);
   $('close-shift').hidden = !shift.shiftId;
+  state.lastClosedShiftId = shift.lastClosedShiftId;
+  $('last-z').hidden = !shift.lastClosedShiftId;
 }
 
-/** Cash-up: the cashier counts the drawer blind; a big difference needs a manager. */
-async function closeShiftFlow() {
-  const input = prompt('Cash counted in the drawer (GHS, e.g. 250.00):', '');
-  if (input === null) return;
-  const cashCount = parseGhs(input);
-  if (cashCount === null) return alert('Enter an amount like 250 or 250.00');
-  await sendCashUp(cashCount);
+/** Ghana cedi notes and coins, in pesewas. GHS 1 and 2 exist as notes and coins: count both together. */
+const DENOMINATIONS = [
+  [20000, 'GHS 200 note'],
+  [10000, 'GHS 100 note'],
+  [5000, 'GHS 50 note'],
+  [2000, 'GHS 20 note'],
+  [1000, 'GHS 10 note'],
+  [500, 'GHS 5 note'],
+  [200, 'GHS 2 (note or coin)'],
+  [100, 'GHS 1 (note or coin)'],
+  [50, '50 pesewas'],
+  [20, '20 pesewas'],
+  [10, '10 pesewas'],
+  [5, '5 pesewas'],
+  [1, '1 pesewa'],
+];
+
+/** Cash-up: the cashier counts the drawer by note and coin, blind; a big difference needs a manager. */
+function closeShiftFlow() {
+  $('cashup-rows').innerHTML = DENOMINATIONS.map(
+    ([value, label]) =>
+      `<tr data-value="${value}"><td>${label}</td><td><input class="cashup-count" type="number" min="0" step="1" value="" aria-label="How many ${label}" /></td><td class="cashup-amount"></td></tr>`,
+  ).join('');
+  $('cashup-note').value = '';
+  $('cashup-approval').hidden = true;
+  $('cashup-error').textContent = '';
+  updateCashupTotal();
+  $('cashup-dialog').showModal();
 }
 
-async function sendCashUp(cashCount, approval) {
+/** { "2000": 3, ... } from the inputs, or null when a count is not a whole number. */
+function cashupCounts() {
+  const counts = {};
+  for (const row of document.querySelectorAll('#cashup-rows tr')) {
+    const text = row.querySelector('.cashup-count').value.trim();
+    if (text === '') continue;
+    if (!/^\d+$/.test(text)) return null;
+    if (Number(text) > 0) counts[row.dataset.value] = Number(text);
+  }
+  return counts;
+}
+
+function updateCashupTotal() {
+  let total = 0;
+  for (const row of document.querySelectorAll('#cashup-rows tr')) {
+    const text = row.querySelector('.cashup-count').value.trim();
+    const amount = /^\d+$/.test(text) ? Number(text) * Number(row.dataset.value) : 0;
+    row.querySelector('.cashup-amount').textContent = amount ? money(amount) : '';
+    total += amount;
+  }
+  $('cashup-total').textContent = money(total);
+}
+
+async function submitCashup(event) {
+  event.preventDefault();
+  const denominations = cashupCounts();
+  if (denominations === null) {
+    $('cashup-error').textContent = 'Each count must be a whole number.';
+    return;
+  }
+  const approval = $('cashup-approval').hidden
+    ? undefined
+    : { approverId: $('cashup-manager').value, pin: $('cashup-pin').value, reason: $('cashup-reason').value };
+  const note = $('cashup-note').value.trim();
   try {
     const result = await api('/api/shift/close', {
       method: 'POST',
-      body: JSON.stringify({ cashCount, ...(approval ? { approval } : {}) }),
+      body: JSON.stringify({ denominations, ...(note ? { note } : {}), ...(approval ? { approval } : {}) }),
     });
-    if ($('approval-dialog').open) $('approval-dialog').close();
-    alert(
-      `Shift closed. Counted ${money(result.cashCount)}, expected ${money(result.expectedCash)}, difference ${money(result.variance)}.`,
-    );
-    refreshShift();
+    $('cashup-dialog').close();
+    await refreshShift();
+    await showZReport(result.shiftId);
   } catch (error) {
-    if (error.body?.code === 'approval_required') return askApproval(error.message, (a) => sendCashUp(cashCount, a));
-    if (error.body?.code === 'approval_rejected') {
-      $('approval-error').textContent = 'Manager PIN not accepted.';
+    if (error.body?.code === 'approval_required') {
+      $('cashup-manager').innerHTML = managerOptions();
+      $('cashup-pin').value = '';
+      $('cashup-reason').value = note;
+      $('cashup-approval').hidden = false;
+      $('cashup-error').textContent = 'The count does not match. Recount, or ask a manager to check it and approve.';
       return;
     }
-    if ($('approval-dialog').open) $('approval-dialog').close();
-    alert(error.message);
+    $('cashup-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;
   }
+}
+
+async function showZReport(shiftId) {
+  const z = await api(`/api/shifts/${encodeURIComponent(shiftId)}/z-report`);
+  state.zShiftId = shiftId;
+  const row = (label, value, strong = false) =>
+    `<tr><th scope="row">${escapeHtml(label)}</th><td>${strong ? `<strong>${escapeHtml(value)}</strong>` : escapeHtml(value)}</td></tr>`;
+  const rows = [
+    row('Till', z.tillName),
+    row('Cashier', z.cashierName),
+    row('Opened', new Date(z.openedAt).toLocaleString()),
+    row('Closed', z.closedAt ? new Date(z.closedAt).toLocaleString() : '-'),
+    row(`Sales (${z.sales.count})`, money(z.sales.total), true),
+    ...z.received.map((r) => row(`${r.label} received`, money(r.amount))),
+    row(`Unconfirmed MoMo (${z.unconfirmedMomo.count})`, money(z.unconfirmedMomo.amount)),
+    ...(z.notReceived.count ? [row(`MoMo not received (${z.notReceived.count})`, money(z.notReceived.amount))] : []),
+    row(`Refunds (${z.refunds.count})`, money(-z.refunds.total)),
+    ...z.refunds.paidOut.map((r) => row(`${r.label} paid back`, money(r.amount))),
+    row('Opening float', money(z.openingFloat)),
+    row('Expected cash', money(z.expectedCash), true),
+    row('Counted', z.counted === null ? '-' : money(z.counted), true),
+    row('Variance', z.variance === null ? '-' : money(z.variance), true),
+    ...(z.approvedBy ? [row('Approved by', z.approvedBy)] : []),
+    ...(z.note ? [row('Note', z.note)] : []),
+  ];
+  $('zreport-rows').innerHTML = rows.join('');
+  $('zreport-print-status').textContent = '';
+  $('zreport-print-status').className = '';
+  $('zreport-dialog').showModal();
+}
+
+async function printZReport() {
+  const status = $('zreport-print-status');
+  status.className = '';
+  status.textContent = 'Printing...';
+  try {
+    await api(`/api/shifts/${encodeURIComponent(state.zShiftId)}/z-report/print`, { method: 'POST' });
+    status.textContent = 'Z-report printed.';
+  } catch (error) {
+    status.className = 'print-problem';
+    status.textContent = `Not printed: ${sentence(error.message)} Press Print to try again.`;
+  }
+}
+
+async function saveCashLimit(event) {
+  event.preventDefault();
+  const limit = parseGhs($('cash-limit').value);
+  if (limit === null) {
+    $('manage-error').textContent = 'Enter the limit like 5 or 5.00';
+    return;
+  }
+  manageAction(
+    () => api('/api/settings/cash-variance-limit', { method: 'POST', body: JSON.stringify({ limit }) }),
+    (result) => `Cash-up limit is now ${money(result.cashVarianceLimit)}.`,
+  );
 }
 
 async function openShift() {
@@ -247,6 +366,50 @@ async function refreshProducts() {
       </button>`;
     })
     .join('');
+  filterCatalog();
+}
+
+/* ------------------------------------------------- search and barcode scan */
+
+/** Show only the products whose name, SKU or barcode contains the text typed. */
+function filterCatalog() {
+  const text = $('product-search').value.trim().toLowerCase();
+  for (const card of document.querySelectorAll('#catalog .product')) {
+    const product = state.products.find((p) => p.productId === card.dataset.product);
+    const haystack = `${product?.name ?? ''} ${product?.sku ?? ''} ${product?.barcode ?? ''}`.toLowerCase();
+    card.hidden = text !== '' && !haystack.includes(text);
+  }
+}
+
+/**
+ * A barcode scanner types the code and presses Enter. Enter adds the product
+ * whose barcode, or SKU, is exactly what was typed: quantity 1, or +1 if it is
+ * already in the cart.
+ */
+function scanSubmit(event) {
+  event.preventDefault();
+  const code = $('product-search').value.trim();
+  if (!code) return;
+  const product =
+    state.products.find((p) => p.barcode && p.barcode === code) ??
+    state.products.find((p) => p.sku.toLowerCase() === code.toLowerCase());
+  if (!product) {
+    $('scan-message').textContent = /^\d+$/.test(code)
+      ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
+      : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`;
+    $('product-search').select();
+    return;
+  }
+  if (product.onHand <= 0) {
+    $('scan-message').textContent = `${product.name} is out of stock.`;
+    $('product-search').select();
+    return;
+  }
+  $('scan-message').textContent = '';
+  addToCart(product.productId);
+  $('product-search').value = '';
+  filterCatalog();
+  $('product-search').focus();
 }
 
 /* --------------------------------------------------------------------- cart */
@@ -281,18 +444,21 @@ function renderCart() {
       return `
     <li data-product="${escapeHtml(product.productId)}">
       <span class="name">${escapeHtml(product.name)}</span>
-      <button data-cart="dec" aria-label="One less">&minus;</button>
-      <strong>${quantity}</strong>
-      <button data-cart="inc" aria-label="One more">+</button>
-      <span>${money(unit * quantity - discount)}</span>
-      <button data-cart="price" title="Change price (a manager must approve)">Price</button>
-      <button data-cart="discount" title="Discount (above 5% a manager must approve)">Discount</button>
-      <button data-cart="del" aria-label="Remove">&times;</button>
-      ${notes.length ? `<small>${notes.join(' · ')}</small>` : ''}
+      <span class="line-total">${money(unit * quantity - discount)}</span>
+      <span class="controls">
+        <button data-cart="dec" aria-label="One less">&minus;</button>
+        <strong class="qty">${quantity}</strong>
+        <button data-cart="inc" aria-label="One more">+</button>
+        <button data-cart="price" title="Change price (a manager must approve)">Price</button>
+        <button data-cart="discount" title="Discount (above 5% a manager must approve)">Discount</button>
+        <button data-cart="del" aria-label="Remove">&times;</button>
+      </span>
+      ${notes.length ? `<small class="notes">${notes.join(' · ')}</small>` : ''}
     </li>`;
     })
     .join('');
   $('cart-empty').hidden = lines.length > 0;
+  $('void-cart').hidden = lines.length === 0;
   refreshQuote();
 }
 
@@ -353,7 +519,7 @@ function changeDiscount(line) {
 /* ----------------------------------------------------------------- payments */
 
 function resetPayments() {
-  state.payments = [{ method: 'cash', amount: '', reference: '' }];
+  state.payments = [{ method: 'cash', amount: '', reference: '', tendered: '' }];
   renderPayments();
 }
 
@@ -376,7 +542,8 @@ function renderPayments() {
         ${PAYMENT_METHODS.map(([value, label]) => `<option value="${value}" ${value === p.method ? 'selected' : ''}>${label}</option>`).join('')}
       </select>
       <input class="pay-amount" inputmode="decimal" placeholder="Amount (GHS)" aria-label="Amount" value="${escapeHtml(p.amount)}" />
-      <input class="pay-ref" placeholder="Reference" aria-label="Reference" value="${escapeHtml(p.reference)}" ${NEEDS_REFERENCE.has(p.method) ? '' : 'hidden'} />
+      <input class="pay-ref" placeholder="${escapeHtml(REFERENCE_HINT[p.method] ?? 'Reference')}" aria-label="Reference" value="${escapeHtml(p.reference)}" ${NEEDS_REFERENCE.has(p.method) ? '' : 'hidden'} />
+      <input class="pay-tendered" inputmode="decimal" placeholder="Cash given (GHS)" aria-label="Cash given" value="${escapeHtml(p.tendered ?? '')}" ${p.method === 'cash' ? '' : 'hidden'} />
       ${index > 0 ? '<button type="button" class="pay-remove" aria-label="Remove payment">&times;</button>' : ''}
     </li>`,
     )
@@ -393,6 +560,13 @@ function updateRemaining() {
     const remaining = total - paid;
     text = remaining === 0 ? 'Payments match the total.' : remaining > 0 ? `Still to pay: ${money(remaining)}` : `Over by ${money(-remaining)}`;
     ready = ready && remaining === 0;
+    const change = changeDue();
+    if (change === null) {
+      text += ' Cash given must be at least the cash amount.';
+      ready = false;
+    } else if (change > 0) {
+      text += ` Change: ${money(change)}`;
+    }
   } else if (total !== null) {
     text = 'Enter each payment amount, e.g. 12.50';
     ready = false;
@@ -401,15 +575,51 @@ function updateRemaining() {
   $('checkout').disabled = !ready || state.checkoutInFlight;
 }
 
+/** Change to give back for cash handed over; 0 when none was typed; null when it is short or not a number. */
+function changeDue() {
+  let change = 0;
+  for (const p of state.payments) {
+    if (p.method !== 'cash' || !String(p.tendered ?? '').trim()) continue;
+    const tendered = parseGhs(p.tendered);
+    const amount = parseGhs(p.amount);
+    if (tendered === null || amount === null || tendered < amount) return null;
+    change += tendered - amount;
+  }
+  return change;
+}
+
 function paymentPayload() {
-  return state.payments.map((p) => ({
-    method: p.method,
-    amount: parseGhs(p.amount),
-    ...(NEEDS_REFERENCE.has(p.method) ? { reference: p.reference.trim() } : {}),
-  }));
+  return state.payments.map((p) => {
+    const tendered = p.method === 'cash' && String(p.tendered ?? '').trim() ? parseGhs(p.tendered) : null;
+    return {
+      method: p.method,
+      amount: parseGhs(p.amount),
+      ...(NEEDS_REFERENCE.has(p.method) ? { reference: p.reference.trim() } : {}),
+      ...(tendered !== null ? { tendered } : {}),
+    };
+  });
 }
 
 /* ----------------------------------------------------------------- checkout */
+
+/** Waits between tries when the server is busy (503, retryable): 3 tries in all. */
+const BUSY_RETRY_DELAYS_MS = [400, 1200];
+
+/**
+ * POST the checkout; when the server answers "busy, retryable", send the very
+ * same body (same checkout key) again after a short wait. The server either
+ * makes the sale once or returns the sale it already made.
+ */
+async function sendCheckout(body) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await api('/api/checkout', { method: 'POST', body: JSON.stringify(body) });
+    } catch (error) {
+      if (!(error.status === 503 && error.body?.retryable) || attempt >= BUSY_RETRY_DELAYS_MS.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
 
 async function checkout(approval) {
   if (state.checkoutInFlight) return;
@@ -426,7 +636,7 @@ async function checkout(approval) {
   state.checkoutInFlight = true;
   $('checkout').disabled = true;
   try {
-    const receipt = await api('/api/checkout', { method: 'POST', body: JSON.stringify(body) });
+    const receipt = await sendCheckout(body);
     state.checkoutKey = null;
     state.checkoutFingerprint = null;
     $('approval-dialog').close();
@@ -443,7 +653,10 @@ async function checkout(approval) {
       return;
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
-    $('checkout-error').textContent = error.message;
+    // The key is kept (same cart, same fingerprint), so Sell again cannot sell twice.
+    $('checkout-error').textContent = error.body?.retryable
+      ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
+      : error.message;
   } finally {
     state.checkoutInFlight = false;
     updateRemaining();
@@ -474,6 +687,7 @@ function submitApproval(event) {
 }
 
 function showReceipt(receipt) {
+  state.lastSaleId = receipt.saleId;
   $('receipt-number').textContent = `Receipt ${receipt.receiptNumber}`;
   $('receipt-lines').innerHTML = receipt.items
     .map((item) => `<li><span>${item.quantity} × ${escapeHtml(item.name)}</span><span>${money(item.lineTotal)}</span></li>`)
@@ -482,6 +696,7 @@ function showReceipt(receipt) {
   if (receipt.discountTotal > 0) parts.push(`Discount &minus;${money(receipt.discountTotal)}`);
   if (receipt.taxTotal > 0) parts.push(`VAT ${money(receipt.taxTotal)}`);
   parts.push(`<strong>Total ${money(receipt.total)}</strong>`);
+  if (receipt.change > 0) parts.push(`Cash given ${money(receipt.tendered)} &middot; <strong>Change ${money(receipt.change)}</strong>`);
   $('receipt-totals').innerHTML = parts.join(' &middot; ');
   const label = (p) => {
     if (p.method === 'mobile_money') return `${(p.network ?? 'MoMo').toUpperCase()} MoMo`;
@@ -496,6 +711,31 @@ function showReceipt(receipt) {
     )
     .join('');
   $('receipt').showModal();
+  printReceipt(receipt.saleId);
+}
+
+/**
+ * Print on this till's printer. The sale is already saved: a printer problem
+ * only shows here, with a Retry, and never touches the sale.
+ */
+async function printReceipt(saleId, statusId = 'receipt-print-status', retryId = 'receipt-print-retry') {
+  const status = $(statusId);
+  const retry = $(retryId);
+  retry.hidden = true;
+  status.className = '';
+  status.textContent = 'Printing receipt...';
+  try {
+    const result = await api(`/api/sales/${encodeURIComponent(saleId)}/print`, { method: 'POST' });
+    status.textContent = result.copy ? 'Printed (marked COPY).' : 'Receipt printed.';
+  } catch (error) {
+    status.className = 'print-problem';
+    if (error.body?.code === 'no_printer') {
+      status.textContent = 'No receipt printer is set up for this till. The sale is saved.';
+      return;
+    }
+    status.textContent = `Receipt NOT printed: ${sentence(error.message)} The sale is saved.`;
+    retry.hidden = false;
+  }
 }
 
 /* ------------------------------------------------------------ manage the shop */
@@ -519,6 +759,9 @@ async function openManage() {
   $('manage-error').textContent = '';
   fillStockProducts();
   if (isAdmin) refreshBackupStatus();
+  api('/api/settings')
+    .then((settings) => ($('cash-limit').value = toGhsText(settings.cashVarianceLimit)))
+    .catch(() => undefined);
   $('manage-dialog').showModal();
 }
 
@@ -652,7 +895,9 @@ async function runReport() {
     const report = await api(`/api/reports/sales?${query}`);
     $('report-rows').innerHTML = report.sales
       .map(
-        (s) => `<tr><td>${escapeHtml(s.receiptNumber)}</td><td>${new Date(s.date).toLocaleString()}</td><td>${escapeHtml(
+        (s) => `<tr class="${s.kind === 'refund' ? 'refund-row' : ''}"><td>${escapeHtml(s.receiptNumber)}</td><td>${
+          s.kind === 'refund' ? `Refund of ${escapeHtml(s.refundOf ?? '')}` : 'Sale'
+        }</td><td>${new Date(s.date).toLocaleString()}</td><td>${escapeHtml(
           s.cashierName,
         )}</td><td>${money(s.total)}</td><td>${money(s.received)}</td><td>${money(s.unconfirmed)}</td><td>${
           s.outstanding > 0 ? `<strong>${money(s.outstanding)}</strong>` : money(0)
@@ -660,6 +905,8 @@ async function runReport() {
       )
       .join('');
     $('report-total').textContent = money(report.totals.sales);
+    $('report-refunds').textContent = money(report.totals.refunds);
+    $('report-net').textContent = money(report.totals.net);
     $('report-received').textContent = money(report.totals.received);
     $('report-unconfirmed').textContent = money(report.totals.unconfirmed);
     $('report-outstanding').textContent = money(report.totals.outstanding);
@@ -743,6 +990,219 @@ async function changeDiscountLimit() {
   }
 }
 
+/** "text" -> "text." unless it already ends a sentence. */
+function sentence(text) {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/* --------------------------------------------------------------- CSV import */
+
+/** The file chosen and previewed: Import sends exactly what was previewed. */
+const importState = { csv: null, fileName: null, kind: null };
+
+async function previewImport() {
+  const file = $('import-file').files[0];
+  $('import-run').disabled = true;
+  $('manage-error').textContent = '';
+  if (!file) {
+    $('manage-error').textContent = 'Choose a CSV file first.';
+    return;
+  }
+  const csv = await file.text();
+  Object.assign(importState, { csv, fileName: file.name, kind: $('import-kind').value });
+  await sendImport(true);
+}
+
+async function sendImport(dryRun) {
+  $('manage-error').textContent = '';
+  try {
+    const result = await api(`/api/import/${importState.kind}`, {
+      method: 'POST',
+      body: JSON.stringify({ csv: importState.csv, fileName: importState.fileName, dryRun }),
+    });
+    showImport(result);
+    $('import-run').disabled = !(dryRun && result.ok);
+    if (!dryRun) {
+      $('import-summary').textContent = `Imported ${result.summary.rows} row(s) from ${importState.fileName}.`;
+      await refreshProducts();
+      fillStockProducts();
+    }
+  } catch (error) {
+    if (error.body?.rows) showImport(error.body);
+    $('import-run').disabled = true;
+    $('manage-error').textContent = error.message;
+  }
+}
+
+function showImport(result) {
+  const { rows, summary } = result;
+  $('import-summary').textContent = result.ok
+    ? `${summary.rows} row(s) look good.${result.dryRun ? ' Press Import to save them.' : ''}`
+    : `${summary.errors} of ${summary.rows} row(s) have problems. Nothing was saved: fix the file and preview again.`;
+  const details = (r) =>
+    r.quantity !== undefined
+      ? `${escapeHtml(r.name ?? '')} &times; ${r.quantity ?? '?'}`
+      : `${escapeHtml(r.name ?? '')} ${r.price ? money(r.price) : ''}${r.vatBp ? ` +${r.vatBp / 100}% VAT` : ''}${r.serialTracked ? ' &middot; serial' : ''}${
+          r.barcode ? ` &middot; ${escapeHtml(r.barcode)}` : ''
+        }`;
+  $('import-rows').innerHTML = rows
+    .map(
+      (r) =>
+        `<tr class="${r.errors.length ? 'import-bad' : ''}"><td>${r.line}</td><td>${escapeHtml(r.sku)}</td><td>${details(r)}</td><td>${r.errors
+          .map(escapeHtml)
+          .join('<br />')}</td></tr>`,
+    )
+    .join('');
+  $('import-table').hidden = false;
+}
+
+/* ------------------------------------------------- find a sale, refund, void */
+
+const REFUND_LABELS = {
+  cash: 'Cash from the drawer',
+  card: 'Back to the card',
+  bank_transfer: 'Back by bank transfer',
+  mobile_money: 'Back to MoMo',
+  momo_mtn: 'Back to MTN MoMo',
+  momo_telecel: 'Back to Telecel Cash',
+  momo_at: 'Back to AT Money',
+};
+
+async function openFindSale() {
+  $('sale-search').value = '';
+  $('sale-detail').hidden = true;
+  $('sale-message').textContent = '';
+  $('sale-error').textContent = '';
+  $('sale-dialog').showModal();
+  await searchSales();
+}
+
+async function searchSales(event) {
+  event?.preventDefault();
+  $('sale-error').textContent = '';
+  try {
+    const q = $('sale-search').value.trim();
+    const rows = await api(`/api/sales/find${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    $('sale-results').innerHTML = rows.length
+      ? rows
+          .map(
+            (r) =>
+              `<li><button type="button" class="sale-pick" data-sale="${escapeHtml(r.saleId)}">${escapeHtml(r.receiptNumber)}</button> ${new Date(
+                r.createdAt,
+              ).toLocaleString()} &middot; ${escapeHtml(r.tillName)} &middot; ${escapeHtml(r.cashierName)} &middot; ${money(r.total)}${
+                r.status === 'refunded' ? ' &middot; <em>refunded</em>' : ''
+              }</li>`,
+          )
+          .join('')
+      : '<li>No sale found.</li>';
+  } catch (error) {
+    $('sale-error').textContent = error.message;
+  }
+}
+
+async function showSale(saleId) {
+  $('sale-error').textContent = '';
+  $('refund-form').hidden = true;
+  $('sale-print-status').textContent = '';
+  $('sale-print-retry').hidden = true;
+  try {
+    const sale = await api(`/api/sales/${encodeURIComponent(saleId)}`);
+    state.foundSale = sale;
+    $('sale-detail-title').textContent = `Receipt ${sale.receiptNumber}`;
+    $('sale-detail-meta').textContent = `${new Date(sale.createdAt).toLocaleString()} · ${sale.tillName} · ${sale.cashierName} · total ${money(sale.total)}`;
+    $('sale-items').innerHTML = sale.items
+      .map(
+        (i) => `<tr data-item="${escapeHtml(i.itemId)}"><td>${escapeHtml(i.name)}</td><td>${i.quantity}</td><td>${i.refunded}</td><td>${
+          i.refundable > 0
+            ? `<input class="refund-qty" type="number" min="0" max="${i.refundable}" value="0" aria-label="Refund how many ${escapeHtml(i.name)}" />`
+            : '-'
+        }</td><td>${money(i.lineTotal)}</td></tr>`,
+      )
+      .join('');
+    $('sale-payments').innerHTML = sale.payments
+      .map(
+        (p) =>
+          `<li>${escapeHtml(p.label)} ${money(p.amount)}${p.reference ? ` (ref ${escapeHtml(p.reference)})` : ''}${
+            p.status === 'pending' ? ' — <strong>unconfirmed</strong>' : p.status === 'failed' ? ' — not received' : ''
+          }</li>`,
+      )
+      .join('');
+    $('sale-refunds').innerHTML = sale.refunds
+      .map((r) => `<li>Refund ${escapeHtml(r.receiptNumber)}: ${money(r.total)}${r.reason ? ` (${escapeHtml(r.reason)})` : ''}</li>`)
+      .join('');
+    const left = sale.items.some((i) => i.refundable > 0);
+    $('sale-refund').hidden = !left;
+    $('sale-void').hidden = !left;
+    $('sale-detail').hidden = false;
+  } catch (error) {
+    $('sale-error').textContent = error.message;
+  }
+}
+
+/** "refund" (the items ticked) or "void" (everything left). */
+function startRefund(kind) {
+  const sale = state.foundSale;
+  $('sale-message').textContent = '';
+  $('sale-error').textContent = '';
+  const lines = [...document.querySelectorAll('#sale-items tr[data-item]')]
+    .map((row) => ({ itemId: row.dataset.item, quantity: Number(row.querySelector('.refund-qty')?.value ?? 0) }))
+    .filter((line) => Number.isInteger(line.quantity) && line.quantity > 0);
+  if (kind === 'refund' && lines.length === 0) {
+    $('sale-error').textContent = 'Enter how many of each item to refund.';
+    return;
+  }
+  state.refund = { kind, lines };
+  const methods = ['cash', ...new Set(sale.payments.filter((p) => p.status === 'confirmed' && p.method !== 'cash').map((p) => p.refundAs))];
+  $('refund-method').innerHTML = methods.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(REFUND_LABELS[m] ?? m)}</option>`).join('');
+  $('refund-reference').hidden = true;
+  $('refund-reference').value = '';
+  $('refund-manager').innerHTML = managerOptions();
+  $('refund-pin').value = '';
+  $('refund-reason').value = '';
+  $('refund-summary').textContent =
+    kind === 'void'
+      ? `Void ${sale.receiptNumber}: refund everything not yet refunded and put it back in stock.`
+      : `Refund ${lines.reduce((n, l) => n + l.quantity, 0)} item(s) from ${sale.receiptNumber}.`;
+  $('refund-form').hidden = false;
+}
+
+async function submitRefund(event) {
+  event.preventDefault();
+  const sale = state.foundSale;
+  const { kind, lines } = state.refund;
+  const method = $('refund-method').value;
+  const body = {
+    refundMethod: method,
+    ...(method === 'cash' ? {} : { reference: $('refund-reference').value.trim() }),
+    approval: { approverId: $('refund-manager').value, pin: $('refund-pin').value, reason: $('refund-reason').value },
+    ...(kind === 'refund' ? { lines } : {}),
+  };
+  try {
+    const result = await api(`/api/sales/${encodeURIComponent(sale.saleId)}/${kind}`, { method: 'POST', body: JSON.stringify(body) });
+    $('refund-form').hidden = true;
+    $('sale-message').textContent = `Refund ${result.receiptNumber}: give back ${money(result.refundedTotal)} (${REFUND_LABELS[method] ?? method}).`;
+    await showSale(sale.saleId);
+    state.lastPrintedId = result.refundSaleId;
+    printReceipt(result.refundSaleId, 'sale-print-status', 'sale-print-retry');
+    refreshProducts();
+  } catch (error) {
+    $('sale-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;
+  }
+}
+
+async function voidCart() {
+  if (!confirm('Void this cart? Nothing has been sold; the items go back on the shelf.')) return;
+  try {
+    await api('/api/cart/void', { method: 'POST', body: JSON.stringify({ lines: cartLines() }) });
+  } catch (error) {
+    $('checkout-error').textContent = error.message;
+    return;
+  }
+  state.cart.clear();
+  resetPayments();
+  renderCart();
+}
+
 /* -------------------------------------------------------------------- wiring */
 
 $('login-form').addEventListener('submit', login);
@@ -758,6 +1218,41 @@ $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' 
 $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());
 $('receipt-close').addEventListener('click', () => $('receipt').close());
+$('receipt-print-retry').addEventListener('click', () => printReceipt(state.lastSaleId));
+$('find-sale').addEventListener('click', openFindSale);
+$('cashup-rows').addEventListener('input', updateCashupTotal);
+$('cashup-form').addEventListener('submit', submitCashup);
+$('cashup-cancel').addEventListener('click', () => $('cashup-dialog').close());
+$('zreport-print').addEventListener('click', printZReport);
+$('zreport-close').addEventListener('click', () => $('zreport-dialog').close());
+$('last-z').addEventListener('click', () => showZReport(state.lastClosedShiftId).catch((error) => alert(error.message)));
+$('cash-limit-form').addEventListener('submit', saveCashLimit);
+$('product-search-form').addEventListener('submit', scanSubmit);
+$('product-search').addEventListener('input', () => {
+  $('scan-message').textContent = '';
+  filterCatalog();
+});
+$('import-preview').addEventListener('click', previewImport);
+$('import-run').addEventListener('click', () => sendImport(false));
+$('import-file').addEventListener('change', () => ($('import-run').disabled = true));
+$('import-kind').addEventListener('change', () => ($('import-run').disabled = true));
+$('sale-search-form').addEventListener('submit', searchSales);
+$('sale-results').addEventListener('click', (event) => {
+  const button = event.target.closest('.sale-pick');
+  if (button) showSale(button.dataset.sale);
+});
+$('sale-reprint').addEventListener('click', () => {
+  state.lastPrintedId = state.foundSale.saleId;
+  printReceipt(state.foundSale.saleId, 'sale-print-status', 'sale-print-retry');
+});
+$('sale-print-retry').addEventListener('click', () => printReceipt(state.lastPrintedId, 'sale-print-status', 'sale-print-retry'));
+$('sale-refund').addEventListener('click', () => startRefund('refund'));
+$('sale-void').addEventListener('click', () => startRefund('void'));
+$('refund-method').addEventListener('change', () => ($('refund-reference').hidden = $('refund-method').value === 'cash'));
+$('refund-form').addEventListener('submit', submitRefund);
+$('refund-cancel').addEventListener('click', () => ($('refund-form').hidden = true));
+$('sale-close').addEventListener('click', () => $('sale-dialog').close());
+$('void-cart').addEventListener('click', voidCart);
 $('cart-lines').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
@@ -781,13 +1276,18 @@ $('payment-lines').addEventListener('input', (event) => {
   const payment = state.payments[Number(row.dataset.index)];
   if (event.target.classList.contains('pay-amount')) payment.amount = event.target.value;
   if (event.target.classList.contains('pay-ref')) payment.reference = event.target.value;
+  if (event.target.classList.contains('pay-tendered')) payment.tendered = event.target.value;
   updateRemaining();
 });
 $('payment-lines').addEventListener('change', (event) => {
   if (!event.target.classList.contains('pay-method')) return;
   const row = event.target.closest('.payment-line');
   state.payments[Number(row.dataset.index)].method = event.target.value;
-  row.querySelector('.pay-ref').hidden = !NEEDS_REFERENCE.has(event.target.value);
+  const reference = row.querySelector('.pay-ref');
+  reference.hidden = !NEEDS_REFERENCE.has(event.target.value);
+  reference.placeholder = REFERENCE_HINT[event.target.value] ?? 'Reference';
+  row.querySelector('.pay-tendered').hidden = event.target.value !== 'cash';
+  updateRemaining();
 });
 $('payment-lines').addEventListener('click', (event) => {
   if (!event.target.classList.contains('pay-remove')) return;
@@ -796,7 +1296,7 @@ $('payment-lines').addEventListener('click', (event) => {
 });
 $('add-payment').addEventListener('click', () => {
   const remaining = (state.quote?.total ?? 0) - (paymentsTotal() ?? 0);
-  state.payments.push({ method: 'cash', amount: remaining > 0 ? toGhsText(remaining) : '', reference: '' });
+  state.payments.push({ method: 'cash', amount: remaining > 0 ? toGhsText(remaining) : '', reference: '', tendered: '' });
   renderPayments();
 });
 $('approval-form').addEventListener('submit', submitApproval);

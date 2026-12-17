@@ -45,8 +45,10 @@
       <span id="shift-status"></span>
       <button id="open-shift">Open shift</button>
       <button id="close-shift" hidden>Close shift</button>
+      <button id="last-z" hidden>Last Z-report</button>
       <button id="logout">Log out</button>
       <!-- Only buttons that work, shown only to roles the server lets use them. -->
+      <button id="find-sale">Find sale</button>
       <button id="momo-pending">Unconfirmed MoMo</button>
       <button id="sales-report" hidden>Sales report</button>
       <button id="discount-limit" hidden>Discount limit</button>
@@ -54,7 +56,13 @@
     </header>
 
     <main>
-      <section id="catalog" aria-label="Products"></section>
+      <div id="products-panel">
+        <form id="product-search-form" autocomplete="off">
+          <input id="product-search" type="search" maxlength="64" placeholder="Scan a barcode, or type a name or SKU" aria-label="Scan or search products" />
+        </form>
+        <p id="scan-message" role="alert"></p>
+        <section id="catalog" aria-label="Products"></section>
+      </div>
 
       <aside id="cart" aria-label="Cart">
         <h2>Cart</h2>
@@ -67,6 +75,7 @@
         <button id="add-payment" type="button">Add payment</button>
         <p id="pay-remaining"></p>
         <button id="checkout" disabled>Sell</button>
+        <button id="void-cart" type="button" hidden>Void cart</button>
         <p id="checkout-error" role="alert"></p>
         <p id="payment-status" role="status"></p>
       </aside>
@@ -119,6 +128,28 @@
         <input id="stock-ref" maxlength="64" placeholder="Invoice / reference" aria-label="Reference" />
         <button type="submit">Receive</button>
       </form>
+      <form id="cash-limit-form">
+        <h4>Cash-up limit</h4>
+        <p>A drawer more than this over or short needs a manager's PIN and a note.</p>
+        <input id="cash-limit" required inputmode="decimal" placeholder="GHS, e.g. 5.00" aria-label="Cash-up limit in GHS" />
+        <button type="submit">Save limit</button>
+      </form>
+      <section id="import-section" data-admin-only>
+        <h4>Import products or opening stock (CSV)</h4>
+        <p>Start from the templates in docs/import. Preview first: nothing is saved unless every row is good, and a file can only be imported once.</p>
+        <select id="import-kind" aria-label="What to import">
+          <option value="products">Products</option>
+          <option value="opening-stock">Opening stock</option>
+        </select>
+        <input id="import-file" type="file" accept=".csv,text/csv" aria-label="CSV file" />
+        <button id="import-preview" type="button">Preview</button>
+        <button id="import-run" type="button" disabled>Import</button>
+        <p id="import-summary" role="status"></p>
+        <table id="import-table" hidden>
+          <thead><tr><th>Line</th><th>SKU</th><th>Details</th><th>Problems</th></tr></thead>
+          <tbody id="import-rows"></tbody>
+        </table>
+      </section>
       <section id="backup-section" data-admin-only>
         <h4>Backup</h4>
         <p id="backup-status"></p>
@@ -137,10 +168,10 @@
       <label>Cashier <select id="report-cashier"></select></label>
       <button id="report-run" type="button">Show</button>
       <table>
-        <thead><tr><th>Receipt</th><th>Date</th><th>Cashier</th><th>Total</th><th>Received</th><th>Unconfirmed MoMo</th><th>Outstanding</th></tr></thead>
+        <thead><tr><th>Receipt</th><th>Type</th><th>Date</th><th>Cashier</th><th>Total</th><th>Received</th><th>Unconfirmed MoMo</th><th>Outstanding</th></tr></thead>
         <tbody id="report-rows"></tbody>
       </table>
-      <p>Sales <strong id="report-total"></strong> &middot; Received <strong id="report-received"></strong> &middot; Unconfirmed MoMo <strong id="report-unconfirmed"></strong> &middot; Outstanding (MoMo not received) <strong id="report-outstanding"></strong></p>
+      <p>Sales <strong id="report-total"></strong> &middot; Refunds <strong id="report-refunds"></strong> &middot; Net <strong id="report-net"></strong> &middot; Received <strong id="report-received"></strong> &middot; Unconfirmed MoMo <strong id="report-unconfirmed"></strong> &middot; Outstanding (MoMo not received) <strong id="report-outstanding"></strong></p>
       <p id="report-error" role="alert"></p>
       <button id="report-close" type="button">Close</button>
     </dialog>
@@ -164,6 +195,79 @@
       </form>
       <p id="momo-error" role="alert"></p>
       <button id="momo-close" type="button">Close</button>
+    </dialog>
+
+    <!-- Cash-up: count the drawer by note and coin. Blind: the expected amount shows only after closing. -->
+    <dialog id="cashup-dialog">
+      <form id="cashup-form">
+        <h3>Close shift: count the drawer</h3>
+        <p>Count every note and coin in the drawer, including the float.</p>
+        <table>
+          <thead><tr><th>Note / coin</th><th>How many</th><th>Amount</th></tr></thead>
+          <tbody id="cashup-rows"></tbody>
+        </table>
+        <p>Counted <strong id="cashup-total">GHS 0.00</strong></p>
+        <input id="cashup-note" maxlength="200" placeholder="Note (optional)" aria-label="Cash-up note" />
+        <fieldset id="cashup-approval" hidden>
+          <legend>The count does not match: a manager must check it</legend>
+          <select id="cashup-manager" aria-label="Manager"></select>
+          <input id="cashup-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" />
+          <input id="cashup-reason" maxlength="200" placeholder="Why it is over or short" aria-label="Reason the drawer is out" />
+        </fieldset>
+        <p id="cashup-error" role="alert"></p>
+        <button id="cashup-submit" type="submit">Close shift</button>
+        <button id="cashup-cancel" type="button">Cancel</button>
+      </form>
+    </dialog>
+
+    <!-- The Z-report of a closed shift: on screen, and printed on this till. -->
+    <dialog id="zreport-dialog">
+      <h3>Z-report</h3>
+      <table><tbody id="zreport-rows"></tbody></table>
+      <p id="zreport-print-status" role="status"></p>
+      <button id="zreport-print" type="button">Print Z-report</button>
+      <button id="zreport-close" type="button">Close</button>
+    </dialog>
+
+    <!-- Find a past sale: reprint it (COPY), refund some of it, or void it (refund everything left). -->
+    <dialog id="sale-dialog">
+      <h3>Find sale</h3>
+      <form id="sale-search-form">
+        <input id="sale-search" maxlength="64" placeholder="Receipt number, or its last digits" aria-label="Receipt number" />
+        <button type="submit">Search</button>
+      </form>
+      <ul id="sale-results"></ul>
+      <section id="sale-detail" hidden>
+        <h4 id="sale-detail-title"></h4>
+        <p id="sale-detail-meta"></p>
+        <table>
+          <thead><tr><th>Item</th><th>Sold</th><th>Refunded</th><th>Refund now</th><th>Amount</th></tr></thead>
+          <tbody id="sale-items"></tbody>
+        </table>
+        <ul id="sale-payments"></ul>
+        <ul id="sale-refunds"></ul>
+        <p>
+          <button id="sale-reprint" type="button">Reprint (COPY)</button>
+          <button id="sale-refund" type="button">Refund selected items</button>
+          <button id="sale-void" type="button">Void sale (refund all)</button>
+        </p>
+        <p id="sale-print-status" role="status"></p>
+        <button id="sale-print-retry" type="button" hidden>Retry print</button>
+        <!-- A refund: how the money goes back, and a manager's PIN with the reason. -->
+        <form id="refund-form" hidden>
+          <p id="refund-summary"></p>
+          <label>Money back by <select id="refund-method" aria-label="Refund method"></select></label>
+          <input id="refund-reference" maxlength="64" placeholder="Reference of the money sent back" aria-label="Refund reference" hidden />
+          <select id="refund-manager" aria-label="Manager" required></select>
+          <input id="refund-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Manager PIN" aria-label="Manager PIN" required />
+          <input id="refund-reason" maxlength="200" placeholder="Reason" aria-label="Refund reason" required />
+          <button id="refund-submit" type="submit">Give refund</button>
+          <button id="refund-cancel" type="button">Cancel</button>
+        </form>
+      </section>
+      <p id="sale-message" role="status"></p>
+      <p id="sale-error" role="alert"></p>
+      <button id="sale-close" type="button">Close</button>
     </dialog>
 
     <!-- Receipt shows the AUTHORITATIVE totals repriced by the domain layer. -->
@@ -194,6 +298,8 @@
         </table>
         <p><strong>Grand Total:</strong> <span id="grandTotal"></span></p>
       </div>
+      <p id="receipt-print-status" role="status"></p>
+      <button id="receipt-print-retry" type="button" hidden>Retry print</button>
       <button id="receipt-close">New sale</button>
     </dialog>
   </section>

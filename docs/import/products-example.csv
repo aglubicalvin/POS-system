@@ -1,0 +1,11 @@
+sku,barcode,name,price,vat,serial_tracked,cost,low_stock
+EXT-4W,6001234500017,Extension board 4-way,45.00,15,no,30.00,5
+BULB-9W,6001234500024,LED bulb 9W,12.00,15,no,7.50,20
+CABLE-2.5,,"Cable, 2.5mm twin and earth (per metre)",8.50,15,no,6.00,50
+TV-LED-32,8806090123456,"TV 32 inch",2500.00,15,yes,1900.00,1
+IRON-DRY,4005176881234,Dry iron,180.00,15,yes,130.00,2
+FAN-16,6923456789012,Standing fan 16 inch,350.00,15,yes,260.00,2
+SOCKET-2G,,Double socket 13A,25.00,15,no,16.00,10
+PLUG-13A,,Plug 13A,9.00,15,no,5.50,30
+BATT-AA4,0012345678905,"Batteries AA, pack of 4",14.00,15,no,9.00,12
+TAPE-INS,,Insulation tape,4.50,0,no,2.80,25

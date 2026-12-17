@@ -58,6 +58,47 @@ export function setCashierDiscountLimitBp(
   });
 }
 
+const CASH_VARIANCE_KEY = 'cash_variance_limit';
+/** A cash-up difference above this (pesewas) needs a manager. Default GHS 5.00. */
+export const DEFAULT_CASH_VARIANCE_LIMIT = 500;
+
+export function cashVarianceLimit(db: Db): number {
+  return get<{ value: number }>(db, 'SELECT value FROM till_settings WHERE key = ?', CASH_VARIANCE_KEY)?.value ?? DEFAULT_CASH_VARIANCE_LIMIT;
+}
+
+export function setCashVarianceLimit(db: Db, input: { limit: unknown; userId: string; deviceId: string }): number {
+  const user = get<{ role: Role }>(db, 'SELECT role FROM users WHERE user_id = ? AND is_active = 1', input.userId);
+  if (!user) throw new SettingsError('unknown user');
+  assertCan(user.role, 'shift.approve');
+  const limit = input.limit;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit > 100_000) {
+    throw new SettingsError('the cash-up limit must be a whole number of pesewas from 0 to 100000 (GHS 0 to GHS 1,000)');
+  }
+  return transaction(db, () => {
+    const oldValue = cashVarianceLimit(db);
+    const at = nowIso();
+    run(
+      db,
+      `INSERT INTO till_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      CASH_VARIANCE_KEY,
+      limit,
+      input.userId,
+      at,
+    );
+    appendAudit(db, {
+      deviceId: input.deviceId,
+      actorId: input.userId,
+      action: 'setting.changed',
+      entityType: 'setting',
+      entityId: CASH_VARIANCE_KEY,
+      occurredAt: at,
+      details: { key: CASH_VARIANCE_KEY, oldValue, newValue: limit },
+    });
+    return limit;
+  });
+}
+
 /** 500 → "5", 750 → "7.5": for messages only, never for money. */
 export function percentText(bp: number): string {
   return String(bp / 100);
