@@ -23,10 +23,13 @@ import {
   verifyMobileMoneyPayment,
   type MomoProvider,
 } from '../domain/momo.ts';
-import { listProducts, type ProductRow } from '../domain/products.ts';
-import { openShift, openShiftForDevice } from '../domain/shifts.ts';
+import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
+import { createSupplier, receiveGoods } from '../domain/inventory.ts';
+import { BackupError, type BackupService } from '../ops/backup.ts';
+import { closeShift, expectedCash, openShift, openShiftForDevice, VARIANCE_APPROVAL_THRESHOLD } from '../domain/shifts.ts';
+import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
 import { can, type Role } from '../domain/permissions.ts';
-import { verifyPin } from '../domain/users.ts';
+import { createUser, getUser, verifyPin } from '../domain/users.ts';
 
 /** 
  * The first slice of the Till UI: a cashier-facing web app over the REAL domain 
@@ -34,14 +37,27 @@ import { verifyPin } from '../domain/users.ts';
  * `checkout()` the sync tests exercise — the UI adds no business rules. 
  * 
  * Endpoints (JSON): 
- *   GET  /api/users            — active users with PINs (till is a trusted LAN device) 
- *   POST /api/login            — PIN gate with device binding + lockout (device id: 
- *                                ` TillUiOptions.deviceId` if the till has one, else body) 
+ *   Every /api/ call must come from a known till: a paired browser sends its
+ *   credential in `X-Till-Device`; the server PC's own browser (loopback only)
+ *   is the till named by `TillUiOptions.deviceId`. Anything else gets 401
+ *   `device_not_paired`, except the two pairing calls below.
+ *   GET  /api/pair/admins      — admins who can pair a till (names only)
+ *   POST /api/pair             — an admin's PIN pairs this browser as till `name`
+ *   GET  /api/users            — active users with PINs, for the login screen
+ *   POST /api/login            — PIN gate with device binding + lockout; PIN
+ *                                attempts are rate-limited per network address
  *   POST /api/logout           — forget the session 
  *   GET  /api/products         — active catalog with on-hand stock 
  *   GET  /api/shift            — the device's open shift, if any 
  *   POST /api/shift            — open a shift for the logged-in user 
+ *   POST /api/shift/close      — cash-up: counted cash vs expected; a variance
+ *                                over the threshold needs a manager PIN
+ *   POST /api/users            — admins: add a cashier, manager or admin with a PIN (audited)
+ *   POST /api/products         — managers/admins: add a product (audited)
  *   POST /api/products/:id     — edit a product (managers/admins only; audited)
+ *   POST /api/stock/receive    — managers/admins: record a delivery (audited)
+ *   GET  /api/backup           — admins: backup folder and last backup
+ *   POST /api/backup           — admins: back up now (audited)
  *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
  *                                and cashier filters; received vs unconfirmed money
  *   POST /api/quote            — price a cart without saving; lists approvals needed
@@ -65,14 +81,26 @@ export interface TillUiOptions {
   /** IP:port to bind; port 0 (default in tests) picks a free one. Defaults to 127.0.0.1. */
   port?: number;
   host?: string;
-  /** This till's registered device id, when known. Login falls back to the body if absent. */
+  /**
+   * The device id of the till on the server PC itself. It applies ONLY to
+   * requests from a loopback address; every other browser must be paired.
+   */
   deviceId?: string;
+  /** Addresses treated as the server PC itself. Tests pass [] to act as the shop network. */
+  loopbackAddresses?: readonly string[];
+  /** A session ends after this long without a request. Default 8 hours. */
+  sessionIdleMs?: number;
+  /** Wrong PINs allowed per network address per window before 429. Default 10 per 5 minutes. */
+  pinFailureLimit?: number;
+  pinFailureWindowMs?: number;
   /**
    * The till's mobile-money vendor adapter. Absent on a till that must not
    * initiate MoMo: initiation then fails closed (HTTP 503) and pending
    * attempts stay pending until a provider is attached.
    */
   momoProvider?: MomoProvider;
+  /** Daily backups to a second disk or USB drive; absent when none is set up. */
+  backups?: BackupService;
 }
 
 export interface TillUiHandle {
@@ -86,7 +114,54 @@ interface Session {
   fullName: string;
   role: Role;
   deviceId: string;
+  lastSeenAt: number;
 }
+
+const DEFAULT_LOOPBACK = ['127.0.0.1', '::1', '::ffff:127.0.0.1'] as const;
+const DEFAULT_SESSION_IDLE_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * Wrong PINs per network address, counted BEFORE any PIN is checked, so a
+ * device on the network cannot guess PINs quickly, nor lock staff out by
+ * spending each account's own lockout attempts.
+ */
+class PinAttemptLimiter {
+  private readonly failures = new Map<string, number[]>();
+  private readonly limit: number;
+  private readonly windowMs: number;
+  constructor(limit: number, windowMs: number) {
+    this.limit = limit;
+    this.windowMs = windowMs;
+  }
+
+  private recent(key: string, now: number): number[] {
+    const kept = (this.failures.get(key) ?? []).filter((at) => now - at < this.windowMs);
+    if (kept.length === 0) this.failures.delete(key);
+    else this.failures.set(key, kept);
+    return kept;
+  }
+
+  blocked(key: string, now = Date.now()): boolean {
+    return this.recent(key, now).length >= this.limit;
+  }
+
+  fail(key: string, now = Date.now()): void {
+    this.failures.set(key, [...this.recent(key, now), now]);
+  }
+}
+
+interface RouteContext {
+  db: Db;
+  sessions: Map<string, Session>;
+  localDeviceId: string | undefined;
+  loopback: ReadonlySet<string>;
+  sessionIdleMs: number;
+  pins: PinAttemptLimiter;
+  momoProvider: MomoProvider | undefined;
+  backups: BackupService | undefined;
+}
+
+const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -99,10 +174,19 @@ const MIME: Record<string, string> = {
 const STATIC_DIR = join(fileURLToPath(import.meta.url), '..', 'static');
 
 export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUiHandle> {
-  const sessions = new Map<string, Session>();
+  const context: RouteContext = {
+    db,
+    sessions: new Map<string, Session>(),
+    localDeviceId: options.deviceId,
+    loopback: new Set(options.loopbackAddresses ?? DEFAULT_LOOPBACK),
+    sessionIdleMs: options.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS,
+    pins: new PinAttemptLimiter(options.pinFailureLimit ?? 10, options.pinFailureWindowMs ?? 5 * 60 * 1000),
+    momoProvider: options.momoProvider,
+    backups: options.backups,
+  };
 
   const server = createServer((req, res) => {
-    route(db, sessions, options.deviceId, options.momoProvider, req, res).catch((error) => {
+    route(context, req, res).catch((error) => {
       // A rule the domain refused is the caller's problem (4xx, with its message);
       // anything else is a fault: logged here, generic body out.
       const status = domainErrorStatus(error);
@@ -128,35 +212,69 @@ function closeQuietly(server: Server): Promise<void> {
   });
 }
 
-async function route(
-  db: Db,
-  sessions: Map<string, Session>,
-  tillDeviceId: string | undefined,
-  momoProvider: MomoProvider | undefined,
-  req: IncomingMessage,
-  res: ServerResponse,
-): Promise<void> {
+async function route(context: RouteContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const { db, sessions, momoProvider } = context;
   const url = (req.url ?? '/').split('?')[0]!;
   const method = req.method ?? 'GET';
+  const address = req.socket.remoteAddress ?? 'unknown';
 
   if (method === 'GET' && !url.startsWith('/api/')) {
     return serveStatic(res, url === '/' ? 'index.html' : url.slice(1));
   }
 
+  // ---- Pairing: the only calls an unpaired browser may make -------------
+
+  if (method === 'GET' && url === '/api/pair/admins') {
+    const admins = db
+      .prepare("SELECT user_id, full_name FROM users WHERE role = 'admin' AND is_active = 1 AND pin_hash IS NOT NULL ORDER BY full_name")
+      .all() as Array<{ user_id: string; full_name: string }>;
+    return respondJson(res, 200, admins.map((a) => ({ userId: a.user_id, fullName: a.full_name })));
+  }
+
+  if (method === 'POST' && url === '/api/pair') {
+    const body = await readJson(req);
+    const name = optionalString(body, 'name') ?? '';
+    const adminId = optionalString(body, 'adminId') ?? '';
+    const pin = optionalString(body, 'pin') ?? '';
+    if (context.pins.blocked(address)) return respondJson(res, 429, TOO_MANY);
+    const admin = getUser(db, adminId);
+    // An admin's PIN is checked against no particular till (admins are shop-wide).
+    const verdict = admin?.device_id ? { ok: false, reason: 'device-mismatch' as const } : verifyPin(db, adminId, pin, '');
+    if (!verdict.ok || !verdict.user) {
+      context.pins.fail(address);
+      return respondJson(res, 401, { error: 'admin PIN not accepted', reason: verdict.reason });
+    }
+    if (verdict.user.role !== 'admin') return respondJson(res, 403, { error: 'only an admin can pair a till' });
+    const pairing = pairTillByName(db, { name, pairedBy: verdict.user.user_id });
+    return respondJson(res, 201, pairing);
+  }
+
+  // ---- Which till is this? ------------------------------------------------
+
+  const tillDeviceId = identifyTill(context, req, address);
+  if (!tillDeviceId) {
+    return respondJson(res, 401, {
+      code: 'device_not_paired',
+      error: 'this till is not paired with the till server: ask an admin to pair it',
+    });
+  }
+
   if (method === 'POST' && url === '/api/login') {
     const body = await readJson(req);
-    const deviceId = tillDeviceId ?? body.deviceId;
-    if (typeof deviceId !== 'string' || deviceId === '') {
-      return respondJson(res, 400, { error: 'deviceId is required' });
-    }
+    const deviceId = tillDeviceId;
+    if (context.pins.blocked(address)) return respondJson(res, 429, TOO_MANY);
     const result = verifyPin(db, optionalString(body, 'userId') ?? '', optionalString(body, 'pin') ?? '', deviceId);
-    if (!result.ok || !result.user) return respondJson(res, 401, { ok: false, reason: result.reason });
+    if (!result.ok || !result.user) {
+      if (result.reason === 'bad-pin' || result.reason === 'unknown-user' || result.reason === 'no-pin') context.pins.fail(address);
+      return respondJson(res, 401, { ok: false, reason: result.reason });
+    }
     const token = randomUUID();
     sessions.set(token, {
       userId: result.user.user_id,
       fullName: result.user.full_name,
       role: result.user.role,
       deviceId,
+      lastSeenAt: Date.now(),
     });
     return respondJson(res, 200, {
       token,
@@ -173,7 +291,7 @@ async function route(
     return respondJson(res, 200, users);
   }
 
-  const session = authenticate(sessions, req);
+  const session = authenticate(context, req, tillDeviceId);
   if (!session) return respondJson(res, 401, { error: 'log in first' });
 
   if (method === 'POST' && url === '/api/logout') {
@@ -294,6 +412,141 @@ async function route(
     }
   }
 
+  // ---- Shop setup from inside the till ----------------------------------
+
+  if (method === 'POST' && url === '/api/users') {
+    if (!can(session.role, 'user.manage')) return respondJson(res, 403, { error: 'only an admin can add staff' });
+    const body = await readJson(req);
+    const fullName = (optionalString(body, 'fullName') ?? '').trim();
+    const role = optionalString(body, 'role');
+    const pin = optionalString(body, 'pin') ?? '';
+    if (!fullName || fullName.length > 60) return respondJson(res, 400, { error: 'fullName is required (at most 60 characters)' });
+    if (role !== 'cashier' && role !== 'manager' && role !== 'admin') {
+      return respondJson(res, 400, { error: 'role must be cashier, manager or admin' });
+    }
+    if (!/^\d{4,8}$/.test(pin)) return respondJson(res, 400, { error: 'the PIN must be 4 to 8 digits' });
+    const user = transaction(db, () => {
+      // Shop-wide: staff can log in at any of the shop's tills.
+      const created = createUser(db, { fullName, role, pin, emittedByDevice: session.deviceId });
+      appendAudit(db, {
+        deviceId: session.deviceId,
+        actorId: session.userId,
+        action: 'user.created',
+        entityType: 'user',
+        entityId: created.user_id,
+        details: { fullName, role },
+      });
+      return created;
+    });
+    return respondJson(res, 201, { userId: user.user_id, fullName: user.full_name, role: user.role });
+  }
+
+  if (method === 'POST' && url === '/api/products') {
+    if (!can(session.role, 'price.override')) return respondJson(res, 403, { error: 'only a manager or admin can add products' });
+    const body = await readJson(req);
+    const sku = (optionalString(body, 'sku') ?? '').trim();
+    const name = (optionalString(body, 'name') ?? '').trim();
+    if (!sku || sku.length > 40) return respondJson(res, 400, { error: 'sku is required (at most 40 characters)' });
+    if (!name || name.length > 80) return respondJson(res, 400, { error: 'name is required (at most 80 characters)' });
+    if (getProductBySku(db, sku)) return respondJson(res, 409, { error: `a product with SKU ${sku} already exists` });
+    const unitPrice = optionalNumber(body, 'unitPrice');
+    if (unitPrice === undefined) return respondJson(res, 400, { error: 'unitPrice is required (pesewas)' });
+    const costPrice = optionalNumber(body, 'costPrice');
+    const taxRateBp = optionalNumber(body, 'taxRateBp');
+    const lowStockThreshold = optionalNumber(body, 'lowStockThreshold');
+    if (lowStockThreshold !== undefined && (!Number.isInteger(lowStockThreshold) || lowStockThreshold < 0)) {
+      return respondJson(res, 400, { error: 'lowStockThreshold must be a non-negative whole number' });
+    }
+    const product = transaction(db, () => {
+      const created = createProduct(db, {
+        deviceId: session.deviceId,
+        sku,
+        name,
+        unitPrice,
+        ...(costPrice === undefined ? {} : { costPrice }),
+        ...(taxRateBp === undefined ? {} : { taxRateBp }),
+        ...(lowStockThreshold === undefined ? {} : { lowStockThreshold }),
+      });
+      appendAudit(db, {
+        deviceId: session.deviceId,
+        actorId: session.userId,
+        action: 'product.created',
+        entityType: 'product',
+        entityId: created.product_id,
+        details: { sku, name, unitPrice, costPrice: created.cost_price, taxRateBp: created.tax_rate_bp },
+      });
+      return created;
+    });
+    return respondJson(res, 201, {
+      productId: product.product_id,
+      sku: product.sku,
+      name: product.name,
+      unitPrice: product.unit_price,
+      costPrice: product.cost_price,
+      taxRateBp: product.tax_rate_bp,
+      lowStockThreshold: product.low_stock_threshold,
+    });
+  }
+
+  if (method === 'POST' && url === '/api/stock/receive') {
+    // Receiving changes what the shop holds and what it is worth: managers and admins.
+    if (!can(session.role, 'stock.adjust')) return respondJson(res, 403, { error: 'only a manager or admin can receive stock' });
+    const body = await readJson(req);
+    const productId = optionalString(body, 'productId') ?? '';
+    const quantity = optionalNumber(body, 'quantity');
+    const unitCost = optionalNumber(body, 'unitCost');
+    const supplierName = (optionalString(body, 'supplierName') ?? '').trim();
+    const reference = (optionalString(body, 'reference') ?? '').trim();
+    if (!productId) return respondJson(res, 400, { error: 'productId is required' });
+    if (quantity === undefined || !Number.isInteger(quantity) || quantity <= 0) {
+      return respondJson(res, 400, { error: 'quantity must be a whole number above 0' });
+    }
+    if (unitCost === undefined || !Number.isInteger(unitCost) || unitCost < 0) {
+      return respondJson(res, 400, { error: 'unitCost must be a non-negative whole number of pesewas' });
+    }
+    if (!supplierName || supplierName.length > 80) return respondJson(res, 400, { error: 'supplierName is required (at most 80 characters)' });
+    if (reference.length > 64) return respondJson(res, 400, { error: 'reference is at most 64 characters' });
+    const received = transaction(db, () => {
+      const supplier =
+        get<{ supplier_id: string }>(db, 'SELECT supplier_id FROM suppliers WHERE lower(name) = lower(?) AND is_active = 1', supplierName) ??
+        createSupplier(db, { deviceId: session.deviceId, name: supplierName });
+      return receiveGoods(db, {
+        deviceId: session.deviceId,
+        supplierId: supplier.supplier_id,
+        receivedBy: session.userId,
+        reference: reference || `TILL-${new Date().toISOString().slice(0, 10)}`,
+        lines: [{ productId, quantity, unitCost }],
+      });
+    });
+    const onHandNow = get<{ quantity: number }>(db, 'SELECT quantity FROM stock_on_hand WHERE product_id = ?', productId)?.quantity ?? 0;
+    return respondJson(res, 201, { grnId: received.grnId, productId, onHand: onHandNow });
+  }
+
+  if (url === '/api/backup' && (method === 'GET' || method === 'POST')) {
+    if (!can(session.role, 'user.manage')) return respondJson(res, 403, { error: 'only an admin can manage backups' });
+    const backups = context.backups;
+    if (method === 'GET') {
+      return respondJson(res, 200, backups ? backups.status() : { backupDir: null, keepDays: null, lastBackupAt: null, lastFile: null, lastError: null });
+    }
+    await readJson(req);
+    if (!backups) return respondJson(res, 409, { error: 'no backup folder is set for this till (backupDir in till.config.json)' });
+    try {
+      const made = await backups.backupNow();
+      appendAudit(db, {
+        deviceId: session.deviceId,
+        actorId: session.userId,
+        action: 'backup.created',
+        entityType: 'backup',
+        entityId: made.file,
+        details: { file: made.file, bytes: made.bytes, removed: made.removed.length },
+      });
+      return respondJson(res, 201, { file: made.file, at: made.at, bytes: made.bytes });
+    } catch (error) {
+      if (error instanceof BackupError) return respondJson(res, 503, { error: error.message });
+      throw error;
+    }
+  }
+
   // ---- Till settings ---------------------------------------------------
 
   if (method === 'GET' && url === '/api/settings') {
@@ -330,6 +583,46 @@ async function route(
       openingFloat: optionalNumber(body, 'openingFloat') ?? 0,
     });
     return respondJson(res, 200, { shiftId: shift.shift_id, openedAt: shift.opened_at });
+  }
+
+  if (method === 'POST' && url === '/api/shift/close') {
+    // Read the body first: from here to the write nothing awaits, so two
+    // cash-ups of one shift cannot both see it open.
+    const body = await readJson(req);
+    const cashCount = optionalNumber(body, 'cashCount');
+    if (cashCount === undefined) return respondJson(res, 400, { error: 'cashCount (pesewas counted in the drawer) is required' });
+    if (!can(session.role, 'shift.close')) return respondJson(res, 403, { error: 'you cannot close a shift' });
+    const shift = openShiftForDevice(db, session.deviceId);
+    if (!shift) return respondJson(res, 409, { error: 'this till has no open shift' });
+    const expected = expectedCash(db, shift.shift_id);
+    let approverId: string | undefined;
+    if (Number.isInteger(cashCount) && Math.abs(cashCount - expected) > VARIANCE_APPROVAL_THRESHOLD) {
+      const approval = parseApproval(body.approval);
+      if (!approval) {
+        // Blind count: the cashier is not told the expected amount.
+        return respondJson(res, 403, { code: 'approval_required', error: 'the count does not match: a manager must check it and approve' });
+      }
+      const reason = approval.reason.trim();
+      if (!reason) return respondJson(res, 400, { error: 'the manager must give a reason' });
+      if (context.pins.blocked(address)) return respondJson(res, 429, TOO_MANY);
+      const verdict = verifyPin(db, approval.approverId, approval.pin, session.deviceId);
+      if (!verdict.ok || !verdict.user) {
+        if (verdict.reason === 'bad-pin') context.pins.fail(address);
+        return respondJson(res, 403, { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason });
+      }
+      if (!can(verdict.user.role, 'shift.approve')) {
+        return respondJson(res, 403, { code: 'approval_rejected', error: 'only a manager or admin can approve a cash-up' });
+      }
+      approverId = verdict.user.user_id;
+    }
+    const closed = closeShift(db, { shiftId: shift.shift_id, userId: session.userId, cashCount, ...(approverId ? { approverId } : {}) });
+    return respondJson(res, 200, {
+      shiftId: closed.shift.shift_id,
+      cashCount,
+      expectedCash: closed.expectedCash,
+      variance: closed.variance,
+      approvedBy: closed.shift.approved_by,
+    });
   }
 
   if (method === 'GET' && url === '/api/reports/sales') {
@@ -430,8 +723,9 @@ async function route(
       return respondJson(res, 400, { error: 'checkoutKey must be 8-128 letters, digits or _.:-' });
     }
     const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan })).digest('hex');
+    const owner = { deviceId: session.deviceId, cashierId: session.userId };
     if (checkoutKey) {
-      const replay = replayCheckout(db, checkoutKey, requestHash);
+      const replay = replayCheckout(db, checkoutKey, requestHash, owner);
       if (replay) return respondJson(res, replay.status, replay.body);
     }
 
@@ -460,8 +754,10 @@ async function route(
       }
       const reason = approval.reason.trim();
       if (!reason) return respondJson(res, 400, { error: 'the manager must give a reason' });
+      if (context.pins.blocked(address)) return respondJson(res, 429, TOO_MANY);
       const verdict = verifyPin(db, approval.approverId, approval.pin, session.deviceId);
       if (!verdict.ok || !verdict.user) {
+        if (verdict.reason === 'bad-pin') context.pins.fail(address);
         return respondJson(res, 403, { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason });
       }
       approver = { userId: verdict.user.user_id, role: verdict.user.role, reason };
@@ -521,19 +817,22 @@ async function route(
         if (checkoutKey) {
           run(
             db,
-            'INSERT INTO checkout_requests (checkout_key, request_hash, sale_id, response_json, created_at) VALUES (?, ?, ?, ?, ?)',
+            `INSERT INTO checkout_requests (checkout_key, request_hash, sale_id, response_json, created_at, device_id, cashier_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
             checkoutKey,
             requestHash,
             result.sale.sale_id,
             JSON.stringify(response),
             new Date().toISOString(),
+            owner.deviceId,
+            owner.cashierId,
           );
         }
         return response;
       });
     } catch (error) {
       // Lost a race for the same key (the unique constraint fired): answer with the winner.
-      const replay = checkoutKey ? replayCheckout(db, checkoutKey, requestHash) : undefined;
+      const replay = checkoutKey ? replayCheckout(db, checkoutKey, requestHash, owner) : undefined;
       if (replay) return respondJson(res, replay.status, replay.body);
       return handleDomainError(res, error);
     }
@@ -593,13 +892,15 @@ async function route(
 
   const confirmMatch = /^\/api\/payments\/([^/]+)\/confirm$/.exec(url);
   if (method === 'POST' && confirmMatch) {
+    // Body first: from the status check to the write nothing awaits.
+    const body = await readJson(req);
     const payment = findPaymentRow(db, decodeURIComponent(confirmMatch[1]!));
     if (!payment) return respondJson(res, 404, { error: 'payment not found' });
     if (payment.method !== 'mobile_money' || !payment.provider?.startsWith('manual:')) {
       return respondJson(res, 409, { error: 'only MoMo taken by hand at the till can be confirmed here' });
     }
     if (payment.status !== 'pending') return respondJson(res, 409, { error: `payment is already ${payment.status}` });
-    const approved = checkMomoApproval(db, session, await readJson(req), 'confirm');
+    const approved = checkMomoApproval(db, session, body, 'confirm', context.pins, address);
     if ('status' in approved) return respondJson(res, approved.status, approved.body);
     const confirmed = confirmPayment(db, payment.payment_id, undefined, approved.approverId, approved);
     return respondJson(res, 200, { paymentId: confirmed.payment_id, status: confirmed.status });
@@ -609,13 +910,14 @@ async function route(
   // reason, logged); the sale then shows as outstanding, never as paid.
   const notReceivedMatch = /^\/api\/payments\/([^/]+)\/not-received$/.exec(url);
   if (method === 'POST' && notReceivedMatch) {
+    const body = await readJson(req);
     const payment = findPaymentRow(db, decodeURIComponent(notReceivedMatch[1]!));
     if (!payment) return respondJson(res, 404, { error: 'payment not found' });
     if (payment.method !== 'mobile_money' || !payment.provider?.startsWith('manual:')) {
       return respondJson(res, 409, { error: 'only MoMo taken by hand at the till can be marked not received here' });
     }
     if (payment.status !== 'pending') return respondJson(res, 409, { error: `payment is already ${payment.status}` });
-    const approved = checkMomoApproval(db, session, await readJson(req), 'mark not received');
+    const approved = checkMomoApproval(db, session, body, 'mark not received', context.pins, address);
     if ('status' in approved) return respondJson(res, approved.status, approved.body);
     const failed = failPayment(db, payment.payment_id, approved.reason, approved.approverId);
     return respondJson(res, 200, { paymentId: failed.payment_id, status: failed.status });
@@ -688,6 +990,8 @@ function checkMomoApproval(
   session: Session,
   body: Record<string, unknown>,
   what: string,
+  pins: PinAttemptLimiter,
+  address: string,
 ): { approverId: string; reason: string } | { status: number; body: Record<string, unknown> } {
   if (!can(session.role, 'payment.reconcile')) {
     return { status: 403, body: { error: `only a manager or admin can ${what} MoMo` } };
@@ -696,8 +1000,10 @@ function checkMomoApproval(
   if (!approval) return { status: 403, body: { code: 'approval_required', error: `a manager's PIN and a reason are needed to ${what} MoMo` } };
   const reason = approval.reason.trim();
   if (!reason) return { status: 400, body: { error: 'the manager must give a reason' } };
+  if (pins.blocked(address)) return { status: 429, body: TOO_MANY };
   const verdict = verifyPin(db, approval.approverId, approval.pin, session.deviceId);
   if (!verdict.ok || !verdict.user) {
+    if (verdict.reason === 'bad-pin') pins.fail(address);
     return { status: 403, body: { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason } };
   }
   if (!can(verdict.user.role, 'payment.reconcile')) {
@@ -706,13 +1012,23 @@ function checkMomoApproval(
   return { approverId: verdict.user.user_id, reason };
 }
 
-function replayCheckout(db: Db, checkoutKey: string, requestHash: string): { status: number; body: unknown } | undefined {
-  const stored = get<{ request_hash: string; response_json: string }>(
+function replayCheckout(
+  db: Db,
+  checkoutKey: string,
+  requestHash: string,
+  owner: { deviceId: string; cashierId: string },
+): { status: number; body: unknown } | undefined {
+  const stored = get<{ request_hash: string; response_json: string; device_id: string | null; cashier_id: string | null }>(
     db,
-    'SELECT request_hash, response_json FROM checkout_requests WHERE checkout_key = ?',
+    'SELECT request_hash, response_json, device_id, cashier_id FROM checkout_requests WHERE checkout_key = ?',
     checkoutKey,
   );
   if (!stored) return undefined;
+  // Only the till and cashier that made the sale may have it back. Nothing
+  // about that sale goes to anyone else.
+  if (stored.device_id !== owner.deviceId || stored.cashier_id !== owner.cashierId) {
+    return { status: 409, body: { error: 'this checkout key was already used on another till or by another cashier; start a new sale' } };
+  }
   if (stored.request_hash !== requestHash) {
     return { status: 409, body: { error: 'this checkout key was already used for a different cart; start a new sale' } };
   }
@@ -870,9 +1186,28 @@ function ghs(pesewas: number): string {
   return `GHS ${Math.trunc(pesewas / 100)}.${String(Math.abs(pesewas) % 100).padStart(2, '0')}`;
 }
 
-function authenticate(sessions: Map<string, Session>, req: IncomingMessage): Session | undefined {
+/** The till a request comes from: a paired credential, or the server PC's own till over loopback. */
+function identifyTill(context: RouteContext, req: IncomingMessage, address: string): string | undefined {
+  const header = req.headers['x-till-device'];
+  if (typeof header === 'string' && header !== '') return resolveCredential(context.db, header);
+  if (context.localDeviceId && context.loopback.has(address)) return context.localDeviceId;
+  return undefined;
+}
+
+/** A live session, used from the till it was opened on. Idle sessions end. */
+function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId: string): Session | undefined {
   const token = bearer(req);
-  return token ? sessions.get(token) : undefined;
+  if (!token) return undefined;
+  const session = context.sessions.get(token);
+  if (!session) return undefined;
+  const now = Date.now();
+  if (now - session.lastSeenAt > context.sessionIdleMs) {
+    context.sessions.delete(token);
+    return undefined;
+  }
+  if (session.deviceId !== tillDeviceId) return undefined;
+  session.lastSeenAt = now;
+  return session;
 }
 
 function bearer(req: IncomingMessage): string | undefined {

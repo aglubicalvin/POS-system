@@ -5,7 +5,8 @@
  * All amounts are integer pesewas; text the cashier types is converted with
  * `parseGhs`, never through floating point.
  */
-const money = (minor) => `GHS ${Math.trunc(minor / 100)}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
+const money = (minor) =>
+  `${minor < 0 ? '-' : ''}GHS ${Math.trunc(Math.abs(minor) / 100)}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
 
 /** "12", "12.5" or "12.50" → 1250 pesewas; anything else → null. */
 function parseGhs(text) {
@@ -46,15 +47,56 @@ const $ = (id) => document.getElementById(id);
 const escapeHtml = (text) =>
   String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+/** This PC's till credential, given once when an admin paired it. */
+const DEVICE_KEY = 'till-device';
+
 async function api(path, options = {}) {
   const headers = { 'content-type': 'application/json' };
   if (state.token) headers.authorization = `Bearer ${state.token}`;
+  const device = localStorage.getItem(DEVICE_KEY);
+  if (device) headers['x-till-device'] = device;
   const response = await fetch(path, { ...options, headers });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (body.code === 'device_not_paired') showPairing();
     throw Object.assign(new Error(body.error ?? 'request failed'), { status: response.status, body });
   }
   return body;
+}
+
+/* ------------------------------------------------------------------ pairing */
+
+function showPairing() {
+  $('login-view').hidden = true;
+  $('till-view').hidden = true;
+  $('pair-view').hidden = false;
+  api('/api/pair/admins')
+    .then((admins) => {
+      $('pair-admin').innerHTML = admins
+        .map((a) => `<option value="${escapeHtml(a.userId)}">${escapeHtml(a.fullName)}</option>`)
+        .join('');
+      if (admins.length === 0) $('pair-error').textContent = 'No admin with a PIN exists yet: run the till setup first.';
+    })
+    .catch(() => {
+      $('pair-error').textContent = 'Till server unreachable.';
+    });
+}
+
+async function pairTill(event) {
+  event.preventDefault();
+  $('pair-error').textContent = '';
+  try {
+    const pairing = await api('/api/pair', {
+      method: 'POST',
+      body: JSON.stringify({ name: $('pair-name').value, adminId: $('pair-admin').value, pin: $('pair-pin').value }),
+    });
+    localStorage.setItem(DEVICE_KEY, pairing.credential);
+    $('pair-pin').value = '';
+    $('pair-view').hidden = true;
+    showLogin();
+  } catch (error) {
+    $('pair-error').textContent = error.status === 429 ? 'Too many wrong PINs. Wait a few minutes.' : error.message;
+  }
 }
 
 /* ------------------------------------------------------------- login/logout */
@@ -74,6 +116,7 @@ function showLogin() {
   state.user = null;
   sessionStorage.clear();
   $('login-view').hidden = false;
+  $('pair-view').hidden = true;
   $('till-view').hidden = true;
   api('/api/users')
     .then((users) => {
@@ -82,8 +125,8 @@ function showLogin() {
         .map((u) => `<option value="${escapeHtml(u.userId)}">${escapeHtml(u.fullName)} (${escapeHtml(u.role)})</option>`)
         .join('');
     })
-    .catch(() => {
-      $('login-error').textContent = 'Till server unreachable.';
+    .catch((error) => {
+      if (error.body?.code !== 'device_not_paired') $('login-error').textContent = 'Till server unreachable.';
     });
 }
 
@@ -104,7 +147,13 @@ async function login(event) {
   } catch (error) {
     const reason = error.body?.reason;
     $('login-error').textContent =
-      reason === 'bad-pin' ? 'Wrong PIN.' : reason === 'locked' ? 'Locked — wait 15 minutes.' : error.message;
+      reason === 'bad-pin'
+        ? 'Wrong PIN.'
+        : reason === 'locked'
+          ? 'Locked — wait 15 minutes.'
+          : error.status === 429
+            ? 'Too many wrong PINs on this till. Wait a few minutes.'
+            : error.message;
   }
 }
 
@@ -126,6 +175,7 @@ function renderManagementButtons() {
   const role = state.user?.role;
   $('sales-report').hidden = !(role === 'manager' || role === 'admin');
   $('discount-limit').hidden = !(role === 'manager' || role === 'admin');
+  $('manage').hidden = !(role === 'manager' || role === 'admin');
   $('momo-pending').hidden = false;
 }
 
@@ -135,6 +185,38 @@ async function refreshShift() {
     ? `Shift open ${new Date(shift.openedAt).toLocaleTimeString()}`
     : 'No open shift';
   $('open-shift').hidden = Boolean(shift.shiftId);
+  $('close-shift').hidden = !shift.shiftId;
+}
+
+/** Cash-up: the cashier counts the drawer blind; a big difference needs a manager. */
+async function closeShiftFlow() {
+  const input = prompt('Cash counted in the drawer (GHS, e.g. 250.00):', '');
+  if (input === null) return;
+  const cashCount = parseGhs(input);
+  if (cashCount === null) return alert('Enter an amount like 250 or 250.00');
+  await sendCashUp(cashCount);
+}
+
+async function sendCashUp(cashCount, approval) {
+  try {
+    const result = await api('/api/shift/close', {
+      method: 'POST',
+      body: JSON.stringify({ cashCount, ...(approval ? { approval } : {}) }),
+    });
+    if ($('approval-dialog').open) $('approval-dialog').close();
+    alert(
+      `Shift closed. Counted ${money(result.cashCount)}, expected ${money(result.expectedCash)}, difference ${money(result.variance)}.`,
+    );
+    refreshShift();
+  } catch (error) {
+    if (error.body?.code === 'approval_required') return askApproval(error.message, (a) => sendCashUp(cashCount, a));
+    if (error.body?.code === 'approval_rejected') {
+      $('approval-error').textContent = 'Manager PIN not accepted.';
+      return;
+    }
+    if ($('approval-dialog').open) $('approval-dialog').close();
+    alert(error.message);
+  }
 }
 
 async function openShift() {
@@ -374,7 +456,10 @@ const managerOptions = () =>
     .map((u) => `<option value="${escapeHtml(u.userId)}">${escapeHtml(u.fullName)} (${escapeHtml(u.role)})</option>`)
     .join('');
 
-function askApproval(message) {
+let approvalHandler = (approval) => checkout(approval);
+
+function askApproval(message, handler = (approval) => checkout(approval)) {
+  approvalHandler = handler;
   $('approval-user').innerHTML = managerOptions();
   $('approval-message').textContent = message;
   $('approval-error').textContent = '';
@@ -385,7 +470,7 @@ function askApproval(message) {
 
 function submitApproval(event) {
   event.preventDefault();
-  checkout({ approverId: $('approval-user').value, pin: $('approval-pin').value, reason: $('approval-reason').value });
+  approvalHandler({ approverId: $('approval-user').value, pin: $('approval-pin').value, reason: $('approval-reason').value });
 }
 
 function showReceipt(receipt) {
@@ -411,6 +496,140 @@ function showReceipt(receipt) {
     )
     .join('');
   $('receipt').showModal();
+}
+
+/* ------------------------------------------------------------ manage the shop */
+
+/** "12.5" percent → 1250 basis points; blank → 0; anything else → null. */
+function parsePercentBp(text) {
+  if (String(text ?? '').trim() === '') return 0;
+  const match = /^\s*(\d{1,3})(?:\.(\d{1,2}))?\s*$/.exec(String(text));
+  return match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : null;
+}
+
+function wholeNumber(text, blank) {
+  if (String(text ?? '').trim() === '') return blank;
+  return /^\s*\d+\s*$/.test(String(text)) ? Number(text) : null;
+}
+
+async function openManage() {
+  const isAdmin = state.user?.role === 'admin';
+  for (const element of document.querySelectorAll('#manage-dialog [data-admin-only]')) element.hidden = !isAdmin;
+  $('manage-message').textContent = '';
+  $('manage-error').textContent = '';
+  fillStockProducts();
+  if (isAdmin) refreshBackupStatus();
+  $('manage-dialog').showModal();
+}
+
+function fillStockProducts() {
+  $('stock-product').innerHTML = state.products
+    .map((p) => `<option value="${escapeHtml(p.productId)}">${escapeHtml(p.name)} (${escapeHtml(p.sku)}, ${p.onHand} in stock)</option>`)
+    .join('');
+}
+
+async function manageAction(work, done) {
+  $('manage-message').textContent = '';
+  $('manage-error').textContent = '';
+  try {
+    const result = await work();
+    $("manage-message").textContent = await done(result);
+  } catch (error) {
+    $('manage-error').textContent = error.message;
+  }
+}
+
+function addStaff(event) {
+  event.preventDefault();
+  manageAction(
+    () =>
+      api('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({ fullName: $('staff-name').value, role: $('staff-role').value, pin: $('staff-pin').value }),
+      }),
+    (user) => {
+      $('staff-form').reset();
+      state.users = [];
+      return `${user.fullName} added as ${user.role}.`;
+    },
+  );
+}
+
+function addProduct(event) {
+  event.preventDefault();
+  const unitPrice = parseGhs($('product-price').value);
+  const costPrice = $('product-cost').value.trim() === '' ? 0 : parseGhs($('product-cost').value);
+  const taxRateBp = parsePercentBp($('product-vat').value);
+  const lowStockThreshold = wholeNumber($('product-low').value, 0);
+  if (unitPrice === null || costPrice === null) return ($('manage-error').textContent = 'Enter prices like 12 or 12.50');
+  if (taxRateBp === null) return ($('manage-error').textContent = 'Enter VAT like 0 or 12.5');
+  if (lowStockThreshold === null) return ($('manage-error').textContent = 'Low stock must be a whole number');
+  manageAction(
+    () =>
+      api('/api/products', {
+        method: 'POST',
+        body: JSON.stringify({ sku: $('product-sku').value, name: $('product-name').value, unitPrice, costPrice, taxRateBp, lowStockThreshold }),
+      }),
+    async (product) => {
+      $('product-form').reset();
+      await refreshProducts();
+      fillStockProducts();
+      return `${product.name} added. Receive stock for it below.`;
+    },
+  );
+}
+
+function receiveStock(event) {
+  event.preventDefault();
+  const quantity = wholeNumber($('stock-qty').value, null);
+  const unitCost = parseGhs($('stock-cost').value);
+  if (!quantity) return ($('manage-error').textContent = 'Quantity must be a whole number above 0');
+  if (unitCost === null) return ($('manage-error').textContent = 'Enter the unit cost like 12 or 12.50');
+  manageAction(
+    () =>
+      api('/api/stock/receive', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId: $('stock-product').value,
+          quantity,
+          unitCost,
+          supplierName: $('stock-supplier').value,
+          reference: $('stock-ref').value,
+        }),
+      }),
+    async (received) => {
+      $('stock-qty').value = '';
+      $('stock-ref').value = '';
+      await refreshProducts();
+      fillStockProducts();
+      return `Received. ${received.onHand} now in stock.`;
+    },
+  );
+}
+
+async function refreshBackupStatus() {
+  try {
+    const status = await api('/api/backup');
+    $('backup-status').textContent = !status.backupDir
+      ? 'No backup folder is set up for this till.'
+      : status.lastError
+        ? `Last backup FAILED: ${status.lastError}`
+        : status.lastBackupAt
+          ? `Last backup ${new Date(status.lastBackupAt).toLocaleString()} to ${status.backupDir}`
+          : `No backup yet. Backups go to ${status.backupDir}`;
+  } catch (error) {
+    $('backup-status').textContent = error.message;
+  }
+}
+
+function backupNow() {
+  manageAction(
+    () => api('/api/backup', { method: 'POST', body: '{}' }),
+    (result) => {
+      refreshBackupStatus();
+      return `Backed up to ${result.file}.`;
+    },
+  );
 }
 
 /* ------------------------------------------------------------ manager tools */
@@ -527,6 +746,14 @@ async function changeDiscountLimit() {
 /* -------------------------------------------------------------------- wiring */
 
 $('login-form').addEventListener('submit', login);
+$('pair-form').addEventListener('submit', pairTill);
+$('close-shift').addEventListener('click', closeShiftFlow);
+$('manage').addEventListener('click', openManage);
+$('manage-close').addEventListener('click', () => $('manage-dialog').close());
+$('staff-form').addEventListener('submit', addStaff);
+$('product-form').addEventListener('submit', addProduct);
+$('stock-form').addEventListener('submit', receiveStock);
+$('backup-now').addEventListener('click', backupNow);
 $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' }).finally(showLogin));
 $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());

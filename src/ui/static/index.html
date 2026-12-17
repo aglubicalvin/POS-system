@@ -26,17 +26,31 @@
     </form>
   </section>
 
+  <section id="pair-view" hidden>
+    <h1>Pair this till</h1>
+    <p>This PC is not yet a till of this shop. An admin pairs it once.</p>
+    <form id="pair-form">
+      <input id="pair-name" required maxlength="32" placeholder="Till name, e.g. TILL-2" aria-label="Till name" />
+      <select id="pair-admin" required aria-label="Admin"></select>
+      <input id="pair-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Admin PIN" required aria-label="Admin PIN" />
+      <button type="submit">Pair this till</button>
+      <p id="pair-error" role="alert"></p>
+    </form>
+  </section>
+
   <section id="till-view" hidden>
     <header>
       <h1>Till</h1>
       <span id="cashier-name"></span>
       <span id="shift-status"></span>
       <button id="open-shift">Open shift</button>
+      <button id="close-shift" hidden>Close shift</button>
       <button id="logout">Log out</button>
       <!-- Only buttons that work, shown only to roles the server lets use them. -->
       <button id="momo-pending">Unconfirmed MoMo</button>
       <button id="sales-report" hidden>Sales report</button>
       <button id="discount-limit" hidden>Discount limit</button>
+      <button id="manage" hidden>Manage</button>
     </header>
 
     <main>
@@ -70,6 +84,49 @@
         <button id="approval-submit" type="submit">Approve</button>
         <button id="approval-cancel" type="button">Cancel</button>
       </form>
+    </dialog>
+
+    <!-- Shop setup from the till: staff (admins), products and stock (managers and admins), backups (admins). -->
+    <dialog id="manage-dialog">
+      <h3>Manage the shop</h3>
+      <form id="staff-form" data-admin-only>
+        <h4>Add staff</h4>
+        <input id="staff-name" required maxlength="60" placeholder="Full name" aria-label="Full name" />
+        <select id="staff-role" aria-label="Role">
+          <option value="cashier">Cashier</option>
+          <option value="manager">Manager</option>
+          <option value="admin">Admin</option>
+        </select>
+        <input id="staff-pin" type="password" inputmode="numeric" autocomplete="new-password" required pattern="\d{4,8}" placeholder="PIN (4-8 digits)" aria-label="Their PIN" />
+        <button type="submit">Add staff</button>
+      </form>
+      <form id="product-form">
+        <h4>Add product</h4>
+        <input id="product-sku" required maxlength="40" placeholder="SKU / code" aria-label="SKU" />
+        <input id="product-name" required maxlength="80" placeholder="Name" aria-label="Product name" />
+        <input id="product-price" required inputmode="decimal" placeholder="Price GHS" aria-label="Price in GHS" />
+        <input id="product-cost" inputmode="decimal" placeholder="Cost GHS" aria-label="Cost in GHS" />
+        <input id="product-vat" inputmode="decimal" placeholder="VAT % (0)" aria-label="VAT percent" />
+        <input id="product-low" inputmode="numeric" placeholder="Low stock at" aria-label="Low stock threshold" />
+        <button type="submit">Add product</button>
+      </form>
+      <form id="stock-form">
+        <h4>Receive stock</h4>
+        <select id="stock-product" required aria-label="Product"></select>
+        <input id="stock-qty" required inputmode="numeric" placeholder="Quantity" aria-label="Quantity received" />
+        <input id="stock-cost" required inputmode="decimal" placeholder="Unit cost GHS" aria-label="Unit cost in GHS" />
+        <input id="stock-supplier" required maxlength="80" placeholder="Supplier" aria-label="Supplier" />
+        <input id="stock-ref" maxlength="64" placeholder="Invoice / reference" aria-label="Reference" />
+        <button type="submit">Receive</button>
+      </form>
+      <section id="backup-section" data-admin-only>
+        <h4>Backup</h4>
+        <p id="backup-status"></p>
+        <button id="backup-now" type="button">Back up now</button>
+      </section>
+      <p id="manage-message" role="status"></p>
+      <p id="manage-error" role="alert"></p>
+      <button id="manage-close" type="button">Close</button>
     </dialog>
 
     <!-- Sales report (managers and admins). MoMo not yet confirmed is never counted as received. -->

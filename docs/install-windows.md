@@ -1,0 +1,198 @@
+# Installing the till on a shop's Windows PCs
+
+One PC in the shop is the **till server**: it runs the till as a Windows
+service and keeps the database. The other tills are browsers on PCs on the same
+private network; they need nothing installed.
+
+Every command here is for an **administrator PowerShell** (Start, type
+PowerShell, right-click, *Run as administrator*) on the till server PC.
+
+## Before you start
+
+- Windows 10 or 11, plugged into the shop's **wired or private** network. Never
+  guest Wi-Fi or any network customers can join: PINs travel over plain HTTP
+  inside the shop.
+- A second disk or a USB drive for backups, with a drive letter (for example
+  `E:`). Not a mapped network drive: services cannot see those.
+- Power settings: the server PC must **never sleep** while plugged in
+  (Settings > System > Power). Set Windows Update **active hours** to the
+  shop's opening hours so it never restarts during trading.
+
+## Install
+
+1. Unpack or clone the till code to `C:\BusinessStore\pos` (not under
+   `C:\Users`: the service cannot read there).
+2. See what the installer will do, without changing anything:
+
+   ```powershell
+   cd C:\BusinessStore\pos
+   powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1 -WhatIf
+   ```
+
+3. Install. Add `-InstallNode` if Node.js 24 is not installed yet (it installs
+   the newest Node 24 with winget, not whatever "LTS" means that day):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1 -InstallNode
+   ```
+
+   The first time, it runs the till setup: answer the shop name, press Enter
+   for the database folder (it goes in `C:\ProgramData\BusinessStore\data`),
+   the till name, **y** if other tills will connect, the backup folder (for
+   example `E:\till-backups`), and the first admin's name and PIN.
+
+4. It prints the address for the other tills, for example
+   `http://192.168.1.20:8787`. On each other till PC, open that address and an
+   admin pairs it with their PIN.
+
+No `npm install` is needed: the till uses only what is built into Node.js.
+
+### What the installer sets up, and why
+
+| What | Choice | Why |
+| --- | --- | --- |
+| Service | **WinSW** v2.15.0, service `BusinessStoreTill` | A real Windows service: starts on boot with nobody logged in, restarts the till 10 s after a crash, rolls its logs by size. One small program, used by Jenkins on Windows for years. The installer downloads it from GitHub and refuses it unless its SHA-256 matches the one GitHub publishes for that release. Node itself cannot be a service (it does not answer Windows' service manager), so something must wrap it; NSSM is no longer maintained, and node-windows adds a dependency that wraps WinSW anyway. |
+| Runs | `node.exe scripts\till.ts` directly | No npm in between, so stopping the service stops the till and frees port 8787. |
+| Account | `NT SERVICE\BusinessStoreTill` | Its own least-privilege account, not SYSTEM: a server other PCs can reach should hold no more rights than it needs. It can change only the data folder and the backup folder. |
+| Privileges | Only `SeChangeNotifyPrivilege` (WinSW `requiredPrivileges`) | Windows strips every other privilege from the service's process, so it is never treated as elevated. |
+| Data | `C:\ProgramData\BusinessStore` | Outside the code folder, so updating the code never touches the data. Readable only by Administrators, SYSTEM and the service (it holds PIN hashes and sales). |
+| Firewall | One inbound rule, TCP 8787, **Private** profile, **local subnet** only, for `node.exe` | Other tills in the shop can connect; nothing from outside the shop's network can. Only added if setup was told other tills will connect. |
+| Logs | `C:\ProgramData\BusinessStore\logs` | 10 MB per file, 8 kept. A failed daily backup shows as `BACKUP FAILED` here and under Manage > Backup. |
+
+If the installer warns that the network is **Public**, other tills cannot
+connect until it is set to Private: Settings > Network & internet > (the
+network) > Private network. The installer does not change this for you.
+
+If it warns that a firewall rule **blocks** node.exe (someone once answered a
+Windows firewall prompt with "Cancel"), remove that rule in *Windows Defender
+Firewall with Advanced Security*: a block rule wins over the till's allow rule.
+
+## Stop and start
+
+```powershell
+Stop-Service BusinessStoreTill
+Start-Service BusinessStoreTill
+Get-Service BusinessStoreTill
+```
+
+Stopping lets a sale in progress finish (15 s), then ends the till. Even a
+power cut cannot leave half a sale: every sale is one database transaction,
+written with SQLite's write-ahead log and full sync.
+
+## Updating the till
+
+In this order. Database changes only go forward: once a newer version has
+opened the database, an older version may not be able to, so the backup in
+step 2 is the way back.
+
+```powershell
+Stop-Service BusinessStoreTill
+cd C:\BusinessStore\pos
+$env:TILL_CONFIG = 'C:\ProgramData\BusinessStore\till.config.json'
+npm run till:backup
+```
+
+Then replace the code in `C:\BusinessStore\pos` with the new version (keep the
+`service` folder), and:
+
+```powershell
+Start-Service BusinessStoreTill
+Get-Service BusinessStoreTill
+```
+
+Open the till and sell one item before the shop opens. If it will not start,
+see the logs, and to go back: stop the service, put the old code back, and
+restore the backup from step 2 (below).
+
+## Backup and restore
+
+Backups are daily, automatic, kept 30 days, in the folder given at setup; an
+admin can also press **Manage > Back up now**. To restore (see the README for
+what it checks):
+
+```powershell
+Stop-Service BusinessStoreTill
+cd C:\BusinessStore\pos
+$env:TILL_CONFIG = 'C:\ProgramData\BusinessStore\till.config.json'
+npm run till:restore
+Start-Service BusinessStoreTill
+```
+
+### Disaster recovery: a new server PC
+
+If the server PC is lost or replaced, restore the last backup onto the new PC
+**before** installing. With Node.js 24 installed and the code in
+`C:\BusinessStore\pos`, in an administrator PowerShell:
+
+```powershell
+cd C:\BusinessStore\pos
+$env:TILL_CONFIG = 'C:\ProgramData\BusinessStore\till.config.json'
+npm run till:restore
+```
+
+It asks four things:
+
+1. **Backup file:** the newest `till-<date>T<time>Z.sqlite` on the USB drive.
+   It checks the file before changing anything.
+2. **Folder for the till database:** type `C:\ProgramData\BusinessStore\data`.
+3. **Let other tills on the shop network connect to this PC?** **y** if the
+   shop has other till PCs (almost always), as at setup.
+4. **Daily backup folder:** the USB drive or second disk, for example
+   `E:\till-backups`.
+
+It writes `till.config.json` with those answers, this PC's till and the shop
+name from the backup. The answers can also be given up front:
+
+```powershell
+npm run till:restore -- --shop-network=yes --backup-dir=E:\till-backups
+```
+
+Then install. The installer sees the settings and does not run setup again;
+because the till is on the shop network, it adds the firewall rule:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1
+```
+
+If `till.config.json` lacks the shop network or backup setting (for example,
+a restore made before this was fixed), the installer asks for them, or takes
+`-ShopNetwork Yes` and `-BackupDir E:\till-backups` (`-BackupDir none` to have
+no backup folder), and writes them. Check with `-WhatIf` first: it shows the
+settings it would write and the firewall rule it would add.
+
+The other till PCs keep their pairing. If one asks to pair again, an admin
+pairs it. Sales made after the backup was taken are not in it.
+
+## Remove
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1 -Uninstall
+```
+
+Removes the service and the firewall rule. The data and backups stay.
+
+## Test on the shop's real PCs before opening
+
+These could not be tested on the development PC (no administrator rights there,
+and the brief allowed no lasting changes):
+
+- [ ] The installer, for real, on the server PC: service installed, running as
+      `NT SERVICE\BusinessStoreTill`, the till answers on port 8787.
+- [ ] `sc qprivs BusinessStoreTill` lists only `SeChangeNotifyPrivilege`.
+- [ ] Reboot the server PC: the till is back without anyone logging in.
+- [ ] End `node.exe` in Task Manager: the till is back within about 10 s.
+- [ ] From each other till PC: open the address, pair, log in, sell.
+- [ ] Three tills selling at the same moment on the real network; the last
+      unit of a product sells once.
+- [ ] A PC on guest Wi-Fi (if the shop has one) cannot open the till.
+- [ ] Back up now with the USB drive in; unplug it and check Manage > Backup
+      shows the failure; plug it back and back up again.
+- [ ] A restore drill on a spare PC from last night's backup, following
+      "Disaster recovery: a new server PC": the installer adds the firewall
+      rule, the other tills can reach it, and the next daily backup lands in
+      the backup folder.
+- [ ] Pull the plug on the server PC during a sale; after restart the sale is
+      either complete or not there, never half.
+- [ ] The PC does not sleep, and Windows Update does not restart it during
+      opening hours.
+- [ ] Node.js on the server PC reports v24 (`node -v`).
