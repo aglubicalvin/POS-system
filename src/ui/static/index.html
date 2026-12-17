@@ -56,7 +56,13 @@
     </header>
 
     <main>
-      <section id="catalog" aria-label="Products"></section>
+      <div id="products-panel">
+        <form id="product-search-form" autocomplete="off">
+          <input id="product-search" type="search" maxlength="64" placeholder="Scan a barcode, or type a name or SKU" aria-label="Scan or search products" />
+        </form>
+        <p id="scan-message" role="alert"></p>
+        <section id="catalog" aria-label="Products"></section>
+      </div>
 
       <aside id="cart" aria-label="Cart">
         <h2>Cart</h2>

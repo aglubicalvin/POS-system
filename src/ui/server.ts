@@ -212,6 +212,12 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
       // anything else is a fault: logged here, generic body out.
       const status = domainErrorStatus(error);
       if (status !== undefined) return respondJson(res, status, { error: (error as Error).message });
+      // Another connection held the write lock longer than the till waits: nothing
+      // was written (the transaction rolled back), and trying again will work.
+      if (isDatabaseBusy(error)) {
+        console.warn(`till: ${req.method} ${req.url}: database busy, answered 503`);
+        return respondJson(res, 503, { code: 'busy', retryable: true, error: 'the till is busy: try again in a moment' });
+      }
       console.error(`till: ${req.method} ${req.url} failed`, error);
       respondJson(res, 500, { error: 'internal error' });
     });
@@ -1648,6 +1654,16 @@ const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 
 class TooLargeError extends DomainError {
   override readonly status = 413;
+}
+
+/** SQLITE_BUSY (5) or SQLITE_LOCKED (6), including their extended codes. */
+function isDatabaseBusy(error: unknown): boolean {
+  const errcode = (error as { errcode?: unknown } | null)?.errcode;
+  return (
+    (error as { code?: unknown } | null)?.code === 'ERR_SQLITE_ERROR' &&
+    typeof errcode === 'number' &&
+    ((errcode & 0xff) === 5 || (errcode & 0xff) === 6)
+  );
 }
 
 async function readJson(req: IncomingMessage, maxBytes = BODY_MAX_BYTES): Promise<Record<string, unknown>> {

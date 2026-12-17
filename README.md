@@ -176,6 +176,12 @@ npm run till:restore
   confirmed (or not received) under "Unconfirmed MoMo", with a manager PIN and
   a reason; the sales report keeps it apart from money received. Credit and
   hire purchase are not taken at the till.
+- **Scanning:** the box above the products takes a barcode scanner (USB,
+  set to type the code then Enter) or a typed SKU: Enter adds the product,
+  +1 if it is already in the cart. Typing a name filters the products.
+- **A busy server:** if the database is briefly busy, the till tries the sale
+  again by itself (same sale, never twice); if it still cannot, it says so
+  and **Sell** again is safe.
 - **Cash given and change:** for a cash payment, type what the customer
   handed over; the till shows the change and prints it on the receipt.
 - **Receipts** print on each till's 80 mm receipt printer (network port 9100,

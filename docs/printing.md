@@ -17,6 +17,23 @@ audit log.
 The same printer prints refund receipts and, when a shift is closed, the
 shift's Z-report.
 
+## Recommended: a network (Ethernet) printer for each till
+
+Buy ESC/POS receipt printers with an **Ethernet port** and plug each one into
+the same shop network as the till server PC (the same switch or router). The
+server sends receipts straight to its address on port 9100, so:
+
+- it works the same for the server PC's own till and for the browser tills on
+  other PCs;
+- there is no Windows driver, printer sharing or user account in the way;
+- moving or replacing a till PC does not touch the printer.
+
+Give each printer a fixed address (step 1 below). Keep it on the shop's own
+wired or private network, like the till server, never on guest Wi-Fi.
+
+A USB printer still works (as a Windows printer, below), but it adds the
+driver, sharing and service-account questions this section avoids.
+
 ## Two ways to connect a printer
 
 | Printer | Use when | In `till.config.json` |
@@ -63,11 +80,28 @@ the till's own test (below).
 
 ## When the till runs as a Windows service
 
-The service runs as `NT SERVICE\BusinessStoreTill`, not as the person logged
-in. A printer installed "for this user only" may not be visible to it. Install
-the printer for all users (the normal way when you add it from Settings as an
-administrator), and test printing **with the service running**, not only with
-`npm run till` in a terminal.
+The service runs as its own account, `NT SERVICE\BusinessStoreTill`, not as
+the person logged in. This matters only for **Windows printers**; network
+printers need no Windows setup at all.
+
+Windows keeps some printers per user. A printer added by a user without
+administrator rights, a printer shared from another PC and connected in one
+user's session (`\\TILL-2\POS-80`), or a printer some drivers' installers add
+"for the current user" is visible **only to that user**. The service does not
+see it, and the till says `Windows printer "POS-80" did not print: printer not
+found or not shared with this PC`, even though Notepad prints fine for you.
+
+To avoid that:
+
+1. Install the printer as an **administrator**, for all users: Settings >
+   Bluetooth & devices > Printers & scanners > Add device, in an
+   administrator account (or with the maker's installer run as administrator).
+2. For a printer shared from another PC, add it for every user of the server
+   PC, from an administrator PowerShell:
+   `rundll32 printui.dll,PrintUIEntry /ga /n "\\TILL-2\POS-80"`, then restart
+   the print spooler (`Restart-Service Spooler`).
+3. Test printing **with the service running**, not only with `npm run till`
+   in a terminal: make a small sale on that till and check the receipt.
 
 ## Known limits
 

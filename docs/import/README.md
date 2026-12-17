@@ -69,5 +69,7 @@ it was imported and by whom. Every import is in the audit log.
   in **Manage** (one product at a time) for now.
 - Barcode and serial-tracked are kept on the till PC (they are not yet part of
   the data synced to the server).
-- The till does not yet scan barcodes at checkout or ask for serial numbers.
-  The flags are kept so these can follow.
+- Imported barcodes can be scanned at the till: a USB barcode scanner (set
+  to type the code and press Enter) scanning into the search box adds the
+  product. The till does not ask for serial numbers yet: the flag is kept so
+  that can follow.

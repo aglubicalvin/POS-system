@@ -366,6 +366,50 @@ async function refreshProducts() {
       </button>`;
     })
     .join('');
+  filterCatalog();
+}
+
+/* ------------------------------------------------- search and barcode scan */
+
+/** Show only the products whose name, SKU or barcode contains the text typed. */
+function filterCatalog() {
+  const text = $('product-search').value.trim().toLowerCase();
+  for (const card of document.querySelectorAll('#catalog .product')) {
+    const product = state.products.find((p) => p.productId === card.dataset.product);
+    const haystack = `${product?.name ?? ''} ${product?.sku ?? ''} ${product?.barcode ?? ''}`.toLowerCase();
+    card.hidden = text !== '' && !haystack.includes(text);
+  }
+}
+
+/**
+ * A barcode scanner types the code and presses Enter. Enter adds the product
+ * whose barcode, or SKU, is exactly what was typed: quantity 1, or +1 if it is
+ * already in the cart.
+ */
+function scanSubmit(event) {
+  event.preventDefault();
+  const code = $('product-search').value.trim();
+  if (!code) return;
+  const product =
+    state.products.find((p) => p.barcode && p.barcode === code) ??
+    state.products.find((p) => p.sku.toLowerCase() === code.toLowerCase());
+  if (!product) {
+    $('scan-message').textContent = /^\d+$/.test(code)
+      ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
+      : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`;
+    $('product-search').select();
+    return;
+  }
+  if (product.onHand <= 0) {
+    $('scan-message').textContent = `${product.name} is out of stock.`;
+    $('product-search').select();
+    return;
+  }
+  $('scan-message').textContent = '';
+  addToCart(product.productId);
+  $('product-search').value = '';
+  filterCatalog();
+  $('product-search').focus();
 }
 
 /* --------------------------------------------------------------------- cart */
@@ -558,6 +602,25 @@ function paymentPayload() {
 
 /* ----------------------------------------------------------------- checkout */
 
+/** Waits between tries when the server is busy (503, retryable): 3 tries in all. */
+const BUSY_RETRY_DELAYS_MS = [400, 1200];
+
+/**
+ * POST the checkout; when the server answers "busy, retryable", send the very
+ * same body (same checkout key) again after a short wait. The server either
+ * makes the sale once or returns the sale it already made.
+ */
+async function sendCheckout(body) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await api('/api/checkout', { method: 'POST', body: JSON.stringify(body) });
+    } catch (error) {
+      if (!(error.status === 503 && error.body?.retryable) || attempt >= BUSY_RETRY_DELAYS_MS.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
 async function checkout(approval) {
   if (state.checkoutInFlight) return;
   $('checkout-error').textContent = '';
@@ -573,7 +636,7 @@ async function checkout(approval) {
   state.checkoutInFlight = true;
   $('checkout').disabled = true;
   try {
-    const receipt = await api('/api/checkout', { method: 'POST', body: JSON.stringify(body) });
+    const receipt = await sendCheckout(body);
     state.checkoutKey = null;
     state.checkoutFingerprint = null;
     $('approval-dialog').close();
@@ -590,7 +653,10 @@ async function checkout(approval) {
       return;
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
-    $('checkout-error').textContent = error.message;
+    // The key is kept (same cart, same fingerprint), so Sell again cannot sell twice.
+    $('checkout-error').textContent = error.body?.retryable
+      ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
+      : error.message;
   } finally {
     state.checkoutInFlight = false;
     updateRemaining();
@@ -1161,6 +1227,11 @@ $('zreport-print').addEventListener('click', printZReport);
 $('zreport-close').addEventListener('click', () => $('zreport-dialog').close());
 $('last-z').addEventListener('click', () => showZReport(state.lastClosedShiftId).catch((error) => alert(error.message)));
 $('cash-limit-form').addEventListener('submit', saveCashLimit);
+$('product-search-form').addEventListener('submit', scanSubmit);
+$('product-search').addEventListener('input', () => {
+  $('scan-message').textContent = '';
+  filterCatalog();
+});
 $('import-preview').addEventListener('click', previewImport);
 $('import-run').addEventListener('click', () => sendImport(false));
 $('import-file').addEventListener('change', () => ($('import-run').disabled = true));

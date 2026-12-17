@@ -258,3 +258,27 @@ body {
   border-bottom: 1px solid #eef1f4;
   text-align: left;
 }
+
+#products-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+#product-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem 0.7rem;
+  font-size: 1rem;
+}
+
+#scan-message {
+  color: #a32121;
+  margin: 0;
+  min-height: 1.2em;
+}
+
+#catalog .product[hidden] {
+  display: none;
+}
