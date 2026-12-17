@@ -186,3 +186,34 @@ test('25. a busy server: the till retries the sale itself with the same key, the
   expect(new Set(keys).size).toBe(1);
   expect(count(till.db, "SELECT COUNT(*) AS n FROM sales WHERE kind = 'sale'")).toBe(2);
 });
+
+test('26. a barcode scanner (fast keys + Enter) adds the product, +1 if already in the cart; an unknown barcode is explained', async ({ page, till }) => {
+  const water = till.db.prepare("SELECT product_id FROM products WHERE sku = 'WATER-500'").get() as { product_id: string };
+  till.db.prepare('INSERT INTO product_details (product_id, barcode, serial_tracked) VALUES (?, ?, 0)').run(water.product_id, '6001234500017');
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const scan = async (code: string) => {
+    await page.focus('#product-search');
+    await page.keyboard.type(code, { delay: 5 });
+    await page.keyboard.press('Enter');
+  };
+  const line = page.locator('#cart-lines li', { hasText: 'Sachet Water 500ml' });
+
+  await scan('6001234500017');
+  await expect(line.locator('.qty')).toHaveText('1');
+  await expect(page.locator('#product-search')).toHaveValue('');
+  await scan('6001234500017');
+  await expect(line.locator('.qty')).toHaveText('2');
+
+  await scan('1234567890128');
+  await expect(page.locator('#scan-message')).toHaveText('No product has barcode 1234567890128. Check the number, or add the product in Manage.');
+  await expect(page.locator('#cart-lines li')).toHaveCount(1);
+
+  // A typed SKU and Enter works the same; typing filters the products shown.
+  await scan('SOAP-BAR');
+  await expect(page.locator('#cart-lines li', { hasText: 'Key Soap Bar' }).locator('.qty')).toHaveText('1');
+  await expect(page.locator('#scan-message')).toHaveText('');
+  await page.fill('#product-search', 'soap');
+  await expect(page.locator('#catalog .product:visible')).toHaveCount(1);
+  await page.fill('#product-search', '');
+  await expect(page.locator('#catalog .product:visible')).toHaveCount(3);
+});

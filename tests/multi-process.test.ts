@@ -73,12 +73,31 @@ describe('three till processes on one database file', () => {
   it('sells the last unit once and 60 others without loss', async () => {
     const lastOne = seeded.products.lastOne.product_id;
     const water = seeded.products.water.product_id;
-    const sell = (productId: string) => ({ lines: [{ productId, quantity: 1 }], paymentMethod: 'cash' });
+    let keys = 0;
+    const sell = (productId: string) => ({ checkoutKey: `race-key-${(keys += 1)}`, lines: [{ productId, quantity: 1 }], paymentMethod: 'cash' });
+    // Every answer seen, first tries and retries alike.
+    const seen: number[] = [];
+    // As the till does: a busy answer (503, retryable) is sent again with the SAME key.
+    async function checkout(till: TillClient, body: ReturnType<typeof sell>) {
+      for (let attempt = 0; ; attempt += 1) {
+        const reply = await till.call('POST', '/api/checkout', body);
+        seen.push(reply.status);
+        if (!(reply.status === 503 && reply.body.retryable) || attempt >= 5) return reply;
+        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+      }
+    }
 
-    const race = await Promise.all(tills.map((till) => till.call('POST', '/api/checkout', sell(lastOne))));
+    const race = await Promise.all(tills.map((till) => checkout(till, sell(lastOne))));
     expect(race.map((r) => r.status).sort()).toEqual([201, 400, 400]);
 
-    const burst = await Promise.all(Array.from({ length: 60 }, (_, i) => tills[i % 3]!.call('POST', '/api/checkout', sell(water))));
+    const burst = await Promise.all(Array.from({ length: 60 }, (_, i) => checkout(tills[i % 3]!, sell(water))));
+    if (process.env.TILL_RACE_REPORT) {
+      const tally: Record<number, number> = {};
+      for (const status of seen) tally[status] = (tally[status] ?? 0) + 1;
+      console.info(`TILL_RACE_REPORT ${JSON.stringify(tally)}`);
+    }
+    // Never a fault: only sold, refused, conflict or busy-retry answers.
+    expect(seen.filter((status) => ![201, 200, 400, 409, 503].includes(status))).toEqual([]);
     expect(burst.filter((r) => r.status !== 201).map((r) => `${r.status} ${JSON.stringify(r.body)}`)).toEqual([]);
 
     const db = openDb(dbPath);
