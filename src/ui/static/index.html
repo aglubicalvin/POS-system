@@ -128,6 +128,22 @@
         <input id="cash-limit" required inputmode="decimal" placeholder="GHS, e.g. 5.00" aria-label="Cash-up limit in GHS" />
         <button type="submit">Save limit</button>
       </form>
+      <section id="import-section" data-admin-only>
+        <h4>Import products or opening stock (CSV)</h4>
+        <p>Start from the templates in docs/import. Preview first: nothing is saved unless every row is good, and a file can only be imported once.</p>
+        <select id="import-kind" aria-label="What to import">
+          <option value="products">Products</option>
+          <option value="opening-stock">Opening stock</option>
+        </select>
+        <input id="import-file" type="file" accept=".csv,text/csv" aria-label="CSV file" />
+        <button id="import-preview" type="button">Preview</button>
+        <button id="import-run" type="button" disabled>Import</button>
+        <p id="import-summary" role="status"></p>
+        <table id="import-table" hidden>
+          <thead><tr><th>Line</th><th>SKU</th><th>Details</th><th>Problems</th></tr></thead>
+          <tbody id="import-rows"></tbody>
+        </table>
+      </section>
       <section id="backup-section" data-admin-only>
         <h4>Backup</h4>
         <p id="backup-status"></p>

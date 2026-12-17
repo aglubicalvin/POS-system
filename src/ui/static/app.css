@@ -207,3 +207,19 @@ body {
   border: 1px solid #d8dde3;
   border-radius: 8px;
 }
+
+.import-bad td {
+  color: #a32121;
+}
+
+#import-table {
+  font-size: 0.85rem;
+  border-collapse: collapse;
+}
+
+#import-table td,
+#import-table th {
+  padding: 0.2rem 0.4rem;
+  border-bottom: 1px solid #eef1f4;
+  text-align: left;
+}

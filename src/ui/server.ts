@@ -45,6 +45,7 @@ import {
   type RefundMethodInput,
 } from '../domain/sales.ts';
 import { listSaleItems } from '../domain/checkout.ts';
+import { importCsv, productDetails, type ImportKind } from '../domain/import.ts';
 import { paymentLabel } from '../print/print-service.ts';
 
 /** 
@@ -321,7 +322,10 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   }
 
   if (method === 'GET' && url === '/api/products') {
+    const details = productDetails(db);
     const products = listProducts(db).map((product) => ({
+      barcode: details.get(product.product_id)?.barcode ?? null,
+      serialTracked: details.get(product.product_id)?.serialTracked ?? false,
       productId: product.product_id,
       sku: product.sku,
       name: product.name,
@@ -928,6 +932,32 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       return handleDomainError(res, error);
     }
     return respondJson(res, 201, outcome);
+  }
+
+  // ---- Importing products and opening stock (admins) ----------------------
+  // A dry run previews every row; nothing is saved unless every row is good;
+  // the same file cannot be imported twice.
+
+  const importMatch = /^\/api\/import\/(products|opening-stock)$/.exec(url);
+  if (method === 'POST' && importMatch) {
+    if (!can(session.role, 'user.manage')) {
+      req.resume();
+      return respondJson(res, 403, { error: 'only an admin can import the shop\'s data' });
+    }
+    const body = await readJson(req, IMPORT_MAX_BYTES);
+    const csv = body.csv;
+    if (typeof csv !== 'string') return respondJson(res, 400, { error: 'csv must be the text of the file' });
+    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') return respondJson(res, 400, { error: 'dryRun must be true or false' });
+    const fileName = (optionalString(body, 'fileName') ?? 'import.csv').slice(0, 120);
+    const result = importCsv(db, {
+      kind: importMatch[1] as ImportKind,
+      csv,
+      dryRun: body.dryRun !== false,
+      fileName,
+      userId: session.userId,
+      deviceId: session.deviceId,
+    });
+    return respondJson(res, result.dryRun ? 200 : result.ok ? 201 : 422, result);
   }
 
   // ---- Z-report: the shift's cashier, or a manager/admin, once it is closed ----
@@ -1603,9 +1633,30 @@ function bearer(req: IncomingMessage): string | undefined {
   return header.slice(7).trim() || undefined;
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** Request bodies are small; an import file may be bigger, within reason. */
+const BODY_MAX_BYTES = 1024 * 1024;
+const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+
+class TooLargeError extends DomainError {
+  override readonly status = 413;
+}
+
+async function readJson(req: IncomingMessage, maxBytes = BODY_MAX_BYTES): Promise<Record<string, unknown>> {
+  const declared = Number(req.headers['content-length'] ?? 0);
+  if (declared > maxBytes) {
+    req.resume();
+    throw new TooLargeError(`the request is too large (at most ${Math.round(maxBytes / 1024 / 1024)} MB)`);
+  }
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > maxBytes) {
+      req.resume();
+      throw new TooLargeError(`the request is too large (at most ${Math.round(maxBytes / 1024 / 1024)} MB)`);
+    }
+    chunks.push(chunk as Buffer);
+  }
   if (chunks.length === 0) return {};
   let parsed: unknown;
   try {

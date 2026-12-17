@@ -922,6 +922,67 @@ async function changeDiscountLimit() {
   }
 }
 
+/* --------------------------------------------------------------- CSV import */
+
+/** The file chosen and previewed: Import sends exactly what was previewed. */
+const importState = { csv: null, fileName: null, kind: null };
+
+async function previewImport() {
+  const file = $('import-file').files[0];
+  $('import-run').disabled = true;
+  $('manage-error').textContent = '';
+  if (!file) {
+    $('manage-error').textContent = 'Choose a CSV file first.';
+    return;
+  }
+  const csv = await file.text();
+  Object.assign(importState, { csv, fileName: file.name, kind: $('import-kind').value });
+  await sendImport(true);
+}
+
+async function sendImport(dryRun) {
+  $('manage-error').textContent = '';
+  try {
+    const result = await api(`/api/import/${importState.kind}`, {
+      method: 'POST',
+      body: JSON.stringify({ csv: importState.csv, fileName: importState.fileName, dryRun }),
+    });
+    showImport(result);
+    $('import-run').disabled = !(dryRun && result.ok);
+    if (!dryRun) {
+      $('import-summary').textContent = `Imported ${result.summary.rows} row(s) from ${importState.fileName}.`;
+      await refreshProducts();
+      fillStockProducts();
+    }
+  } catch (error) {
+    if (error.body?.rows) showImport(error.body);
+    $('import-run').disabled = true;
+    $('manage-error').textContent = error.message;
+  }
+}
+
+function showImport(result) {
+  const { rows, summary } = result;
+  $('import-summary').textContent = result.ok
+    ? `${summary.rows} row(s) look good.${result.dryRun ? ' Press Import to save them.' : ''}`
+    : `${summary.errors} of ${summary.rows} row(s) have problems. Nothing was saved: fix the file and preview again.`;
+  const details = (r) =>
+    r.quantity !== undefined
+      ? `${escapeHtml(r.name ?? '')} &times; ${r.quantity ?? '?'}`
+      : `${escapeHtml(r.name ?? '')} ${r.price ? money(r.price) : ''}${r.vatBp ? ` +${r.vatBp / 100}% VAT` : ''}${r.serialTracked ? ' &middot; serial' : ''}${
+          r.barcode ? ` &middot; ${escapeHtml(r.barcode)}` : ''
+        }`;
+  $('import-rows').innerHTML = rows
+    .map(
+      (r) =>
+        `<tr class="${r.errors.length ? 'import-bad' : ''}"><td>${r.line}</td><td>${escapeHtml(r.sku)}</td><td>${details(r)}</td><td>${r.errors
+          .map(escapeHtml)
+          .join('<br />')}</td></tr>`,
+    )
+    .join('');
+  $('import-table').hidden = false;
+}
+
 /* ------------------------------------------------- find a sale, refund, void */
 
 const REFUND_LABELS = {
@@ -1093,6 +1154,10 @@ $('zreport-print').addEventListener('click', printZReport);
 $('zreport-close').addEventListener('click', () => $('zreport-dialog').close());
 $('last-z').addEventListener('click', () => showZReport(state.lastClosedShiftId).catch((error) => alert(error.message)));
 $('cash-limit-form').addEventListener('submit', saveCashLimit);
+$('import-preview').addEventListener('click', previewImport);
+$('import-run').addEventListener('click', () => sendImport(false));
+$('import-file').addEventListener('change', () => ($('import-run').disabled = true));
+$('import-kind').addEventListener('change', () => ($('import-run').disabled = true));
 $('sale-search-form').addEventListener('submit', searchSales);
 $('sale-results').addEventListener('click', (event) => {
   const button = event.target.closest('.sale-pick');

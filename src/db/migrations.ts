@@ -196,6 +196,33 @@ export const MIGRATIONS: readonly Migration[] = [
                )`);
     },
   },
+  {
+    // Getting the shop's data in. Device-only:
+    //  - product_details: barcode and whether the product is serial-tracked
+    //    (the shared products table has neither yet);
+    //  - imports: one row per imported file, by content hash, so the same file
+    //    cannot be imported twice.
+    version: '0009',
+    name: 'product_details_and_imports',
+    needed: (db) => tableSql(db, 'imports') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE product_details (
+                 product_id     TEXT PRIMARY KEY REFERENCES products(product_id),
+                 barcode        TEXT UNIQUE,
+                 serial_tracked INTEGER NOT NULL DEFAULT 0 CHECK (serial_tracked IN (0, 1))
+               )`);
+      db.exec(`CREATE TABLE imports (
+                 import_id    TEXT PRIMARY KEY,
+                 kind         TEXT NOT NULL CHECK (kind IN ('products', 'opening-stock')),
+                 content_hash TEXT NOT NULL,
+                 file_name    TEXT NOT NULL,
+                 row_count    INTEGER NOT NULL CHECK (row_count > 0),
+                 imported_by  TEXT NOT NULL REFERENCES users(user_id),
+                 imported_at  TEXT NOT NULL,
+                 UNIQUE (kind, content_hash)
+               )`);
+    },
+  },
 ];
 
 /**

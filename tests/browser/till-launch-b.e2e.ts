@@ -90,3 +90,26 @@ test('22. voiding a cart that was never sold needs no PIN and is logged', async 
   expect(count(till.db, "SELECT COUNT(*) AS n FROM sales")).toBe(0);
   expect(count(till.db, "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'cart.voided'")).toBe(1);
 });
+
+test('23. an admin previews the example products file, imports it, then the opening stock; a second import is refused', async ({ page, till }) => {
+  await login(page, till, 'Esi Admin', PIN.admin);
+  await page.click('#manage');
+  await page.setInputFiles('#import-file', 'docs/import/products-example.csv');
+  await page.click('#import-preview');
+  await expect(page.locator('#import-summary')).toHaveText('10 row(s) look good. Press Import to save them.');
+  await expect(page.locator('#import-rows tr')).toHaveCount(10);
+  expect(count(till.db, "SELECT COUNT(*) AS n FROM products WHERE sku = 'TV-LED-32'")).toBe(0);
+  await page.click('#import-run');
+  await expect(page.locator('#import-summary')).toHaveText('Imported 10 row(s) from products-example.csv.');
+
+  await page.selectOption('#import-kind', 'opening-stock');
+  await page.setInputFiles('#import-file', 'docs/import/opening-stock-example.csv');
+  await page.click('#import-preview');
+  await page.click('#import-run');
+  await expect(page.locator('#import-summary')).toHaveText('Imported 10 row(s) from opening-stock-example.csv.');
+  await page.click('#import-preview');
+  await expect(page.locator('#manage-error')).toContainText('this file was already imported');
+  await expect(page.locator('#import-run')).toBeDisabled();
+  await page.click('#manage-close');
+  await expect(page.locator('#catalog .product', { hasText: 'Standing fan 16 inch' })).toContainText('5 in stock');
+});

@@ -35,7 +35,7 @@ describe('CSV import', () => {
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ dryRun: true, ok: true, summary: { rows: 10, ok: 10, errors: 0 } });
     expect(preview.body.rows[2]).toMatchObject({ line: 4, sku: 'CABLE-2.5', name: 'Cable, 2.5mm twin and earth (per metre)', price: 850, vatBp: 1500, serialTracked: false, errors: [] });
-    expect(preview.body.rows[3]).toMatchObject({ sku: 'TV-32', price: 250_000, serialTracked: true, barcode: '8806090123456' });
+    expect(preview.body.rows[3]).toMatchObject({ sku: 'TV-LED-32', price: 250_000, serialTracked: true, barcode: '8806090123456' });
     expect(writes()).toEqual(before);
 
     const done = await importProducts(csv, false);
@@ -43,14 +43,14 @@ describe('CSV import', () => {
     expect(done.body).toMatchObject({ dryRun: false, ok: true, summary: { rows: 10, ok: 10, errors: 0 } });
     const tv = shop.db
       .prepare('SELECT p.unit_price, p.tax_rate_bp, p.cost_price, p.low_stock_threshold, d.barcode, d.serial_tracked FROM products p JOIN product_details d ON d.product_id = p.product_id WHERE p.sku = ?')
-      .get('TV-32');
+      .get('TV-LED-32');
     expect(tv).toEqual({ unit_price: 250_000, tax_rate_bp: 1_500, cost_price: 190_000, low_stock_threshold: 1, barcode: '8806090123456', serial_tracked: 1 });
     expect(count(shop.db, 'products')).toBe(before[0]! + 10);
     const audit = shop.db.prepare("SELECT actor_id, details FROM audit_log WHERE action = 'import.completed'").get() as { actor_id: string; details: string };
     expect(audit.actor_id).toBe(shop.admin.user_id);
     expect(JSON.parse(audit.details)).toMatchObject({ kind: 'products', rows: 10, fileName: 'products.csv' });
 
-    const listed = (await admin.call('GET', '/api/products')).body.find((p: any) => p.sku === 'TV-32');
+    const listed = (await admin.call('GET', '/api/products')).body.find((p: any) => p.sku === 'TV-LED-32');
     expect(listed).toMatchObject({ barcode: '8806090123456', serialTracked: true });
   });
 
@@ -122,7 +122,7 @@ describe('CSV import', () => {
     expect(preview.body).toMatchObject({ ok: true, summary: { rows: 10, ok: 10, errors: 0 } });
     const done = await importStock(example('opening-stock-example.csv'), false);
     expect(done.status).toBe(201);
-    const tv = (shop.db.prepare("SELECT product_id FROM products WHERE sku = 'TV-32'").get() as { product_id: string }).product_id;
+    const tv = (shop.db.prepare("SELECT product_id FROM products WHERE sku = 'TV-LED-32'").get() as { product_id: string }).product_id;
     expect(onHand(shop.db, tv)).toBe(4);
     expect(shop.db.prepare("SELECT reason_code FROM stock_movements WHERE product_id = ?").all(tv)).toEqual([{ reason_code: 'stocktake' }]);
     expect((await importStock(example('opening-stock-example.csv'), false)).status).toBe(409);
