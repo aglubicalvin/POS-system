@@ -89,7 +89,7 @@ test('28. the scan box has focus after login, after the receipt closes, after a 
   await expect(page.locator('#cashup-dialog')).toBeVisible();
   const field = page.locator('#cashup-dialog input:visible').first();
   await field.focus();
-  await page.evaluate(() => (document.querySelector('#catalog .product') as HTMLElement).click());
+  await page.locator('#catalog .product').first().dispatchEvent('click');
   await expect(field).toBeFocused();
   await expect(search).not.toBeFocused();
 });
