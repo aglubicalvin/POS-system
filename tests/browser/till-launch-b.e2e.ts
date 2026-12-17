@@ -113,3 +113,37 @@ test('23. an admin previews the example products file, imports it, then the open
   await page.click('#manage-close');
   await expect(page.locator('#catalog .product', { hasText: 'Standing fan 16 inch' })).toContainText('5 in stock');
 });
+
+test('24. a cart line keeps the product name readable and its buttons inside the cart, even for a long name', async ({ page, till }) => {
+  const { createProduct } = await import('../../src/domain/products.ts');
+  const { recordMovement } = await import('../../src/domain/stock.ts');
+  const long = createProduct(till.db, { deviceId: till.deviceId, sku: 'LONG-1', name: 'Rechargeable LED lantern with USB charging cable, 3 modes', unitPrice: 12_500 });
+  recordMovement(till.db, { deviceId: till.deviceId, productId: long.product_id, quantityDelta: 3, reasonCode: 'goods_received', userId: till.manager.user_id });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, 'Rechargeable LED lantern', 2);
+  await addToCart(page, 'Sachet Water 500ml');
+  const layout = await page.evaluate(() =>
+    [...document.querySelectorAll('#cart-lines li')].map((li) => {
+      const box = li.getBoundingClientRect();
+      const name = li.querySelector('.name')!;
+      return {
+        overflows: li.scrollWidth > li.clientWidth + 1,
+        buttonsInside: [...li.querySelectorAll('button')].every((b) => {
+          const r = b.getBoundingClientRect();
+          return r.left >= box.left - 1 && r.right <= box.right + 1;
+        }),
+        nameWidth: name.getBoundingClientRect().width,
+        lineWidth: box.width,
+        nameClipped: name.scrollWidth > name.clientWidth + 1,
+      };
+    }),
+  );
+  for (const line of layout) {
+    expect(line.overflows).toBe(false);
+    expect(line.buttonsInside).toBe(true);
+    expect(line.nameClipped).toBe(false);
+    // The name gets the full width of the line, not a sliver beside the buttons.
+    expect(line.nameWidth).toBeGreaterThan(line.lineWidth * 0.8);
+  }
+});
