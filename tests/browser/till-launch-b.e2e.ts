@@ -59,7 +59,7 @@ test('21. find a sale, reprint it as COPY, refund one item with a manager PIN, t
 
   await page.locator('#sale-items .refund-qty').first().fill('1');
   await page.click('#sale-refund');
-  await expect(page.locator('#refund-method option')).toHaveCount(1);
+  await expect(page.locator('#refund-payouts .refund-payout')).toHaveCount(1);
   await selectByText(page, '#refund-manager', 'Kofi Manager');
   await page.fill('#refund-pin', '0000');
   await page.fill('#refund-reason', 'leaking sachet');
