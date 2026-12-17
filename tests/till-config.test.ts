@@ -16,3 +16,32 @@ describe('till.config.json paths', () => {
     expect(config.backupDir).toBe(join(dir, 'backups'));
   });
 });
+
+describe('till.config.json receipt printers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'till-config-printers-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const load = (printers: unknown) => {
+    writeFileSync(join(dir, 'till.config.json'), JSON.stringify({ printers }));
+    return loadTillConfig({ TILL_CONFIG: join(dir, 'till.config.json') }, dir);
+  };
+
+  it('reads a network printer and a Windows printer per till; port 9100 by default', () => {
+    const config = load({ 'TILL-1': { type: 'network', host: '192.168.1.50' }, 'TILL-2': { type: 'windows', name: 'POS-80' } });
+    expect(config.printers).toEqual({
+      'TILL-1': { type: 'network', host: '192.168.1.50', port: 9100 },
+      'TILL-2': { type: 'windows', name: 'POS-80' },
+    });
+  });
+
+  it('no printers is fine (receipts on screen only)', () => {
+    expect(load(undefined).printers).toEqual({});
+  });
+
+  it('refuses a printer it cannot use, naming the till', () => {
+    expect(() => load({ 'TILL-1': { type: 'usb', path: 'COM3' } })).toThrow(/printers\["TILL-1"\].*"network".*"windows"/);
+    expect(() => load({ 'TILL-1': { type: 'network', host: '' } })).toThrow(/printers\["TILL-1"\]\.host/);
+    expect(() => load({ 'TILL-1': { type: 'network', host: '10.0.0.9', port: 99999 } })).toThrow(/printers\["TILL-1"\]\.port/);
+    expect(() => load({ 'TILL-1': { type: 'windows' } })).toThrow(/printers\["TILL-1"\]\.name/);
+    expect(() => load(['TILL-1'])).toThrow(/printers must be an object/);
+  });
+});

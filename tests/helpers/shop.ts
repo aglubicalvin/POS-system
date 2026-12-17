@@ -8,6 +8,8 @@ import { pairDevice } from '../../src/domain/pairing.ts';
 import { createProduct, type ProductRow } from '../../src/domain/products.ts';
 import { createUser, type UserRow } from '../../src/domain/users.ts';
 import { BackupService } from '../../src/ops/backup.ts';
+import type { PrinterConfig } from '../../src/print/printers.ts';
+import { PrintService } from '../../src/print/print-service.ts';
 import { startTillUi, type TillUiHandle, type TillUiOptions } from '../../src/ui/server.ts';
 
 /**
@@ -69,13 +71,26 @@ export function seedShopDb(dbPath: string): Omit<Shop, 'server' | 'base' | 'clos
   return { db, admin, manager, tills, products };
 }
 
-export async function startShop(options: Partial<TillUiOptions> = {}, extras: { backupDir?: string } = {}): Promise<Shop> {
+export interface ShopExtras {
+  backupDir?: string;
+  shopName?: string;
+  /** Receipt printers by till name or device id. */
+  printers?: (tills: ShopTill[]) => Record<string, PrinterConfig>;
+}
+
+export async function startShop(options: Partial<TillUiOptions> = {}, extras: ShopExtras = {}): Promise<Shop> {
   const dir = mkdtempSync(join(tmpdir(), 'till-shop-'));
   const dbPath = join(dir, 'shop.sqlite');
   const seeded = seedShopDb(dbPath);
   const backups = extras.backupDir ? { backups: new BackupService(seeded.db, { dir: extras.backupDir, keepDays: 30 }) } : {};
+  const printing = {
+    printing: new PrintService(seeded.db, {
+      shopName: extras.shopName ?? 'Test Shop',
+      printers: extras.printers ? extras.printers(seeded.tills) : {},
+    }),
+  };
   // Nothing is trusted for being local: every till identifies itself.
-  const server = await startTillUi(seeded.db, { port: 0, loopbackAddresses: [], ...backups, ...options });
+  const server = await startTillUi(seeded.db, { port: 0, loopbackAddresses: [], ...backups, ...printing, ...options });
   return {
     ...seeded,
     dir,
