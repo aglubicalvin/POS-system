@@ -43,3 +43,51 @@ test('27. voiding a sale paid cash + card gives each part back its own way', asy
   await expect(page.locator('#sale-message')).toContainText('give back GHS 3.00 (GHS 1.00 Cash from the drawer, GHS 2.00 Back to the card)');
   expect(count(till.db, "SELECT COUNT(*) AS n FROM payments WHERE provider_ref = 'RF-E2E-27' AND amount = 200 AND status = 'confirmed'")).toBe(1);
 });
+
+test('28. the scan box has focus after login, after the receipt closes, after a cart void and after a click-add, never while a dialog is open', async ({ page, till }) => {
+  const water = till.db.prepare("SELECT product_id FROM products WHERE sku = 'WATER-500'").get() as { product_id: string };
+  till.db.prepare('INSERT INTO product_details (product_id, barcode, serial_tracked) VALUES (?, ?, 0)').run(water.product_id, '6001234500017');
+  const search = page.locator('#product-search');
+  const line = page.locator('#cart-lines li', { hasText: 'Sachet Water 500ml' });
+  // A scanner types fast and presses Enter, with no click first.
+  const scan = async () => {
+    await page.keyboard.type('6001234500017', { delay: 5 });
+    await page.keyboard.press('Enter');
+  };
+
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await openShift(page, '20.00');
+  await expect(search).toBeFocused();
+  await scan();
+  await expect(line.locator('.qty')).toHaveText('1');
+
+  // After a click-add the next scan still lands in the box.
+  await addToCart(page, 'Sachet Water 500ml');
+  await expect(search).toBeFocused();
+  await scan();
+  await expect(line.locator('.qty')).toHaveText('3');
+
+  // After the receipt closes.
+  await page.click('#checkout');
+  await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
+  await page.click('#receipt-close');
+  await expect(search).toBeFocused();
+  await scan();
+  await expect(line.locator('.qty')).toHaveText('1');
+
+  // After a cart void.
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.click('#void-cart');
+  await expect(line).toHaveCount(0);
+  await expect(search).toBeFocused();
+
+  // Never while a dialog is open: with the cash-up open, an add (which would
+  // normally refocus) leaves focus where the cashier is typing.
+  await page.click('#close-shift');
+  await expect(page.locator('#cashup-dialog')).toBeVisible();
+  const field = page.locator('#cashup-dialog input:visible').first();
+  await field.focus();
+  await page.evaluate(() => (document.querySelector('#catalog .product') as HTMLElement).click());
+  await expect(field).toBeFocused();
+  await expect(search).not.toBeFocused();
+});
