@@ -150,7 +150,15 @@ export class BackupService {
       this.lastError = null;
       return { file: name, at: at.toISOString(), bytes: statSync(finalPath).size, removed };
     } catch (error) {
-      for (const leftover of [partial, `${partial}-wal`, `${partial}-shm`, `${partial}-journal`]) rmSync(leftover, { force: true });
+      for (const leftover of [partial, `${partial}-wal`, `${partial}-shm`, `${partial}-journal`]) {
+        // Best effort: when the folder itself is unusable (ENOTDIR, a drive gone),
+        // there is nothing to clean, and the reason below matters more.
+        try {
+          rmSync(leftover, { force: true });
+        } catch {
+          // ignore
+        }
+      }
       this.lastError = (error as Error).message;
       throw error instanceof BackupError ? error : new BackupError(`backup to the backup folder failed: ${(error as Error).message}`);
     }
