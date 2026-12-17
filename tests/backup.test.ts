@@ -255,6 +255,22 @@ describe('Back up now, in the till', () => {
   });
 });
 
+describe('npm run till:backup', () => {
+  it('backs up a stopped till to the configured folder', async () => {
+    const pc = freshDir('till-update-');
+    const db = openDb(join(pc, 'till.sqlite'));
+    db.close();
+    writeFileSync(join(pc, 'till.config.json'), JSON.stringify({ db: 'till.sqlite', backupDir: 'usb', backupKeepDays: 30 }));
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/till-backup.ts', import.meta.url))], {
+      cwd: tmpdir(),
+      encoding: 'utf8',
+      env: { ...process.env, TILL_CONFIG: join(pc, 'till.config.json'), TILL_DB: '', TILL_BACKUP_DIR: '' },
+    });
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(backupFiles(join(pc, 'usb'))).toHaveLength(1);
+  });
+});
+
 describe('npm run till:restore', () => {
   async function shopBackup() {
     const backupDir = join(freshDir(), 'usb');

@@ -18,7 +18,9 @@ const TILL_SCRIPT = fileURLToPath(new URL('../scripts/till.ts', import.meta.url)
 function startProcess(dbPath: string, deviceId: string): Promise<{ child: ChildProcess; base: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [TILL_SCRIPT], {
-      env: { ...process.env, TILL_DB: dbPath, TILL_DEVICE_ID: deviceId, TILL_PORT: '0', TILL_HOST: '127.0.0.1', TILL_BACKUP_DIR: '' },
+      env: { ...process.env, TILL_DB: dbPath, TILL_DEVICE_ID: deviceId, TILL_PORT: '0', TILL_HOST: '127.0.0.1', TILL_BACKUP_DIR: '',
+        // Never a developer's own till.config.json.
+        TILL_CONFIG: join(dbPath, '..', 'no-such-till.config.json') },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';

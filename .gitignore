@@ -25,3 +25,6 @@ playwright-report/
 # Till settings written by npm run till:setup (machine-specific)
 till.config.json
 till.config.json.tmp
+
+# WinSW service wrapper downloaded by scripts/windows/install-till.ps1
+service/

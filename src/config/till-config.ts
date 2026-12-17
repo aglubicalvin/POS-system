@@ -63,7 +63,12 @@ export function loadTillConfig(env: Env = process.env, cwd = process.cwd()): Til
     ...(file.shopName ? { shopName: file.shopName } : {}),
     host: set(env.TILL_HOST) ?? file.host ?? DEFAULTS.host,
     port: Number(port),
-    backupDir: env.TILL_BACKUP_DIR !== undefined ? set(env.TILL_BACKUP_DIR) ?? null : (file.backupDir ?? null),
+    backupDir:
+      set(env.TILL_BACKUP_DIR) !== undefined
+        ? resolve(cwd, set(env.TILL_BACKUP_DIR)!)
+        : typeof file.backupDir === 'string' && file.backupDir
+          ? resolve(base, file.backupDir)
+          : null,
     backupKeepDays: Number(keep),
   };
   const db = set(env.TILL_DB) ? resolve(cwd, set(env.TILL_DB)!) : fileDb;

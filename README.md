@@ -86,6 +86,9 @@ PIN (not shown while typed). It refuses to run if the till is already set up
 or the database already holds a shop. It writes `till.config.json` and prints
 this till's `TILL_DEVICE_ID`.
 
+**In a shop:** install the till server on Windows as a service, with the
+firewall rule and backups, using [docs/install-windows.md](docs/install-windows.md).
+
 **Every day:**
 
 ```
