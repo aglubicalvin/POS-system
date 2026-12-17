@@ -58,3 +58,9 @@ describe('scripts/windows/install-till.ps1', () => {
     expect(text).not.toMatch(/-Profile (Any|Public|Domain)/);
   });
 });
+
+describe('scripts/windows/install-till.ps1 service privileges (review 6384130658)', () => {
+  it('keeps only SeChangeNotifyPrivilege, so the service is never elevated', () => {
+    expect(text).toMatch(/<requiredPrivileges>\s*<privilege>SeChangeNotifyPrivilege<\/privilege>\s*<\/requiredPrivileges>/);
+  });
+});
