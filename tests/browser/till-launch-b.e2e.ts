@@ -42,6 +42,8 @@ test('21. find a sale, reprint it as COPY, refund one item with a manager PIN, t
   await openShift(page, '20.00');
   await addToCart(page, 'Sachet Water 500ml', 3);
   await page.click('#checkout');
+  // The dialog opens before the number is filled in: wait for it.
+  await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
   const receipt = (await page.locator('#receipt-number').textContent())!.replace('Receipt ', '');
   await page.click('#receipt-close');
   const stock = onHand(till, 'WATER-500');

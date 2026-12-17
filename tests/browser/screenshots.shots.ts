@@ -28,6 +28,8 @@ test('screenshots of launch run B', async ({ page, till }) => {
   await till.printer.start(port);
   await page.click('#receipt-print-retry');
   await expect(page.locator('#receipt-print-status')).toHaveText('Receipt printed.');
+  // The dialog opens before the number is filled in: wait for it.
+  await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
   const receipt = (await page.locator('#receipt-number').textContent())!.replace('Receipt ', '');
   await page.click('#receipt-close');
 
