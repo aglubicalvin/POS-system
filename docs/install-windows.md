@@ -160,6 +160,32 @@ a restore made before this was fixed), the installer asks for them, or takes
 no backup folder), and writes them. Check with `-WhatIf` first: it shows the
 settings it would write and the firewall rule it would add.
 
+**A config left by an older restore.** A restore made before restore asked
+these questions wrote `"host": "127.0.0.1"` and no `backupDir`. The installer
+sees a host and does not ask about the shop network, so that till would only
+answer on this PC and the other tills could not reach it. Check the file:
+
+```powershell
+Get-Content C:\ProgramData\BusinessStore\till.config.json
+```
+
+If it shows `"host": "127.0.0.1"` and the shop has other till PCs, or
+`"backupDir": null`, run the installer with both settings given (check with
+`-WhatIf` first, then run it again without `-WhatIf`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1 -ShopNetwork Yes -BackupDir E:\till-backups -WhatIf
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1 -ShopNetwork Yes -BackupDir E:\till-backups
+```
+
+It writes `"host": "0.0.0.0"` and the backup folder into `till.config.json`
+and adds the Private-network firewall rule for port 8787. The installer stops
+the till service first and starts it again at the end, so the till comes back
+with the new settings.
+
 The other till PCs keep their pairing. If one asks to pair again, an admin
 pairs it. Sales made after the backup was taken are not in it.
 
