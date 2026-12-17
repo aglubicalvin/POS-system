@@ -23,11 +23,12 @@ import {
   verifyMobileMoneyPayment,
   type MomoProvider,
 } from '../domain/momo.ts';
-import { listProducts, type ProductRow } from '../domain/products.ts';
+import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
+import { createSupplier, receiveGoods } from '../domain/inventory.ts';
 import { closeShift, expectedCash, openShift, openShiftForDevice, VARIANCE_APPROVAL_THRESHOLD } from '../domain/shifts.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
 import { can, type Role } from '../domain/permissions.ts';
-import { getUser, verifyPin } from '../domain/users.ts';
+import { createUser, getUser, verifyPin } from '../domain/users.ts';
 
 /** 
  * The first slice of the Till UI: a cashier-facing web app over the REAL domain 
@@ -50,7 +51,10 @@ import { getUser, verifyPin } from '../domain/users.ts';
  *   POST /api/shift            — open a shift for the logged-in user 
  *   POST /api/shift/close      — cash-up: counted cash vs expected; a variance
  *                                over the threshold needs a manager PIN
+ *   POST /api/users            — admins: add a cashier, manager or admin with a PIN (audited)
+ *   POST /api/products         — managers/admins: add a product (audited)
  *   POST /api/products/:id     — edit a product (managers/admins only; audited)
+ *   POST /api/stock/receive    — managers/admins: record a delivery (audited)
  *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
  *                                and cashier filters; received vs unconfirmed money
  *   POST /api/quote            — price a cart without saving; lists approvals needed
@@ -399,6 +403,116 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       if (error.message?.includes('unitPrice') || error.message?.includes('costPrice') || error.message?.includes('taxRateBp') || error.message?.includes('lowStockThreshold') || error.message?.includes('sku')) return respondJson(res, 400, { error: error.message });
       throw error;
     }
+  }
+
+  // ---- Shop setup from inside the till ----------------------------------
+
+  if (method === 'POST' && url === '/api/users') {
+    if (!can(session.role, 'user.manage')) return respondJson(res, 403, { error: 'only an admin can add staff' });
+    const body = await readJson(req);
+    const fullName = (optionalString(body, 'fullName') ?? '').trim();
+    const role = optionalString(body, 'role');
+    const pin = optionalString(body, 'pin') ?? '';
+    if (!fullName || fullName.length > 60) return respondJson(res, 400, { error: 'fullName is required (at most 60 characters)' });
+    if (role !== 'cashier' && role !== 'manager' && role !== 'admin') {
+      return respondJson(res, 400, { error: 'role must be cashier, manager or admin' });
+    }
+    if (!/^\d{4,8}$/.test(pin)) return respondJson(res, 400, { error: 'the PIN must be 4 to 8 digits' });
+    const user = transaction(db, () => {
+      // Shop-wide: staff can log in at any of the shop's tills.
+      const created = createUser(db, { fullName, role, pin, emittedByDevice: session.deviceId });
+      appendAudit(db, {
+        deviceId: session.deviceId,
+        actorId: session.userId,
+        action: 'user.created',
+        entityType: 'user',
+        entityId: created.user_id,
+        details: { fullName, role },
+      });
+      return created;
+    });
+    return respondJson(res, 201, { userId: user.user_id, fullName: user.full_name, role: user.role });
+  }
+
+  if (method === 'POST' && url === '/api/products') {
+    if (!can(session.role, 'price.override')) return respondJson(res, 403, { error: 'only a manager or admin can add products' });
+    const body = await readJson(req);
+    const sku = (optionalString(body, 'sku') ?? '').trim();
+    const name = (optionalString(body, 'name') ?? '').trim();
+    if (!sku || sku.length > 40) return respondJson(res, 400, { error: 'sku is required (at most 40 characters)' });
+    if (!name || name.length > 80) return respondJson(res, 400, { error: 'name is required (at most 80 characters)' });
+    if (getProductBySku(db, sku)) return respondJson(res, 409, { error: `a product with SKU ${sku} already exists` });
+    const unitPrice = optionalNumber(body, 'unitPrice');
+    if (unitPrice === undefined) return respondJson(res, 400, { error: 'unitPrice is required (pesewas)' });
+    const costPrice = optionalNumber(body, 'costPrice');
+    const taxRateBp = optionalNumber(body, 'taxRateBp');
+    const lowStockThreshold = optionalNumber(body, 'lowStockThreshold');
+    if (lowStockThreshold !== undefined && (!Number.isInteger(lowStockThreshold) || lowStockThreshold < 0)) {
+      return respondJson(res, 400, { error: 'lowStockThreshold must be a non-negative whole number' });
+    }
+    const product = transaction(db, () => {
+      const created = createProduct(db, {
+        deviceId: session.deviceId,
+        sku,
+        name,
+        unitPrice,
+        ...(costPrice === undefined ? {} : { costPrice }),
+        ...(taxRateBp === undefined ? {} : { taxRateBp }),
+        ...(lowStockThreshold === undefined ? {} : { lowStockThreshold }),
+      });
+      appendAudit(db, {
+        deviceId: session.deviceId,
+        actorId: session.userId,
+        action: 'product.created',
+        entityType: 'product',
+        entityId: created.product_id,
+        details: { sku, name, unitPrice, costPrice: created.cost_price, taxRateBp: created.tax_rate_bp },
+      });
+      return created;
+    });
+    return respondJson(res, 201, {
+      productId: product.product_id,
+      sku: product.sku,
+      name: product.name,
+      unitPrice: product.unit_price,
+      costPrice: product.cost_price,
+      taxRateBp: product.tax_rate_bp,
+      lowStockThreshold: product.low_stock_threshold,
+    });
+  }
+
+  if (method === 'POST' && url === '/api/stock/receive') {
+    // Receiving changes what the shop holds and what it is worth: managers and admins.
+    if (!can(session.role, 'stock.adjust')) return respondJson(res, 403, { error: 'only a manager or admin can receive stock' });
+    const body = await readJson(req);
+    const productId = optionalString(body, 'productId') ?? '';
+    const quantity = optionalNumber(body, 'quantity');
+    const unitCost = optionalNumber(body, 'unitCost');
+    const supplierName = (optionalString(body, 'supplierName') ?? '').trim();
+    const reference = (optionalString(body, 'reference') ?? '').trim();
+    if (!productId) return respondJson(res, 400, { error: 'productId is required' });
+    if (quantity === undefined || !Number.isInteger(quantity) || quantity <= 0) {
+      return respondJson(res, 400, { error: 'quantity must be a whole number above 0' });
+    }
+    if (unitCost === undefined || !Number.isInteger(unitCost) || unitCost < 0) {
+      return respondJson(res, 400, { error: 'unitCost must be a non-negative whole number of pesewas' });
+    }
+    if (!supplierName || supplierName.length > 80) return respondJson(res, 400, { error: 'supplierName is required (at most 80 characters)' });
+    if (reference.length > 64) return respondJson(res, 400, { error: 'reference is at most 64 characters' });
+    const received = transaction(db, () => {
+      const supplier =
+        get<{ supplier_id: string }>(db, 'SELECT supplier_id FROM suppliers WHERE lower(name) = lower(?) AND is_active = 1', supplierName) ??
+        createSupplier(db, { deviceId: session.deviceId, name: supplierName });
+      return receiveGoods(db, {
+        deviceId: session.deviceId,
+        supplierId: supplier.supplier_id,
+        receivedBy: session.userId,
+        reference: reference || `TILL-${new Date().toISOString().slice(0, 10)}`,
+        lines: [{ productId, quantity, unitCost }],
+      });
+    });
+    const onHandNow = get<{ quantity: number }>(db, 'SELECT quantity FROM stock_on_hand WHERE product_id = ?', productId)?.quantity ?? 0;
+    return respondJson(res, 201, { grnId: received.grnId, productId, onHand: onHandNow });
   }
 
   // ---- Till settings ---------------------------------------------------

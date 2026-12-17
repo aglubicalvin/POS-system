@@ -1,28 +1,46 @@
 /**
- * Run the Till UI against a local SQLite database:
+ * Run the till server:
  *
- *   TILL_DB=./till.db TILL_DEVICE_ID=<registered-device-uuid> npm run till
+ *   npm run till
  *
- * The device must be registered with the server first (its token lives beside
- * the database); the UI binds to 127.0.0.1 so only the till itself serves it —
- * put a reverse proxy with TLS in front for anything beyond a pilot.
+ * It reads till.config.json (written by `npm run till:setup`; another file
+ * with TILL_CONFIG). Any of TILL_DB, TILL_DEVICE_ID, TILL_HOST, TILL_PORT and
+ * TILL_BACKUP_DIR, when set, override the file. With host 127.0.0.1 only this
+ * PC can use it; with 0.0.0.0 the shop's other tills can too, once an admin
+ * pairs each of them.
  */
+import { configPath, loadTillConfig, TillConfigError, type TillConfig } from '../src/config/till-config.ts';
 import { openDb } from '../src/db/db.ts';
 import { startTillUi } from '../src/ui/server.ts';
 
-const dbPath = process.env.TILL_DB;
-if (!dbPath) {
-  console.error('Set TILL_DB to the SQLite file for this till (it is created if missing).');
+let config: TillConfig;
+try {
+  config = loadTillConfig();
+} catch (error) {
+  if (error instanceof TillConfigError) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  throw error;
+}
+if (!config.db) {
+  console.error(`No till database configured. Run "npm run till:setup" first (it writes ${configPath()}), or set TILL_DB.`);
   process.exit(1);
 }
 
-const db = openDb(dbPath);
-const host = process.env.TILL_HOST || '127.0.0.1';
+const db = openDb(config.db);
 const till = await startTillUi(db, {
-  host,
-  port: Number(process.env.TILL_PORT ?? 8787),
-  deviceId: process.env.TILL_DEVICE_ID,
+  host: config.host,
+  port: config.port,
+  ...(config.deviceId ? { deviceId: config.deviceId } : {}),
 });
 
-console.log(`Till UI on http://${host}:${till.port} (device ${process.env.TILL_DEVICE_ID ?? 'none on this PC: pair a till'})`);
-process.on('SIGINT', () => void till.close().then(() => process.exit(0)));
+console.log(
+  `Till UI on http://${config.host}:${till.port} (${config.shopName ?? 'shop'}; this PC's till ${config.deviceId ?? 'none: pair it'})`,
+);
+const stop = () => void till.close().then(() => {
+  db.close();
+  process.exit(0);
+});
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

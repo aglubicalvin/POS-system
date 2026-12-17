@@ -175,6 +175,7 @@ function renderManagementButtons() {
   const role = state.user?.role;
   $('sales-report').hidden = !(role === 'manager' || role === 'admin');
   $('discount-limit').hidden = !(role === 'manager' || role === 'admin');
+  $('manage').hidden = !(role === 'manager' || role === 'admin');
   $('momo-pending').hidden = false;
 }
 
@@ -497,6 +498,140 @@ function showReceipt(receipt) {
   $('receipt').showModal();
 }
 
+/* ------------------------------------------------------------ manage the shop */
+
+/** "12.5" percent → 1250 basis points; blank → 0; anything else → null. */
+function parsePercentBp(text) {
+  if (String(text ?? '').trim() === '') return 0;
+  const match = /^\s*(\d{1,3})(?:\.(\d{1,2}))?\s*$/.exec(String(text));
+  return match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : null;
+}
+
+function wholeNumber(text, blank) {
+  if (String(text ?? '').trim() === '') return blank;
+  return /^\s*\d+\s*$/.test(String(text)) ? Number(text) : null;
+}
+
+async function openManage() {
+  const isAdmin = state.user?.role === 'admin';
+  for (const element of document.querySelectorAll('#manage-dialog [data-admin-only]')) element.hidden = !isAdmin;
+  $('manage-message').textContent = '';
+  $('manage-error').textContent = '';
+  fillStockProducts();
+  if (isAdmin) refreshBackupStatus();
+  $('manage-dialog').showModal();
+}
+
+function fillStockProducts() {
+  $('stock-product').innerHTML = state.products
+    .map((p) => `<option value="${escapeHtml(p.productId)}">${escapeHtml(p.name)} (${escapeHtml(p.sku)}, ${p.onHand} in stock)</option>`)
+    .join('');
+}
+
+async function manageAction(work, done) {
+  $('manage-message').textContent = '';
+  $('manage-error').textContent = '';
+  try {
+    const result = await work();
+    $("manage-message").textContent = await done(result);
+  } catch (error) {
+    $('manage-error').textContent = error.message;
+  }
+}
+
+function addStaff(event) {
+  event.preventDefault();
+  manageAction(
+    () =>
+      api('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({ fullName: $('staff-name').value, role: $('staff-role').value, pin: $('staff-pin').value }),
+      }),
+    (user) => {
+      $('staff-form').reset();
+      state.users = [];
+      return `${user.fullName} added as ${user.role}.`;
+    },
+  );
+}
+
+function addProduct(event) {
+  event.preventDefault();
+  const unitPrice = parseGhs($('product-price').value);
+  const costPrice = $('product-cost').value.trim() === '' ? 0 : parseGhs($('product-cost').value);
+  const taxRateBp = parsePercentBp($('product-vat').value);
+  const lowStockThreshold = wholeNumber($('product-low').value, 0);
+  if (unitPrice === null || costPrice === null) return ($('manage-error').textContent = 'Enter prices like 12 or 12.50');
+  if (taxRateBp === null) return ($('manage-error').textContent = 'Enter VAT like 0 or 12.5');
+  if (lowStockThreshold === null) return ($('manage-error').textContent = 'Low stock must be a whole number');
+  manageAction(
+    () =>
+      api('/api/products', {
+        method: 'POST',
+        body: JSON.stringify({ sku: $('product-sku').value, name: $('product-name').value, unitPrice, costPrice, taxRateBp, lowStockThreshold }),
+      }),
+    async (product) => {
+      $('product-form').reset();
+      await refreshProducts();
+      fillStockProducts();
+      return `${product.name} added. Receive stock for it below.`;
+    },
+  );
+}
+
+function receiveStock(event) {
+  event.preventDefault();
+  const quantity = wholeNumber($('stock-qty').value, null);
+  const unitCost = parseGhs($('stock-cost').value);
+  if (!quantity) return ($('manage-error').textContent = 'Quantity must be a whole number above 0');
+  if (unitCost === null) return ($('manage-error').textContent = 'Enter the unit cost like 12 or 12.50');
+  manageAction(
+    () =>
+      api('/api/stock/receive', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId: $('stock-product').value,
+          quantity,
+          unitCost,
+          supplierName: $('stock-supplier').value,
+          reference: $('stock-ref').value,
+        }),
+      }),
+    async (received) => {
+      $('stock-qty').value = '';
+      $('stock-ref').value = '';
+      await refreshProducts();
+      fillStockProducts();
+      return `Received. ${received.onHand} now in stock.`;
+    },
+  );
+}
+
+async function refreshBackupStatus() {
+  try {
+    const status = await api('/api/backup');
+    $('backup-status').textContent = !status.backupDir
+      ? 'No backup folder is set up for this till.'
+      : status.lastError
+        ? `Last backup FAILED: ${status.lastError}`
+        : status.lastBackupAt
+          ? `Last backup ${new Date(status.lastBackupAt).toLocaleString()} to ${status.backupDir}`
+          : `No backup yet. Backups go to ${status.backupDir}`;
+  } catch (error) {
+    $('backup-status').textContent = error.message;
+  }
+}
+
+function backupNow() {
+  manageAction(
+    () => api('/api/backup', { method: 'POST', body: '{}' }),
+    (result) => {
+      refreshBackupStatus();
+      return `Backed up to ${result.file}.`;
+    },
+  );
+}
+
 /* ------------------------------------------------------------ manager tools */
 
 async function openReport() {
@@ -613,6 +748,12 @@ async function changeDiscountLimit() {
 $('login-form').addEventListener('submit', login);
 $('pair-form').addEventListener('submit', pairTill);
 $('close-shift').addEventListener('click', closeShiftFlow);
+$('manage').addEventListener('click', openManage);
+$('manage-close').addEventListener('click', () => $('manage-dialog').close());
+$('staff-form').addEventListener('submit', addStaff);
+$('product-form').addEventListener('submit', addProduct);
+$('stock-form').addEventListener('submit', receiveStock);
+$('backup-now').addEventListener('click', backupNow);
 $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' }).finally(showLogin));
 $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());

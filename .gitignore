@@ -21,3 +21,7 @@ supabase/.temp/
 # Playwright output
 test-results/
 playwright-report/
+
+# Till settings written by npm run till:setup (machine-specific)
+till.config.json
+till.config.json.tmp

@@ -236,7 +236,7 @@ describe('from a fresh database to a cashier selling, using only the till', () =
         expect.arrayContaining([
           { action: 'user.created', actor_id: admin.userId },
           { action: 'product.created', actor_id: manager.body.userId },
-          { action: 'stock.received', actor_id: manager.body.userId },
+          { action: 'goods_received.created', actor_id: manager.body.userId },
         ]),
       );
       expect((db.prepare('SELECT quantity FROM stock_on_hand WHERE product_id = ?').get(product.body.productId) as { quantity: number }).quantity).toBe(8);

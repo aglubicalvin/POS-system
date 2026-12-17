@@ -57,7 +57,8 @@ npm run test:browser     # till browser tests (Playwright, uses installed Chrome
 npm run typecheck
 npm run demo             # domain walkthrough
 # cashier UI, see "Running the till" below
-TILL_DB=./data/till.sqlite TILL_DEVICE_ID=<device-uuid> npm run till
+npm run till:setup       # once: shop, this till, first admin
+npm run till
 
 # server (needs PostgreSQL)
 cd server && ./gradlew test
@@ -69,27 +70,69 @@ cd admin-mobile && npm install && npm start
 
 ## Running the till
 
-```bash
-TILL_DB=./data/till.sqlite TILL_DEVICE_ID=<device-uuid> npm run till
-# → Till UI on http://127.0.0.1:8787
+Every command below is the same in bash and PowerShell. Needs **Node 24 or
+newer** (it uses the built-in `node:sqlite`).
+
+**First time, on the till server PC:**
+
+```
+npm install
+npm run till:setup
 ```
 
-| Setting | Required | Meaning |
-| --- | --- | --- |
-| `TILL_DB` | yes | SQLite file for this till; created (and migrated) if missing. `data/*.sqlite` is git-ignored. |
-| `TILL_DEVICE_ID` | yes in practice | This till's device id in that database. Without it the login screen can't sign anyone in. |
-| `TILL_PORT` | no | Port to listen on; default `8787`. |
+It asks for the shop name, the database folder, this till's name, whether
+other tills on the shop network may connect, and the first admin's name and
+PIN (not shown while typed). It refuses to run if the till is already set up
+or the database already holds a shop. It writes `till.config.json` and prints
+this till's `TILL_DEVICE_ID`.
 
-- The server listens on **127.0.0.1 only**, so only a browser on the same PC
-  can use it. A second till PC on the shop network can't connect yet.
-- Needs **Node 24 or newer** (it uses the built-in `node:sqlite`).
-- **Setup gap:** there is no setup script yet. The database must already hold
-  this device and the users with their PINs (cashier, manager, admin). The
-  browser tests show how: `tests/browser/fixture.ts` creates them with
-  `registerDevice` and `createUser`.
-- Payment methods at the till: cash, card, bank transfer, MTN MoMo, Telecel
-  Cash, AT Money; a sale can be split across several. Card, bank and MoMo need
-  a reference. MoMo stays **unconfirmed** until a manager or admin marks it
+**Every day:**
+
+```
+npm run till
+```
+
+Then open <http://127.0.0.1:8787> on the server PC. The admin adds managers,
+cashiers, products and stock from **Manage**. Cashiers open and close their
+shift with **Open shift** / **Close shift** (a blind count; a difference over
+GHS 5.00 needs a manager's PIN).
+
+**Other tills in the shop** (setup answered *y* to the shop network): on each
+till PC open `http://<server PC address>:8787`. The first time, it shows
+**Pair this till**: type a till name (for example `TILL-2`) and an admin enters
+their PIN. That PC then is its own till, with its own receipt numbers and
+shifts; staff log in there with their own PIN.
+
+| Setting (`till.config.json`) | Override | Meaning |
+| --- | --- | --- |
+| `db` | `TILL_DB` | The SQLite file. Created and migrated if missing. `data/*.sqlite` is git-ignored. |
+| `deviceId` | `TILL_DEVICE_ID` | The till on the server PC itself. It only applies to that PC's own browser (loopback); every other PC must be paired. |
+| `host` | `TILL_HOST` | `127.0.0.1`: this PC only (default). `0.0.0.0`: the shop network too. |
+| `port` | `TILL_PORT` | Default `8787`. |
+
+`TILL_CONFIG` points at another config file. A variable that is set and not
+empty overrides the file.
+
+**On the shop network:**
+
+- Put the till server on the shop's own **wired or private** network, never on
+  guest Wi-Fi or any network customers can join.
+- Pages and PINs travel over plain HTTP inside the shop. That is acceptable
+  only on a network the shop controls; anyone who can join it can watch the
+  traffic.
+- Every API call needs a paired till; selling also needs a staff login. A
+  login ends after 8 hours without use.
+- Wrong PINs are limited to 10 per 5 minutes per PC (then "wait a few
+  minutes"), on top of each person's own 5-try lockout.
+- Several tills can sell at once: one server owns the database, and every
+  sale, payment and stock change is one SQLite transaction (WAL). The last
+  unit sells once; a card or MoMo reference is used once across all tills.
+
+**At the till:**
+
+- Payment methods: cash, card, bank transfer, MTN MoMo, Telecel Cash, AT
+  Money; a sale can be split across several. Card, bank and MoMo need a
+  reference. MoMo stays **unconfirmed** until a manager or admin marks it
   confirmed (or not received) under "Unconfirmed MoMo", with a manager PIN and
   a reason; the sales report keeps it apart from money received. Credit and
   hire purchase are not taken at the till.
