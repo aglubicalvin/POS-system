@@ -73,7 +73,7 @@ describe('scripts/windows/install-till.ps1 service privileges (review 6384130658
  */
 describe('scripts/windows/install-till.ps1 restarts a running till', () => {
   function startAction(status: string | null): string {
-    const fake = status === null ? '$null' : `[pscustomobject]@{ Status = '${status}' }`;
+    const fake = status === null ? '$null' : `([pscustomobject]@{ Status = '${status}' })`;
     const command = [
       `$e = $null; $t = $null`,
       `$ast = [System.Management.Automation.Language.Parser]::ParseFile('${SCRIPT.replace(/'/g, "''")}', [ref]$t, [ref]$e)`,

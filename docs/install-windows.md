@@ -183,12 +183,8 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1 -ShopN
 
 It writes `"host": "0.0.0.0"` and the backup folder into `till.config.json`
 and adds the Private-network firewall rule for port 8787. If the till service
-was already installed and running, the installer leaves it running with the
-old settings: restart it so it reads the new ones.
-
-```powershell
-Restart-Service BusinessStoreTill
-```
+is already running, the installer restarts it so it reads the new settings
+(the tills see the server drop for a few seconds: do it outside a sale).
 
 The other till PCs keep their pairing. If one asks to pair again, an admin
 pairs it. Sales made after the backup was taken are not in it.
@@ -225,4 +221,7 @@ and the brief allowed no lasting changes):
       either complete or not there, never half.
 - [ ] The PC does not sleep, and Windows Update does not restart it during
       opening hours.
+- [ ] Run the installer again with the till running (for example with
+      `-BackupDir` set to another folder): it says "Restarting the till", and
+      Manage > Backup shows the new folder.
 - [ ] Node.js on the server PC reports v24 (`node -v`).
