@@ -321,7 +321,7 @@ async function printZReport() {
     status.textContent = 'Z-report printed.';
   } catch (error) {
     status.className = 'print-problem';
-    status.textContent = `Not printed: ${error.message}. Press Print to try again.`;
+    status.textContent = `Not printed: ${sentence(error.message)} Press Print to try again.`;
   }
 }
 
@@ -667,7 +667,7 @@ async function printReceipt(saleId, statusId = 'receipt-print-status', retryId =
       status.textContent = 'No receipt printer is set up for this till. The sale is saved.';
       return;
     }
-    status.textContent = `Receipt NOT printed: ${error.message}. The sale is saved.`;
+    status.textContent = `Receipt NOT printed: ${sentence(error.message)} The sale is saved.`;
     retry.hidden = false;
   }
 }
@@ -922,6 +922,11 @@ async function changeDiscountLimit() {
   } catch (error) {
     alert(error.message);
   }
+}
+
+/** "text" -> "text." unless it already ends a sentence. */
+function sentence(text) {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 /* --------------------------------------------------------------- CSV import */

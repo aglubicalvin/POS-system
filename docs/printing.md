@@ -14,6 +14,9 @@ receipt that actually prints is the original. Every later print of the same
 sale is marked `*** COPY ***` at the top and the bottom. Every print is in the
 audit log.
 
+The same printer prints refund receipts and, when a shift is closed, the
+shift's Z-report.
+
 ## Two ways to connect a printer
 
 | Printer | Use when | In `till.config.json` |
