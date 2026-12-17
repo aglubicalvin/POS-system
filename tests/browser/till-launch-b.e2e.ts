@@ -149,3 +149,40 @@ test('24. a cart line keeps the product name readable and its buttons inside the
     expect(line.nameWidth).toBeGreaterThan(line.lineWidth * 0.8);
   }
 });
+
+test('25. a busy server: the till retries the sale itself with the same key, then says "busy" and Sell again sells once', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const keys: string[] = [];
+  let busyLeft = 2;
+  await page.route('**/api/checkout', async (route) => {
+    keys.push(JSON.parse(route.request().postData() ?? '{}').checkoutKey);
+    if (busyLeft > 0) {
+      busyLeft -= 1;
+      return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'busy', retryable: true, error: 'the till is busy: try again in a moment' }) });
+    }
+    return route.continue();
+  });
+
+  // Two busy answers, then the third try sells: no message, one sale.
+  await addToCart(page, 'Sachet Water 500ml');
+  await page.click('#checkout');
+  await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
+  expect(keys).toHaveLength(3);
+  expect(new Set(keys).size).toBe(1);
+  expect(count(till.db, "SELECT COUNT(*) AS n FROM sales WHERE kind = 'sale'")).toBe(1);
+  await page.click('#receipt-close');
+
+  // Busy on every try: after 3 tries the till says so; Sell again keeps the key and sells once.
+  keys.length = 0;
+  busyLeft = 3;
+  await addToCart(page, 'Key Soap Bar');
+  await page.click('#checkout');
+  await expect(page.locator('#checkout-error')).toHaveText('The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.');
+  expect(keys).toHaveLength(3);
+  expect(count(till.db, "SELECT COUNT(*) AS n FROM sales WHERE kind = 'sale'")).toBe(1);
+  await page.click('#checkout');
+  await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
+  expect(keys).toHaveLength(4);
+  expect(new Set(keys).size).toBe(1);
+  expect(count(till.db, "SELECT COUNT(*) AS n FROM sales WHERE kind = 'sale'")).toBe(2);
+});
