@@ -187,6 +187,17 @@ describe('request body shapes', () => {
     '{"paymentId": {}}',
     '{"paymentId": 12}',
     '{"checkoutKey": {}}',
+    '{"payments": [{"method": "cash", "amount": 150, "tendered": "lots"}]}',
+    '{"payments": [{"method": "cash", "amount": 150, "tendered": {}}]}',
+    '{"lines": [{"itemId": 5, "quantity": "1"}]}',
+    '{"lines": [{"itemId": "x", "quantity": 1}], "refundMethod": {}}',
+    '{"refundMethod": "cash", "reference": []}',
+    '{"denominations": "x"}',
+    '{"denominations": {"2000": "2"}}',
+    '{"denominations": {"2000": 1}, "note": 7}',
+    '{"limit": "5"}',
+    '{"csv": 5, "dryRun": "yes"}',
+    '{"kind": {}, "csv": "sku\\n"}',
   ];
 
   const handlers = (): Array<[string, string]> => [
@@ -205,7 +216,16 @@ describe('request body shapes', () => {
     ['/api/stock/receive', manager],
     ['/api/backup', admin],
     ['/api/pair', cashier],
+    [`/api/sales/${anySaleId()}/print`, cashier],
+    [`/api/sales/${anySaleId()}/refund`, cashier],
+    [`/api/sales/${anySaleId()}/void`, cashier],
+    ['/api/cart/void', cashier],
+    ['/api/settings/cash-variance-limit', manager],
+    ['/api/shifts/no-such-shift/z-report/print', manager],
+    ['/api/import/products', admin],
+    ['/api/import/opening-stock', admin],
   ];
+  const anySaleId = () => (store.db.prepare("SELECT sale_id FROM sales WHERE kind = 'sale' LIMIT 1").get() as { sale_id: string }).sale_id;
 
   // Some of these shapes are a valid object with no known fields (a product
   // edit that changes nothing is still an edit), so this sweep asserts only
@@ -219,7 +239,8 @@ describe('request body shapes', () => {
       }
     }
     expect(failures).toEqual([]);
-  });
+    // About a thousand requests, some checking PINs: slow on a busy machine.
+  }, 120_000);
 
   it('logout ignores a malformed body without a 5xx', async () => {
     const throwaway = await login(store.cashier.user_id, '1234');
