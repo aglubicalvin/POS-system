@@ -183,7 +183,7 @@ describe('refunds and voids', () => {
       approval: manager(),
     });
     expect(all.status).toBe(400);
-    expect(all.body.error).toMatch(/only GHS 1\.00 of this sale was received and not yet refunded.*GHS 2\.00 of MoMo is not confirmed/);
+    expect(all.body.error).toMatch(/only GHS 1\.00 can still be refunded in cash.*GHS 2\.00 of MoMo is not confirmed/);
     expect(writes()).toEqual(before);
   });
 

@@ -128,6 +128,16 @@ export interface RefundMethodInput {
   provider?: string | null;
   /** The reference of the money sent back (MoMo transaction id, card refund slip, bank reference). */
   reference?: string;
+  /** How much goes back this way, in minor units: needed when a refund is split across methods. */
+  amount?: Minor;
+}
+
+/** One way a sale can still be refunded, and the suggested part of a refund (cash first). */
+export interface RefundPreviewMethod {
+  method: PaymentMethod;
+  provider: string | null;
+  left: Minor;
+  suggested: Minor;
 }
 
 export interface RefundResult {
@@ -188,6 +198,59 @@ export function refundableMoney(db: Db, saleId: string): { received: Minor; give
   return { received, givenBack, unconfirmed, left: received - givenBack };
 }
 
+/**
+ * Money of a sale received on one channel (confirmed only), already refunded
+ * on it, and what is left to give back that way. A channel is a method, and
+ * for MoMo one network: `provider` is matched exactly (NULL included), so
+ * MTN, Telecel and AT never share a balance. Amounts in minor units.
+ */
+export function refundableByMethod(
+  db: Db,
+  saleId: string,
+  method: PaymentMethod,
+  provider: string | null = null,
+): { received: Minor; unconfirmed: Minor; refunded: Minor; left: Minor; provider: string | null } {
+  // MoMo is one channel per network (provider matched exactly, NULL included);
+  // every other method is one channel whatever its provider.
+  const momo = method === 'mobile_money' ? 1 : 0;
+  const paid = (status: string) =>
+    Number(
+      scalar(
+        db,
+        'SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND method = ? AND status = ? AND (? = 0 OR provider IS ?)',
+        saleId,
+        method,
+        status,
+        momo,
+        provider,
+      ) ?? 0,
+    );
+  const received = paid('confirmed');
+  const unconfirmed = paid('pending');
+  const refunded = Number(
+    scalar(
+      db,
+      `SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN sales r ON r.sale_id = p.sale_id
+        WHERE r.original_sale_id = ? AND r.kind = 'refund' AND p.method = ? AND p.status = 'confirmed'
+          AND (? = 0 OR p.provider IS ?)`,
+      saleId,
+      method,
+      momo,
+      provider,
+    ) ?? 0,
+  );
+  const first = get<{ provider: string | null }>(
+    db,
+    `SELECT provider FROM payments WHERE sale_id = ? AND method = ? AND status = 'confirmed'
+       AND (? = 0 OR provider IS ?) ORDER BY created_at LIMIT 1`,
+    saleId,
+    method,
+    momo,
+    provider,
+  );
+  return { received, unconfirmed, refunded, left: received - refunded, provider: first?.provider ?? null };
+}
+
 /** Every line of a sale with what is left to refund: for "void a completed sale" (refund everything left). */
 export function remainingRefundLines(db: Db, saleId: string): RefundLine[] {
   const refunded = refundedByItem(db, saleId);
@@ -197,6 +260,207 @@ export function remainingRefundLines(db: Db, saleId: string): RefundLine[] {
 }
 
 const ghs = (minor: Minor) => formatGhs(minor);
+
+type PlannedRefund = {
+  planned: Array<{ item: SaleItemRow; quantity: number; discount: Minor; tax: Minor; lineTotal: Minor }>;
+  refundedTotal: Minor;
+  subtotal: Minor;
+  discountTotal: Minor;
+  taxTotal: Minor;
+};
+
+/** What a refund of these lines gives back, line by line; refuses lines that cannot be refunded. */
+function planRefund(db: Db, original: SaleRow, lines: RefundLine[]): PlannedRefund {
+  const originalItems = listSaleItems(db, original.sale_id);
+  const byId = new Map(originalItems.map((i) => [i.item_id, i]));
+  const refunded = refundedByItem(db, original.sale_id);
+  const seen = new Set<string>();
+
+  const planned = lines.map((line) => {
+    const item = byId.get(line.itemId);
+    if (!item) throw new SaleError(`item ${line.itemId} is not part of sale ${original.receipt_number}`);
+    if (seen.has(item.item_id)) throw new SaleError(`${item.sku} is listed twice in this refund`);
+    seen.add(item.item_id);
+    if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
+      throw new SaleError(`refund quantity for ${item.sku} must be a positive integer`);
+    }
+    const already = refunded.get(item.item_id) ?? 0;
+    if (already + line.quantity > item.quantity) {
+      throw new SaleError(
+        already === 0
+          ? `cannot refund ${line.quantity} of ${item.sku}; only ${item.quantity} were sold`
+          : `only ${item.quantity - already} of ${item.sku} can still be refunded (${already} already refunded)`,
+      );
+    }
+    // Cumulative shares: what this line has given back after this refund,
+    // minus what it had given back before. The parts add up to the whole.
+    const share = (amount: number, units: number) => Math.round((amount * units) / item.quantity);
+    const discount = share(item.discount, already + line.quantity) - share(item.discount, already);
+    const tax = share(item.tax, already + line.quantity) - share(item.tax, already);
+    const gross = item.unit_price * line.quantity;
+    return { item, quantity: line.quantity, discount, tax, lineTotal: gross - discount + tax };
+  });
+
+  // Units per product, counting refunds made before refund_lines existed too.
+  const sold = new Map<string, number>();
+  for (const item of originalItems) sold.set(item.product_id, (sold.get(item.product_id) ?? 0) + item.quantity);
+  const byProduct = refundedByProduct(db, original.sale_id);
+  for (const p of planned) byProduct.set(p.item.product_id, (byProduct.get(p.item.product_id) ?? 0) + p.quantity);
+  for (const [productId, units] of byProduct) {
+    if (units > (sold.get(productId) ?? 0)) {
+      const sku = originalItems.find((i) => i.product_id === productId)?.sku ?? productId;
+      throw new SaleError(`${sku} has already been refunded in full on sale ${original.receipt_number}`);
+    }
+  }
+
+  return {
+    planned,
+    refundedTotal: sum(planned.map((p) => p.lineTotal)),
+    subtotal: sum(planned.map((p) => p.item.unit_price * p.quantity - p.discount)),
+    discountTotal: sum(planned.map((p) => p.discount)),
+    taxTotal: sum(planned.map((p) => p.tax)),
+  };
+}
+
+const methodKey = (method: string, provider: string | null) => `${method}|${provider ?? ''}`;
+
+function methodPhrase(method: string, provider: string | null | undefined): string {
+  if (method === 'cash') return 'in cash';
+  const network = provider?.startsWith('manual:') ? ` (${provider.slice(7).toUpperCase()})` : '';
+  return `to ${METHOD_NAMES[method] ?? method}${network}`;
+}
+
+/** A refund channel: one per method, and for MoMo one per network. */
+const channelKey = (method: string, provider: string | null) => (method === 'mobile_money' ? methodKey(method, provider) : method);
+
+/**
+ * The MoMo network a payout goes to. A named network is used as given; a
+ * generic `mobile_money` payout goes to the sale's one confirmed MoMo network,
+ * and is refused when the sale has none or more than one.
+ */
+function momoNetwork(db: Db, saleId: string, provider: string | null | undefined, unconfirmedNote: (amount: Minor) => string): string | null {
+  if (provider) return provider;
+  const networks = all<{ provider: string | null }>(
+    db,
+    "SELECT DISTINCT provider FROM payments WHERE sale_id = ? AND method = 'mobile_money' AND status = 'confirmed'",
+    saleId,
+  );
+  if (networks.length === 1) return networks[0]!.provider;
+  if (networks.length > 1) {
+    throw new SaleError('this sale was paid on more than one MoMo network: say which network the money goes back to');
+  }
+  const pending = Number(
+    scalar(db, "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND method = 'mobile_money' AND status = 'pending'", saleId) ?? 0,
+  );
+  if (pending > 0) throw new SaleError(`only ${ghs(0)} can still be refunded to MoMo` + unconfirmedNote(pending));
+  throw new SaleError('this sale was not paid by MoMo: refund it the way it was paid');
+}
+
+/**
+ * Check each part of a refund against the way the sale was paid. Each part is
+ * put on its channel (a generic MoMo part on the sale's one network); a
+ * channel appears once, and what a refund gives back on a channel plus what
+ * was already refunded on it never exceeds what the sale received on it
+ * (confirmed only). Throws on the first problem, before anything is written;
+ * returns the payouts to record.
+ */
+function checkPayouts(
+  db: Db,
+  saleId: string,
+  refundedTotal: Minor,
+  parts: RefundMethodInput[],
+): Array<{ method: PaymentMethod; provider: string | null; reference: string | null; amount: Minor }> {
+  if (parts.length === 0) return [];
+  for (const part of parts) {
+    if (!Number.isInteger(part.amount) || (part.amount as number) <= 0) {
+      throw new SaleError(`the ${METHOD_NAMES[part.method] ?? part.method} amount must be a positive whole number of pesewas`);
+    }
+  }
+  const money = refundableMoney(db, saleId);
+  const unconfirmedNote = (amount: Minor) =>
+    amount > 0 ? `; ${ghs(amount)} of MoMo is not confirmed yet: confirm it or mark it not received first` : '';
+
+  // Every part on its channel; a channel only once.
+  const resolved = parts.map((part) => ({
+    part,
+    provider: part.method === 'mobile_money' ? momoNetwork(db, saleId, part.provider, unconfirmedNote) : part.method === 'cash' ? null : (part.provider ?? null),
+  }));
+  const seen = new Set<string>();
+  for (const { part, provider } of resolved) {
+    const key = channelKey(part.method, provider);
+    if (seen.has(key)) {
+      const name = part.method === 'cash' ? 'cash' : methodPhrase(part.method, provider).slice(3);
+      throw new SaleError(`${name} is listed twice in this refund`);
+    }
+    seen.add(key);
+  }
+  const given = sum(parts.map((p) => p.amount as number));
+  if (given !== refundedTotal) {
+    throw new SaleError(`the amounts add up to ${ghs(given)} but this refund is ${ghs(refundedTotal)}`);
+  }
+
+  // What this refund puts on each channel, summed, against what is left on it.
+  const onChannel = new Map<string, Minor>();
+  for (const { part, provider } of resolved) {
+    const key = channelKey(part.method, provider);
+    onChannel.set(key, (onChannel.get(key) ?? 0) + (part.amount as number));
+  }
+  const result = resolved.map(({ part, provider }) => {
+    const byMethod = refundableByMethod(db, saleId, part.method, provider);
+    if (byMethod.received === 0 && byMethod.unconfirmed === 0) {
+      throw new SaleError(
+        part.method === 'cash'
+          ? 'this sale was not paid in cash: refund it the way it was paid'
+          : `this sale was not paid by ${methodPhrase(part.method, provider).slice(3)}: refund it the way it was paid`,
+      );
+    }
+    if ((onChannel.get(channelKey(part.method, provider)) ?? 0) > byMethod.left) {
+      const pending = part.method === 'cash' || part.method === 'mobile_money' ? money.unconfirmed : 0;
+      throw new SaleError(`only ${ghs(Math.max(0, byMethod.left))} can still be refunded ${methodPhrase(part.method, provider)}` + unconfirmedNote(pending));
+    }
+    const reference = part.reference?.trim() ?? '';
+    if (part.method !== 'cash' && !reference) throw new SaleError(REFERENCE_NEEDED[part.method] ?? 'this refund needs a reference');
+    const recordedProvider = part.method === 'cash' ? null : part.method === 'mobile_money' ? provider : byMethod.provider;
+    return { method: part.method, provider: recordedProvider, reference: part.method === 'cash' ? null : reference, amount: part.amount as number };
+  });
+  // Safety net for refunds recorded before refunds carried their own payment.
+  if (refundedTotal > money.left) {
+    throw new SaleError(`only ${ghs(Math.max(0, money.left))} of this sale was received and not yet refunded` + unconfirmedNote(money.unconfirmed));
+  }
+  return result;
+}
+
+/**
+ * What a refund of these lines would give back, what each way the sale was
+ * paid can still take, and a suggested split (cash first, then the order the
+ * customer paid). Writes nothing.
+ */
+export function previewRefund(db: Db, saleId: string, lines: RefundLine[]): { refundedTotal: Minor; methods: RefundPreviewMethod[] } {
+  if (lines.length === 0) throw new SaleError('a refund must reference at least one item');
+  const original = getSale(db, saleId);
+  if (!original) throw new SaleError(`sale ${saleId} not found`);
+  if (original.kind !== 'sale') throw new SaleError('only a normal sale can be refunded');
+  const { refundedTotal } = planRefund(db, original, lines);
+  const paid = all<{ method: PaymentMethod; provider: string | null }>(
+    db,
+    `SELECT method, provider FROM payments WHERE sale_id = ? AND status IN ('confirmed', 'pending')
+      ORDER BY CASE method WHEN 'cash' THEN 0 ELSE 1 END, created_at, rowid`,
+    saleId,
+  );
+  const ways: Array<{ method: PaymentMethod; provider: string | null }> = [];
+  for (const way of paid) {
+    const provider = way.method === 'mobile_money' ? way.provider : null;
+    if (!ways.some((w) => channelKey(w.method, w.provider) === channelKey(way.method, provider))) ways.push({ method: way.method, provider });
+  }
+  let remaining = refundedTotal;
+  const methods = ways.map((way) => {
+    const left = Math.max(0, refundableByMethod(db, saleId, way.method, way.provider).left);
+    const suggested = Math.min(left, remaining);
+    remaining -= suggested;
+    return { method: way.method, provider: way.provider, left, suggested };
+  });
+  return { refundedTotal, methods };
+}
 
 /**
  * Refund some or all of a sale.
@@ -224,6 +488,8 @@ export function refundSale(
     /** The refunding till's open shift. Defaults to the original sale's shift (older callers). */
     shiftId?: string | null;
     refundMethod?: RefundMethodInput;
+    /** The refund split across methods; each part needs an amount and the parts add up to the refund. */
+    refundMethods?: RefundMethodInput[];
     at?: string;
   },
 ): RefundResult {
@@ -244,86 +510,13 @@ export function refundSale(
     if (!original) throw new SaleError(`sale ${input.saleId} not found`);
     if (original.kind !== 'sale') throw new SaleError('only a normal sale can be refunded');
 
-    const originalItems = listSaleItems(db, original.sale_id);
-    const byId = new Map(originalItems.map((i) => [i.item_id, i]));
-    const refunded = refundedByItem(db, original.sale_id);
-    const seen = new Set<string>();
+    const { planned, refundedTotal, subtotal, discountTotal, taxTotal } = planRefund(db, original, input.lines);
 
-    const planned = input.lines.map((line) => {
-      const item = byId.get(line.itemId);
-      if (!item) throw new SaleError(`item ${line.itemId} is not part of sale ${original.receipt_number}`);
-      if (seen.has(item.item_id)) throw new SaleError(`${item.sku} is listed twice in this refund`);
-      seen.add(item.item_id);
-      if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
-        throw new SaleError(`refund quantity for ${item.sku} must be a positive integer`);
-      }
-      const already = refunded.get(item.item_id) ?? 0;
-      if (already + line.quantity > item.quantity) {
-        throw new SaleError(
-          already === 0
-            ? `cannot refund ${line.quantity} of ${item.sku}; only ${item.quantity} were sold`
-            : `only ${item.quantity - already} of ${item.sku} can still be refunded (${already} already refunded)`,
-        );
-      }
-      // Cumulative shares: what this line has given back after this refund,
-      // minus what it had given back before. The parts add up to the whole.
-      const share = (amount: number, units: number) => Math.round((amount * units) / item.quantity);
-      const discount = share(item.discount, already + line.quantity) - share(item.discount, already);
-      const tax = share(item.tax, already + line.quantity) - share(item.tax, already);
-      const gross = item.unit_price * line.quantity;
-      return { item, quantity: line.quantity, discount, tax, lineTotal: gross - discount + tax };
-    });
-
-    // Units per product, counting refunds made before refund_lines existed too.
-    const sold = new Map<string, number>();
-    for (const item of originalItems) sold.set(item.product_id, (sold.get(item.product_id) ?? 0) + item.quantity);
-    const byProduct = refundedByProduct(db, original.sale_id);
-    for (const p of planned) byProduct.set(p.item.product_id, (byProduct.get(p.item.product_id) ?? 0) + p.quantity);
-    for (const [productId, units] of byProduct) {
-      if (units > (sold.get(productId) ?? 0)) {
-        const sku = originalItems.find((i) => i.product_id === productId)?.sku ?? productId;
-        throw new SaleError(`${sku} has already been refunded in full on sale ${original.receipt_number}`);
-      }
-    }
-
-    const refundedTotal = sum(planned.map((p) => p.lineTotal));
-    const subtotal = sum(planned.map((p) => p.item.unit_price * p.quantity - p.discount));
-    const discountTotal = sum(planned.map((p) => p.discount));
-    const taxTotal = sum(planned.map((p) => p.tax));
-
-    // Where the money goes back, and never more than was received.
-    let payout: { method: PaymentMethod; provider: string | null; reference: string | null } | null = null;
-    if (input.refundMethod) {
-      const { method } = input.refundMethod;
-      const money = refundableMoney(db, original.sale_id);
-      if (refundedTotal > money.left) {
-        throw new SaleError(
-          `only ${ghs(Math.max(0, money.left))} of this sale was received and not yet refunded` +
-            (money.unconfirmed > 0
-              ? `; ${ghs(money.unconfirmed)} of MoMo is not confirmed yet: confirm it or mark it not received first`
-              : ''),
-        );
-      }
-      let provider: string | null = null;
-      if (method !== 'cash') {
-        const paidThatWay = get<{ provider: string | null }>(
-          db,
-          `SELECT provider FROM payments WHERE sale_id = ? AND method = ? AND status = 'confirmed'
-             AND (? IS NULL OR provider = ?) ORDER BY created_at LIMIT 1`,
-          original.sale_id,
-          method,
-          input.refundMethod.provider ?? null,
-          input.refundMethod.provider ?? null,
-        );
-        if (!paidThatWay) {
-          const network = input.refundMethod.provider?.startsWith('manual:') ? ` (${input.refundMethod.provider.slice(7).toUpperCase()})` : '';
-          throw new SaleError(`this sale was not paid by ${METHOD_NAMES[method] ?? method}${network}: refund in cash or the way it was paid`);
-        }
-        provider = paidThatWay.provider;
-        if (!input.refundMethod.reference?.trim()) throw new SaleError(REFERENCE_NEEDED[method] ?? 'this refund needs a reference');
-      }
-      payout = { method, provider, reference: method === 'cash' ? null : input.refundMethod.reference!.trim() };
-    }
+    // Where the money goes back: only the way it came, and to each method never
+    // more than the sale received that way (MoMo: confirmed only) less what was
+    // already refunded to it. A refund may be split across methods.
+    const parts = input.refundMethods ?? (input.refundMethod ? [{ ...input.refundMethod, amount: refundedTotal }] : []);
+    const payouts = checkPayouts(db, original.sale_id, refundedTotal, parts);
 
     const at = input.at ?? nowIso();
     const refundId = newUuid();
@@ -408,17 +601,17 @@ export function refundSale(
 
     // The money paid back: a confirmed payment on the refund sale (cash out of
     // the drawer, or the MoMo/card/bank reference of the money sent back).
-    if (payout && refundedTotal > 0) {
+    payouts.forEach((payout, index) => {
       const payment = createPayment(db, {
         saleId: refundId,
         method: payout.method,
-        amount: refundedTotal,
-        idempotencyKey: `${refundId}:refund`,
+        amount: payout.amount,
+        idempotencyKey: index === 0 ? `${refundId}:refund` : `${refundId}:refund:${index}`,
         ...(payout.provider ? { provider: payout.provider } : {}),
         ...(payout.reference ? { providerRef: payout.reference } : {}),
       });
       confirmPayment(db, payment.payment_id, undefined, approverId);
-    }
+    });
 
     run(db, `UPDATE sales SET status = 'refunded' WHERE sale_id = ?`, original.sale_id);
 
@@ -436,7 +629,8 @@ export function refundSale(
         refundedTotal,
         lines: planned.length,
         approverId,
-        ...(payout ? { method: payout.method, reference: payout.reference, provider: payout.provider } : {}),
+        ...(payouts.length === 1 ? { method: payouts[0]!.method, reference: payouts[0]!.reference, provider: payouts[0]!.provider } : {}),
+        ...(payouts.length > 0 ? { payouts: payouts.map((p) => ({ method: p.method, provider: p.provider, reference: p.reference, amount: p.amount })) } : {}),
       },
     });
 

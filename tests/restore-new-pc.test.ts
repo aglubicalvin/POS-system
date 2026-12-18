@@ -150,4 +150,16 @@ describe.skipIf(!windowsPowerShell)('install-till.ps1 -WhatIf after a restore', 
     expect(unattended.status).not.toBe(0);
     expect(unattended.output).toMatch(/-ShopNetwork Yes\|No/);
   }, 180_000);
+
+  it('moves a config from an older restore (host 127.0.0.1, no backupDir) onto the shop network with -ShopNetwork Yes -BackupDir', () => {
+    const pc = freshDir();
+    mkdirSync(join(pc, 'usb'));
+    const older = JSON.stringify({ shopName: 'Kumasi Electricals', db: join(pc, 'data', 'till.sqlite'), deviceId, host: '127.0.0.1', port: 8787, backupDir: null, backupKeepDays: 30 });
+    writeFileSync(join(pc, 'till.config.json'), older);
+    const run = installerWhatIf(pc, ['-ShopNetwork', 'Yes', '-BackupDir', join(pc, 'usb')]);
+    expect(run.status, run.output).toBe(0);
+    expect(run.output).toMatch(/What if: Performing the operation "Set host 0\.0\.0\.0 and backupDir [^"]*usb" on target "[^"]*till\.config\.json"/);
+    expect(run.output).toMatch(/What if: Performing the operation "Allow inbound TCP 8787/);
+    expect(readFileSync(join(pc, 'till.config.json'), 'utf8')).toBe(older);
+  }, 180_000);
 });

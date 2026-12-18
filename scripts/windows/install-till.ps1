@@ -318,9 +318,18 @@ if ($onNetwork) {
 }
 
 # ---------------------------------------------------------------- 7. start and check
-Write-Step 'Starting the till'
-if ($PSCmdlet.ShouldProcess($ServiceName, 'Start service')) {
-  Start-Service -Name $ServiceName
+# Start-Service does nothing to a service that is already running, so a re-run
+# (new shop network or backup setting, an update, a refreshed definition)
+# restarts it instead; otherwise the till would keep its old settings.
+function Get-ServiceStartAction($service) {
+  if ($service -and [string]$service.Status -eq 'Running') { return 'Restart' }
+  return 'Start'
+}
+$startAction = Get-ServiceStartAction (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)
+Write-Step $(if ($startAction -eq 'Restart') { 'Restarting the till so it reads its settings' } else { 'Starting the till' })
+$startWhat = if ($startAction -eq 'Restart') { 'Restart service (it is running: a restart applies the new settings)' } else { 'Start service' }
+if ($PSCmdlet.ShouldProcess($ServiceName, $startWhat)) {
+  if ($startAction -eq 'Restart') { Restart-Service -Name $ServiceName } else { Start-Service -Name $ServiceName }
   $ok = $false
   for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
     Start-Sleep -Seconds 1
