@@ -17,12 +17,17 @@ import { pathToFileURL } from 'node:url';
 export const CUTOFF_FILE = new URL('./attribution-cutoff.txt', import.meta.url);
 
 const AI_TOOL =
-  'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0|cline|roo(?:[ -]code)?|kiro|trae|lovable|qodo|(?:sourcegraph )?cody|grok|deepseek|qwen|mistral|llama|perplexity|devstral|jetbrains junie';
+  'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0|roo[ -]code|lovable|qodo|sourcegraph cody|grok|deepseek|qwen|llama|perplexity|devstral|jetbrains junie';
+// Tools whose name is also a person's name: a footer ("Generated with Cody") still
+// names the tool, but a co-author trailer matches them only by their address.
+const NAME_TOOL = 'cline|roo|kiro|trae|cody|mistral';
+const FOOTER_TOOL = `${AI_TOOL}|${NAME_TOOL}`;
 // After the tool name a footer may only add a model name, a version or a (note): never a sentence.
 const FOOTER_TAIL = '(?:\\s+(?:opus|sonnet|haiku|fable|[\\w.-]*\\d[\\w.-]*|\\([^)]*\\)))*';
 // Addresses that belong to an AI tool. A bare name such as "Devin" is a person's name
 // too, so that tool is matched only by its address.
-const AI_ADDRESS = 'anthropic\\.com|cognition\\.ai|cognition-labs\\.com|devin\\.ai|devin-ai-integration\\[bot\\]';
+const AI_ADDRESS =
+  'anthropic\\.com|cognition\\.ai|cognition-labs\\.com|devin\\.ai|devin-ai-integration\\[bot\\]|cline\\.bot|roocode\\.com|kiro\\.dev|trae\\.ai|sourcegraph\\.com|mistral\\.ai';
 const AI = new RegExp(`\\b(?:${AI_TOOL})\\b|${AI_ADDRESS}`, 'i');
 // A co-author literally named "AI" (case-sensitive, so "Ai Tanaka" or "Kai" pass).
 const AI_NAME = /\bAI\b/;
@@ -42,14 +47,14 @@ const RULES = [
     name: '"Generated with <AI tool>" line',
     test: (line) =>
       new RegExp(
-        `^[\\s\\W]*generated (?:with|by)\\s+(?:\\[\\s*)?(?:${AI_TOOL}|(?:an? )?ai(?: (?:tool|assistant|agent|model))?)\\b${FOOTER_TAIL}\\s*(?:\\]\\(\\S+\\))?[\\s.!*_]*$`,
+        `^[\\s\\W]*generated (?:with|by)\\s+(?:\\[\\s*)?(?:${FOOTER_TOOL}|(?:an? )?ai(?: (?:tool|assistant|agent|model))?)\\b${FOOTER_TAIL}\\s*(?:\\]\\(\\S+\\))?[\\s.!*_]*$`,
         'i',
       ).test(line),
   },
   {
     // A link whose text is "Generated with/by <AI tool>", wherever it sits in a line.
     name: '"Generated with <AI tool>" link',
-    test: (line) => new RegExp(`\\[\\s*[^\\]]*generated (?:with|by)\\s+(?:${AI_TOOL})\\b[^\\]]*\\]\\(\\S+\\)`, 'i').test(line),
+    test: (line) => new RegExp(`\\[\\s*[^\\]]*generated (?:with|by)\\s+(?:${FOOTER_TOOL})\\b[^\\]]*\\]\\(\\S+\\)`, 'i').test(line),
   },
   {
     // A badge: a Markdown or HTML image whose alt text or URL names an AI tool or "AI generated/assisted".
