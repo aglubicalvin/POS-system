@@ -17,7 +17,7 @@
   --ui-text: #0f172a;
   --ui-text-muted: #475569;
   --ui-border: #cbd5e1;
-  --ui-border-strong: #94a3b8;
+  --ui-border-strong: #64748b;
   --ui-hairline: #e2e8f0;
 
   /* Actions */
@@ -90,4 +90,433 @@
 [data-ui='new'] :focus-visible {
   outline: 3px solid var(--ui-focus);
   outline-offset: 2px;
+}
+
+/* ===================================================== SALE SCREEN (stage 3) */
+
+/* Shared controls on the sale screen: every tap target at least 44px. */
+[data-ui='new'] #till-view > header button,
+[data-ui='new'] #cart button,
+[data-ui='new'] #cart select,
+[data-ui='new'] #cart input {
+  min-height: var(--ui-tap);
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--ui-text-base);
+  border-radius: var(--ui-radius-sm);
+}
+
+[data-ui='new'] #till-view > header button,
+[data-ui='new'] #cart button {
+  padding: 0 var(--ui-space-4);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-duration) var(--ui-ease),
+    border-color var(--ui-duration) var(--ui-ease),
+    color var(--ui-duration) var(--ui-ease);
+}
+
+[data-ui='new'] #till-view > header button:hover,
+[data-ui='new'] #cart button:hover:not(:disabled) {
+  background: var(--ui-surface-sunken);
+  border-color: var(--ui-primary);
+}
+
+[data-ui='new'] #cart select,
+[data-ui='new'] #cart input {
+  padding: 0 var(--ui-space-3);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  min-width: 0;
+}
+
+[data-ui='new'] #cart select:focus,
+[data-ui='new'] #cart input:focus,
+[data-ui='new'] #product-search:focus {
+  border-color: var(--ui-primary);
+}
+
+/* ------------------------------------------------------------------ header */
+
+[data-ui='new'] #till-view > header {
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-4);
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow);
+}
+
+[data-ui='new'] #till-view > header h1 {
+  font-size: var(--ui-text-xl);
+  font-weight: 700;
+  margin-right: var(--ui-space-2);
+}
+
+[data-ui='new'] #cashier-name {
+  font-weight: 600;
+}
+
+[data-ui='new'] #shift-status {
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border-radius: 999px;
+  background: var(--ui-surface-sunken);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  font-size: var(--ui-text-sm);
+  font-weight: 600;
+}
+
+/* The list of MoMo not yet confirmed: the pending colour everywhere. */
+[data-ui='new'] #momo-pending {
+  background: var(--ui-pending-bg);
+  border-color: var(--ui-pending-border);
+  color: var(--ui-pending);
+}
+
+[data-ui='new'] #logout {
+  color: var(--ui-danger);
+}
+
+/* -------------------------------------------------------------- the layout */
+
+[data-ui='new'] #till-view main {
+  grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  [data-ui='new'] #till-view main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ------------------------------------------------------- scan box, catalog */
+
+[data-ui='new'] #products-panel {
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] #product-search {
+  min-height: 52px;
+  padding: 0 var(--ui-space-4);
+  font: inherit;
+  font-size: var(--ui-text-lg);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 2px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  transition: border-color var(--ui-duration) var(--ui-ease);
+}
+
+[data-ui='new'] #catalog {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] .product {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-space-1);
+  min-height: 112px;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  text-align: left;
+  font: inherit;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  transition:
+    border-color var(--ui-duration) var(--ui-ease),
+    background-color var(--ui-duration) var(--ui-ease);
+}
+
+[data-ui='new'] .product:hover {
+  border-color: var(--ui-primary);
+}
+
+[data-ui='new'] .product:active {
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] .product h3 {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+[data-ui='new'] .product p {
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] .product .price {
+  margin-top: auto;
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] .product.out-of-stock {
+  opacity: 1;
+  cursor: not-allowed;
+  background: var(--ui-surface-sunken);
+  border-style: dashed;
+  box-shadow: none;
+}
+
+[data-ui='new'] .product.out-of-stock h3,
+[data-ui='new'] .product.out-of-stock .price {
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] .product.out-of-stock:hover {
+  border-color: var(--ui-border);
+}
+
+/* -------------------------------------------------- errors and status lines */
+
+[data-ui='new'] #scan-message,
+[data-ui='new'] #checkout-error {
+  min-height: 0;
+  margin: 0;
+  color: var(--ui-danger);
+  font-weight: 600;
+}
+
+[data-ui='new'] #scan-message:not(:empty),
+[data-ui='new'] #checkout-error:not(:empty) {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-danger-bg);
+  border: 1px solid var(--ui-danger-border);
+  border-left: 4px solid var(--ui-danger);
+  border-radius: var(--ui-radius-sm);
+}
+
+[data-ui='new'] #payment-status:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  background: var(--ui-pending-bg);
+  border-left: 4px solid var(--ui-pending-border);
+  color: var(--ui-pending);
+  font-weight: 600;
+}
+
+/* -------------------------------------------------------------------- cart */
+
+[data-ui='new'] #cart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-4);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  position: sticky;
+  top: var(--ui-space-4);
+  max-height: calc(100vh - 2 * var(--ui-space-4));
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+/* The cart scrolls as a whole: its parts keep their full height. */
+[data-ui='new'] #cart > * {
+  flex-shrink: 0;
+}
+
+[data-ui='new'] #cart h2,
+[data-ui='new'] #cart h3 {
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #cart h3 {
+  margin-top: var(--ui-space-2);
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-hairline);
+}
+
+[data-ui='new'] #cart-empty {
+  margin: 0;
+  padding: var(--ui-space-6) var(--ui-space-4);
+  text-align: center;
+  color: var(--ui-text-muted);
+  background: var(--ui-surface-sunken);
+  border: 1px dashed var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+[data-ui='new'] #cart-lines li {
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3) 0;
+  border-bottom: 1px solid var(--ui-hairline);
+}
+
+[data-ui='new'] #cart-lines .name {
+  font-size: var(--ui-text-base);
+}
+
+[data-ui='new'] #cart-lines .line-total {
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #cart-lines .controls {
+  gap: var(--ui-space-2);
+}
+
+[data-ui='new'] #cart-lines .controls button {
+  padding: 0 var(--ui-space-3);
+  min-width: var(--ui-tap);
+}
+
+[data-ui='new'] #cart-lines button[data-cart='dec'],
+[data-ui='new'] #cart-lines button[data-cart='inc'] {
+  padding: 0;
+  font-size: var(--ui-text-xl);
+  line-height: 1;
+}
+
+[data-ui='new'] #cart-lines button[data-cart='del'] {
+  padding: 0;
+  font-size: var(--ui-text-xl);
+  line-height: 1;
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] #cart-lines .qty {
+  min-width: 2rem;
+  font-size: var(--ui-text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #cart-lines .notes {
+  font-size: var(--ui-text-sm);
+  color: var(--ui-text-muted);
+}
+
+/* The total: the biggest thing on the screen. */
+[data-ui='new'] #cart-total {
+  margin: 0;
+}
+
+[data-ui='new'] #cart-total:not(:empty) {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-surface-sunken);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-text-xl);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- payments */
+
+[data-ui='new'] #payment-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+[data-ui='new'] .payment-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2);
+  border: 1px solid var(--ui-border);
+  border-left: 4px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  transition:
+    background-color var(--ui-duration) var(--ui-ease),
+    border-color var(--ui-duration) var(--ui-ease);
+}
+
+/* Reference and cash-given fields take a row of their own. */
+[data-ui='new'] .payment-line .pay-ref,
+[data-ui='new'] .payment-line .pay-tendered {
+  grid-column: 1 / 3;
+}
+
+[data-ui='new'] #cart .payment-line .pay-remove {
+  grid-column: 3;
+  grid-row: 1;
+  padding: 0;
+  min-width: var(--ui-tap);
+  font-size: var(--ui-text-xl);
+  line-height: 1;
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] .payment-line .pay-amount,
+[data-ui='new'] .payment-line .pay-tendered {
+  font-variant-numeric: tabular-nums;
+}
+
+/* MoMo stays UNCONFIRMED until someone checks it reached the shop: mark the line. */
+[data-ui='new'] .payment-line:has(.pay-method option[value^='momo_']:checked) {
+  background: var(--ui-pending-bg);
+  border-color: var(--ui-pending-border);
+  border-left-color: var(--ui-pending);
+}
+
+[data-ui='new'] #cart #add-payment {
+  align-self: flex-start;
+  border-style: dashed;
+}
+
+[data-ui='new'] #pay-remaining {
+  margin: 0;
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sell: the one primary action. */
+[data-ui='new'] #cart #checkout {
+  width: 100%;
+  min-height: 56px;
+  margin-top: var(--ui-space-2);
+  font-size: var(--ui-text-xl);
+  font-weight: 800;
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-on-primary);
+}
+
+[data-ui='new'] #cart #checkout:hover:not(:disabled) {
+  background: var(--ui-primary-hover);
+  border-color: var(--ui-primary-hover);
+}
+
+[data-ui='new'] #cart #checkout:disabled {
+  background: var(--ui-hairline);
+  border-color: var(--ui-border);
+  color: var(--ui-text-muted);
+  cursor: not-allowed;
+}
+
+[data-ui='new'] #cart #void-cart {
+  color: var(--ui-danger);
+  border-color: var(--ui-danger-border);
 }
