@@ -572,3 +572,544 @@
     animation: none;
   }
 }
+
+/* ================================================ LOGIN AND PAIRING (stage 4) */
+
+[data-ui='new'] #login-view,
+[data-ui='new'] #pair-view {
+  max-width: 360px;
+  margin: 10vh auto;
+  padding: var(--ui-space-6);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  text-align: center;
+}
+
+[data-ui='new'] #login-view h1,
+[data-ui='new'] #pair-view h1 {
+  font-size: var(--ui-text-xl);
+  margin: 0 0 var(--ui-space-4);
+}
+
+[data-ui='new'] #pair-view p {
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #login-form,
+[data-ui='new'] #pair-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] #login-form button[type='submit'],
+[data-ui='new'] #pair-form button[type='submit'] {
+  min-height: var(--ui-tap-lg);
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-on-primary);
+  font-weight: 700;
+}
+
+[data-ui='new'] #login-pin,
+[data-ui='new'] #pair-pin {
+  letter-spacing: 0.3em;
+  text-align: center;
+  font-size: var(--ui-text-lg);
+}
+
+/* ================================================ DIALOGS (stage 4) */
+
+/* Never set `display` on a dialog: closed dialogs must stay hidden. */
+[data-ui='new'] dialog {
+  box-sizing: border-box;
+  min-width: min(420px, calc(100vw - 32px));
+  max-width: min(820px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: var(--ui-space-6);
+  border: none;
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.28);
+}
+
+[data-ui='new'] dialog::backdrop {
+  background: var(--ui-overlay);
+}
+
+@keyframes ui-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+[data-ui='new'] dialog[open] {
+  animation: ui-dialog-in var(--ui-duration-enter) var(--ui-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui='new'] dialog[open] {
+    animation: none;
+  }
+}
+
+[data-ui='new'] dialog h3 {
+  margin: 0 0 var(--ui-space-4);
+  font-size: var(--ui-text-lg);
+}
+
+[data-ui='new'] dialog h4 {
+  margin: 0 0 var(--ui-space-3);
+  font-size: var(--ui-text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] dialog p {
+  margin: var(--ui-space-2) 0;
+  line-height: 1.5;
+}
+
+/* Fields and buttons in dialogs: 44 px targets, the same look as the sale screen. */
+[data-ui='new'] dialog input:not([type='checkbox']):not([type='radio']):not([type='file']),
+[data-ui='new'] dialog select,
+[data-ui='new'] #login-view input,
+[data-ui='new'] #login-view select,
+[data-ui='new'] #pair-view input,
+[data-ui='new'] #pair-view select {
+  box-sizing: border-box;
+  min-height: var(--ui-tap);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-text-base);
+}
+
+[data-ui='new'] dialog input[type='file'] {
+  min-height: var(--ui-tap);
+  font: inherit;
+}
+
+[data-ui='new'] dialog button,
+[data-ui='new'] #login-view button,
+[data-ui='new'] #pair-view button {
+  box-sizing: border-box;
+  min-height: var(--ui-tap);
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--ui-duration), var(--ui-duration), var(--ui-duration), var(--ui-duration-press);
+  transition-timing-function: var(--ui-ease), var(--ui-ease), var(--ui-ease), var(--ui-ease-spring);
+}
+
+[data-ui='new'] dialog button:hover:not(:disabled) {
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] dialog button:active:not(:disabled),
+[data-ui='new'] #login-view button:active,
+[data-ui='new'] #pair-view button:active {
+  transform: scale(var(--ui-press-scale));
+}
+
+[data-ui='new'] dialog button:disabled {
+  cursor: not-allowed;
+  color: var(--ui-text-muted);
+  background: var(--ui-surface-sunken);
+  border-color: var(--ui-border);
+}
+
+/* The one action each dialog is for: blue. */
+[data-ui='new'] dialog button[type='submit'],
+[data-ui='new'] #receipt-close,
+[data-ui='new'] #report-run,
+[data-ui='new'] #zreport-print,
+[data-ui='new'] #import-run:not(:disabled),
+[data-ui='new'] #backup-now,
+[data-ui='new'] #sale-refund {
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-on-primary);
+}
+
+[data-ui='new'] dialog button[type='submit']:hover,
+[data-ui='new'] #receipt-close:hover,
+[data-ui='new'] #report-run:hover,
+[data-ui='new'] #zreport-print:hover,
+[data-ui='new'] #import-run:not(:disabled):hover,
+[data-ui='new'] #backup-now:hover,
+[data-ui='new'] #sale-refund:hover {
+  background: var(--ui-primary-hover);
+}
+
+/* Actions that take money or a sale back, or say MoMo never came: red outline, words kept. */
+[data-ui='new'] #sale-void,
+[data-ui='new'] #momo-rows .momo-not-received {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] #momo-rows .momo-confirm {
+  border-color: var(--ui-success);
+  color: var(--ui-success);
+}
+
+/* Messages: errors boxed red, status green, only when they have text. */
+[data-ui='new'] dialog [role='alert']:not(:empty),
+[data-ui='new'] #login-error:not(:empty),
+[data-ui='new'] #pair-error:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-danger-border);
+  border-left-width: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
+  font-weight: 600;
+  animation: ui-enter-down var(--ui-duration-enter) var(--ui-ease) both;
+}
+
+[data-ui='new'] dialog [role='status']:not(:empty) {
+  color: var(--ui-success);
+  font-weight: 600;
+}
+
+[data-ui='new'] .print-problem:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-left: 4px solid var(--ui-danger);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui='new'] dialog [role='alert']:not(:empty),
+  [data-ui='new'] #login-error:not(:empty),
+  [data-ui='new'] #pair-error:not(:empty) {
+    animation: none;
+  }
+}
+
+/* Tables: readable rows, numbers line up. */
+[data-ui='new'] dialog table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--ui-space-3) 0;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ui-text-sm);
+}
+
+[data-ui='new'] dialog th,
+[data-ui='new'] dialog td {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-bottom: 1px solid var(--ui-hairline);
+  text-align: left;
+  vertical-align: middle;
+}
+
+[data-ui='new'] dialog thead th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-text-muted);
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] .refund-row td,
+[data-ui='new'] .import-bad td {
+  color: var(--ui-danger);
+}
+
+/* Footer buttons sit apart from the content. */
+[data-ui='new'] #manage-close,
+[data-ui='new'] #report-close,
+[data-ui='new'] #momo-close,
+[data-ui='new'] #zreport-close,
+[data-ui='new'] #sale-close,
+[data-ui='new'] #receipt-close {
+  margin-top: var(--ui-space-3);
+}
+
+/* ---- Manager approval */
+[data-ui='new'] #approval-form,
+[data-ui='new'] #momo-approval-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] #approval-message,
+[data-ui='new'] #momo-approval-message {
+  padding: var(--ui-space-3);
+  border-left: 4px solid var(--ui-pending-border);
+  background: var(--ui-pending-bg);
+  color: var(--ui-pending);
+  font-weight: 600;
+}
+
+/* ---- Manage the shop: each form is a card */
+[data-ui='new'] #manage-dialog > form,
+[data-ui='new'] #manage-dialog > section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-bottom: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] #manage-dialog > form > h4,
+[data-ui='new'] #manage-dialog > section > h4,
+[data-ui='new'] #manage-dialog > form > p,
+[data-ui='new'] #manage-dialog > section > p,
+[data-ui='new'] #manage-dialog #import-table {
+  flex-basis: 100%;
+}
+
+[data-ui='new'] #manage-dialog > form input,
+[data-ui='new'] #manage-dialog > form select {
+  flex: 1 1 160px;
+}
+
+/* ---- Sales report */
+[data-ui='new'] #report-dialog > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: 0 var(--ui-space-3) var(--ui-space-2) 0;
+  font-weight: 600;
+}
+
+[data-ui='new'] #report-dialog td:nth-child(7) {
+  color: var(--ui-pending);
+  font-weight: 600;
+}
+
+/* Outstanding is often GHS 0.00, and CSS can't tell: bold, never red. */
+[data-ui='new'] #report-dialog td:nth-child(8) {
+  font-weight: 600;
+}
+
+[data-ui='new'] #report-dialog td:first-child {
+  white-space: nowrap;
+}
+
+[data-ui='new'] #report-dialog p strong {
+  white-space: nowrap;
+}
+
+[data-ui='new'] #report-unconfirmed:not(:empty) {
+  padding: 0 var(--ui-space-1);
+  border-radius: 4px;
+  background: var(--ui-pending-bg);
+  color: var(--ui-pending);
+}
+
+/* ---- Unconfirmed MoMo: every row is a payment not yet seen on the statement */
+[data-ui='new'] #momo-rows tr td:first-child {
+  border-left: 4px solid var(--ui-pending-border);
+}
+
+[data-ui='new'] #momo-rows td:last-child {
+  white-space: nowrap;
+}
+
+[data-ui='new'] #momo-rows td:last-child button + button {
+  margin-left: var(--ui-space-2);
+}
+
+/* ---- Cash-up and Z-report */
+[data-ui='new'] #cashup-rows .cashup-count {
+  width: 7rem;
+  text-align: right;
+}
+
+[data-ui='new'] #cashup-rows .cashup-amount,
+[data-ui='new'] #zreport-rows td {
+  text-align: right;
+}
+
+[data-ui='new'] #cashup-total,
+[data-ui='new'] #zreport-rows strong {
+  font-size: var(--ui-text-xl);
+  font-weight: 800;
+}
+
+[data-ui='new'] #cashup-form > input {
+  width: 100%;
+  margin: var(--ui-space-2) 0;
+}
+
+[data-ui='new'] #cashup-approval {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-3) 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-pending-border);
+  border-left-width: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-pending-bg);
+}
+
+[data-ui='new'] #cashup-approval legend {
+  padding: 0 var(--ui-space-1);
+  color: var(--ui-pending);
+  font-weight: 700;
+}
+
+[data-ui='new'] #cashup-approval > * {
+  flex: 1 1 160px;
+}
+
+[data-ui='new'] #zreport-rows th {
+  font-weight: 600;
+  color: var(--ui-text-muted);
+}
+
+/* ---- Find sale and refund */
+[data-ui='new'] #sale-search-form {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+
+[data-ui='new'] #sale-search {
+  flex: 1;
+}
+
+[data-ui='new'] #sale-results {
+  list-style: none;
+  margin: var(--ui-space-3) 0;
+  padding: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+[data-ui='new'] #sale-results li {
+  padding: var(--ui-space-1) 0;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #sale-results .sale-pick {
+  margin-right: var(--ui-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #sale-detail-title {
+  font-size: var(--ui-text-base);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ui-text);
+}
+
+[data-ui='new'] #sale-detail-meta {
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #sale-items .refund-qty {
+  width: 5rem;
+  text-align: right;
+}
+
+[data-ui='new'] #sale-payments,
+[data-ui='new'] #sale-refunds {
+  margin: var(--ui-space-2) 0;
+  padding-left: var(--ui-space-4);
+}
+
+[data-ui='new'] #sale-refunds:not(:empty) {
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] #sale-detail > p > button + button {
+  margin-left: var(--ui-space-2);
+}
+
+[data-ui='new'] #refund-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-3) 0;
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] #refund-summary {
+  flex-basis: 100%;
+  font-weight: 700;
+}
+
+[data-ui='new'] #refund-form > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  font-weight: 600;
+}
+
+/* ---- Receipt */
+[data-ui='new'] #receipt {
+  min-width: min(380px, calc(100vw - 32px));
+}
+
+[data-ui='new'] #receipt-number {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #receipt ul {
+  list-style: none;
+  margin: var(--ui-space-3) 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #receipt-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-2) 0;
+  border-bottom: 1px dashed var(--ui-border);
+}
+
+[data-ui='new'] #receipt-totals {
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #receipt-payments li {
+  padding: var(--ui-space-1) 0;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #receipt-close {
+  width: 100%;
+  min-height: 56px;
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+}
