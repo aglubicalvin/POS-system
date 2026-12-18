@@ -138,9 +138,13 @@ function report(label, hits) {
 function main(argv) {
   const [mode, arg, label] = argv;
   let found = 0;
-  if (mode === '--message-file' || mode === '--text-file') {
-    const commitMessage = mode === '--message-file';
-    found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8'), { commitMessage }));
+  if (mode === '--message-file') {
+    // lefthook passes {1} unquoted, so a path with spaces (for example a worktree of a
+    // clone under "C:/Users/x/Business Store") arrives split: put it back together.
+    const file = argv.slice(1).join(' ');
+    found = report(file, findAttribution(readFileSync(file, 'utf8'), { commitMessage: true }));
+  } else if (mode === '--text-file') {
+    found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8'), { commitMessage: false }));
   } else if (mode === '--range') {
     found = checkCommits([arg]);
   } else if (mode === '--pre-push') {
