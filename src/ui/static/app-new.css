@@ -1,0 +1,93 @@
+/*
+ * The new till look: clean, high-contrast, light theme first.
+ * Every rule here applies only under <html data-ui="new"> (see ui-switch.js),
+ * so with the switch off the till looks exactly as before. app.css still loads
+ * and this sheet layers on top of it. Colours live only in the tokens below.
+ */
+
+/* ------------------------------------------------------------------ tokens */
+
+:root[data-ui='new'] {
+  color-scheme: light;
+
+  /* Surfaces and text */
+  --ui-bg: #eef1f5;
+  --ui-surface: #ffffff;
+  --ui-surface-sunken: #f6f8fa;
+  --ui-text: #0f172a;
+  --ui-text-muted: #475569;
+  --ui-border: #cbd5e1;
+  --ui-border-strong: #94a3b8;
+  --ui-hairline: #e2e8f0;
+
+  /* Actions */
+  --ui-primary: #1d4ed8;
+  --ui-primary-hover: #1e40af;
+  --ui-on-primary: #ffffff;
+  --ui-focus: #2563eb;
+
+  /* Status: money-positive, errors, and MoMo not yet confirmed */
+  --ui-success: #047857;
+  --ui-success-bg: #ecfdf5;
+  --ui-danger: #b91c1c;
+  --ui-danger-bg: #fef2f2;
+  --ui-danger-border: #fca5a5;
+  --ui-pending: #92400e;
+  --ui-pending-bg: #fef3c7;
+  --ui-pending-border: #d97706;
+
+  --ui-overlay: rgba(15, 23, 42, 0.55);
+
+  /* Type: the system font (works offline); money uses tabular figures */
+  --ui-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ui-text-sm: 0.875rem;
+  --ui-text-base: 1rem;
+  --ui-text-lg: 1.125rem;
+  --ui-text-xl: 1.375rem;
+  --ui-text-total: 2rem;
+
+  /* Size and shape: touch targets at least 44px, 48px for the main actions */
+  --ui-tap: 44px;
+  --ui-tap-lg: 48px;
+  --ui-radius: 10px;
+  --ui-radius-sm: 6px;
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-6: 24px;
+  --ui-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.06);
+
+  /* Motion: short, and none at all for people who prefer reduced motion */
+  --ui-duration: 150ms;
+  --ui-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui='new'] {
+    --ui-duration: 0ms;
+  }
+}
+
+/* ------------------------------------------------------ guard: hidden is hidden */
+
+/* The till shows and hides elements with the `hidden` attribute, and tests rely
+   on it. No rule in this sheet may override it. */
+[data-ui='new'] [hidden] {
+  display: none !important;
+}
+
+/* -------------------------------------------------------------------- base */
+
+[data-ui='new'] body {
+  font-family: var(--ui-font);
+  font-size: var(--ui-text-base);
+  line-height: 1.45;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+
+[data-ui='new'] :focus-visible {
+  outline: 3px solid var(--ui-focus);
+  outline-offset: 2px;
+}

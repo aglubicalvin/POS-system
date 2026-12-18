@@ -62,6 +62,25 @@ function seed(): Omit<Till, 'base' | 'printer'> {
 }
 
 export const test = base.extend<{ till: Till }>({
+  /**
+   * Test-only: TILL_UI=new runs the suite with the new till look, as a cashier
+   * who chose it in this browser would see it. Unset (the default), nothing is
+   * added and the till looks as before. A choice already made in the browser
+   * (e.g. `?ui=old`) is respected.
+   */
+  page: async ({ page }, use) => {
+    const newUi = process.env.TILL_UI === 'new';
+    if (newUi) {
+      await page.addInitScript(() => {
+        if (localStorage.getItem('till-ui') === null) localStorage.setItem('till-ui', 'new');
+      });
+    }
+    await use(page);
+    // A run that claims the new look must really have shown it.
+    if (newUi && page.url().startsWith('http')) {
+      expect(await page.evaluate(() => (globalThis as any).document.documentElement.dataset.ui as string | undefined)).toBe('new');
+    }
+  },
   till: async ({}, use) => {
     const seeded = seed();
     const printer = await new FakePrinter().start();
