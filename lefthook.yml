@@ -4,4 +4,12 @@
 commit-msg:
   commands:
     no-ai-attribution:
-      run: node scripts/check-attribution.mjs --message-file {1}
+      run: node scripts/check-attribution.mjs --message-file '{1}'
+
+# Checks every commit being pushed (git passes the refs on stdin), so a commit
+# made with --no-verify or by another tool is still caught before it leaves.
+pre-push:
+  commands:
+    no-ai-attribution:
+      run: node scripts/check-attribution.mjs --pre-push
+      use_stdin: true

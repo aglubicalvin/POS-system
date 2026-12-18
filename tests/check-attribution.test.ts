@@ -196,3 +196,24 @@ describe('pre-push: the CLI', () => {
     expect(prePush('fix: a thing')).toBe(0);
   });
 });
+
+describe('commit-msg hook: a message path with a space', () => {
+  // lefthook passes {1} unquoted, so C:/Users/x/Business Store/.git/COMMIT_EDITMSG
+  // arrives split into several arguments.
+  function runSplit(message: string): number {
+    const dir = mkdtempSync(join(tmpdir(), 'attribution space-'));
+    const file = join(dir, 'COMMIT_EDITMSG');
+    writeFileSync(file, message);
+    try {
+      return spawnSync(process.execPath, [CLI, '--message-file', ...file.split(' ')], { encoding: 'utf8' }).status ?? -1;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  it('reads the whole path and fails an AI trailer', () => {
+    expect(runSplit('fix: a thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n')).toBe(1);
+  });
+  it('reads the whole path and passes a clean message', () => {
+    expect(runSplit('fix: a thing\n')).toBe(0);
+  });
+});
