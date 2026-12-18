@@ -186,3 +186,19 @@ The CSS-only approach adds a new file and touches `index.html` only for the swit
 1. **Phase 1:** three directions as static mockups in `design-preview/`, built with the real shapes above. Plain HTML and CSS, nothing loaded by the app.
 2. **Phase 3:** add `app-new.css` (tokens first, then components, then screens), add one `<link>` and a roughly 5-line switch snippet in `index.html`, keep `app.js` unchanged, and keep the switch off by default.
 3. **Each screen:** run tsc, vitest and Playwright with the switch off, then repeat the Playwright run with the switch on. That needs a test-only way to set `localStorage` before a page loads, which I will propose before adding.
+
+## 8. Motion (new look only)
+
+Framer Motion (`motion/react`) needs React and a package install, so its patterns are carried over into CSS in `app-new.css`. The motion tokens are `--ui-duration*`, `--ui-ease` and `--ui-ease-spring`.
+
+| Where | What | Framer Motion equivalent | Length |
+| --- | --- | --- | --- |
+| Product cards, header buttons, cart buttons, Sell | Scale to 0.97 while pressed, with a slight overshoot on release | `whileTap={{ scale: 0.97 }}` with a spring | 100 ms |
+| Hover and focus on cards, buttons and inputs | Colour and border change | `whileHover` (colour only) | 150 ms |
+| `#scan-message`, `#checkout-error`, `#payment-status` | Fade in and slide down 4 px when the line gets text | `initial` / `animate` "fadeInDown" | 180 ms |
+
+- **Reduced motion:** with `prefers-reduced-motion: reduce`, every duration becomes 0, the press scale becomes 1 and the alert animation is turned off.
+- **Properties:** only `transform`, `opacity` and colours are animated, so nothing changes size or pushes other content around.
+- **Left out on purpose:**
+  - Staggered entrance of cart lines: `app.js` rewrites the whole list on every change, so each line would replay at every quantity tap.
+  - Exit animations: these would need JavaScript to hold an element on screen after the till removes it.

@@ -58,14 +58,23 @@
   --ui-space-6: 24px;
   --ui-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.06);
 
-  /* Motion: short, and none at all for people who prefer reduced motion */
+  /* Motion: short, and none at all for people who prefer reduced motion.
+     Press feedback is a quick scale (like Framer Motion's whileTap); the
+     spring curve overshoots slightly on release. */
   --ui-duration: 150ms;
+  --ui-duration-press: 100ms;
+  --ui-duration-enter: 180ms;
   --ui-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ui-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ui-press-scale: 0.97;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root[data-ui='new'] {
     --ui-duration: 0ms;
+    --ui-duration-press: 0ms;
+    --ui-duration-enter: 0ms;
+    --ui-press-scale: 1;
   }
 }
 
@@ -519,4 +528,47 @@
 [data-ui='new'] #cart #void-cart {
   color: var(--ui-danger);
   border-color: var(--ui-danger-border);
+}
+
+/* ================================================ MICRO-INTERACTIONS (stage 3) */
+
+/* Press feedback on everything a cashier taps on the sale screen. */
+[data-ui='new'] .product,
+[data-ui='new'] #till-view > header button,
+[data-ui='new'] #cart button {
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--ui-duration), var(--ui-duration), var(--ui-duration), var(--ui-duration-press);
+  transition-timing-function: var(--ui-ease), var(--ui-ease), var(--ui-ease), var(--ui-ease-spring);
+}
+
+[data-ui='new'] .product:not(.out-of-stock):active,
+[data-ui='new'] #till-view > header button:active,
+[data-ui='new'] #cart button:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+/* An error or status line slides in when it gets its text. */
+@keyframes ui-enter-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+[data-ui='new'] #scan-message:not(:empty),
+[data-ui='new'] #checkout-error:not(:empty),
+[data-ui='new'] #payment-status:not(:empty) {
+  animation: ui-enter-down var(--ui-duration-enter) var(--ui-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui='new'] #scan-message:not(:empty),
+  [data-ui='new'] #checkout-error:not(:empty),
+  [data-ui='new'] #payment-status:not(:empty) {
+    animation: none;
+  }
 }
