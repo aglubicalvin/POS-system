@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { readHookFilePath, readStdin, repoRoot, toRepoRelative } from './hook-input.mjs';
+import { locate, readHookFilePath, readStdin } from './hook-input.mjs';
 
 /** True for TypeScript source in the till's domain layer (where money logic lives). */
 export function isDomainSource(relPath) {
@@ -19,9 +19,9 @@ export function isDomainSource(relPath) {
 function main() {
   const filePath = readHookFilePath(readStdin());
   if (!filePath) return 0;
-  const root = repoRoot();
-  const relPath = toRepoRelative(filePath, root);
-  if (!relPath || !isDomainSource(relPath)) return 0;
+  const place = locate(filePath);
+  if (!place || !isDomainSource(place.relPath)) return 0;
+  const { root, relPath } = place;
 
   const vitest = join(root, 'node_modules', 'vitest', 'vitest.mjs');
   const run = spawnSync(process.execPath, [vitest, 'related', relPath, '--run', '--reporter=dot'], {

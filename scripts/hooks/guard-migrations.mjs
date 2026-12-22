@@ -11,9 +11,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { readHookFilePath, readStdin, repoRoot, toRepoRelative } from './hook-input.mjs';
+import { locate, readHookFilePath, readStdin } from './hook-input.mjs';
 
-const MIGRATION = /^supabase\/migrations\/(?:[^/]+\/)*\d{4}_[^/]+\.sql$/;
+const MIGRATION = /^supabase\/migrations\/(?:[^/]+\/)*\d{4}_[^/]+\.sql$/i;
 
 /** True for supabase/migrations/NNNN_*.sql, rollbacks included. */
 export function isMigrationPath(relPath) {
@@ -43,27 +43,25 @@ export function migrationEditVerdict(relPath, { onMain, existsOnDisk = false }) 
   };
 }
 
+/** Compared without letter case: on Windows 0005_X.SQL and 0005_x.sql are one file. */
 function isOnMain(root, relPath) {
   try {
-    execFileSync('git', ['-C', root, 'cat-file', '-e', `origin/main:${relPath}`], { stdio: 'ignore' });
-    return true;
-  } catch (error) {
-    // Exit 128 also covers "origin/main unknown"; tell the two apart.
-    try {
-      execFileSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'origin/main'], { stdio: 'ignore' });
-      return false;
-    } catch {
-      return null;
-    }
+    const names = execFileSync('git', ['-C', root, 'ls-tree', '-r', '-z', '--name-only', 'origin/main', '--', 'supabase/migrations/'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return names.toLowerCase().split('\0').includes(relPath.toLowerCase());
+  } catch {
+    return null;
   }
 }
 
 function main() {
   const filePath = readHookFilePath(readStdin());
   if (!filePath) return 0;
-  const root = repoRoot();
-  const relPath = toRepoRelative(filePath, root);
-  if (!relPath || !isMigrationPath(relPath)) return 0;
+  const place = locate(filePath);
+  if (!place || !isMigrationPath(place.relPath)) return 0;
+  const { root, relPath } = place;
   const verdict = migrationEditVerdict(relPath, {
     onMain: isOnMain(root, relPath),
     existsOnDisk: existsSync(join(root, relPath)),
