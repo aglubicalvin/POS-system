@@ -210,21 +210,27 @@ Expected: 30 tables, all with row level security, 6 views, 21 policies,
 12 functions, 5 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
-**no rows**. A row is a table without access rules, a table or view that the
-public key, which ships inside the phone app, can still reach, or one that
-signed-in users can change directly when only a function should:
+**no rows**. A row is a table without access rules, a view that skips the rules of
+its tables, anything the public key, which ships inside the phone app, can still
+reach, or a table that signed-in users can change directly when only a function
+should:
 
 ```sql
-select c.relname as table_name, c.relrowsecurity as has_access_rules,
-       has_table_privilege('anon', c.oid, 'SELECT') as public_can_read,
-       has_table_privilege('anon', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') as public_can_change,
-       has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') as signed_in_can_change
+select c.relname as table_name, x.*
 from pg_class c
+cross join lateral (
+  select c.relrowsecurity or coalesce('security_invoker=true' = any (c.reloptions), false) as follows_access_rules,
+         has_any_column_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE')
+           or has_table_privilege('anon', c.oid, 'DELETE, TRUNCATE') as public_can_reach,
+         has_any_column_privilege('authenticated', c.oid, 'SELECT') as signed_in_can_read,
+         has_any_column_privilege('authenticated', c.oid, 'INSERT, UPDATE') as signed_in_can_write,
+         has_table_privilege('authenticated', c.oid, 'DELETE, TRUNCATE') as signed_in_can_delete
+) x
 where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm')
-  and ((c.relkind in ('r', 'p') and not c.relrowsecurity)
-       or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
-       or has_table_privilege('authenticated', c.oid, 'DELETE, TRUNCATE')
-       or (has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE')
+  and (x.public_can_reach
+       or (not x.follows_access_rules and (c.relkind in ('r', 'p') or x.signed_in_can_read))
+       or x.signed_in_can_delete
+       or (x.signed_in_can_write
            and c.relname not in ('customers', 'payroll_deductions', 'faults', 'approval_queues')))
 order by 1;
 ```

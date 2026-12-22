@@ -1,7 +1,8 @@
 -- 0010_lock_open_tables.rollback.sql
 -- Reverts migration 0010_lock_open_tables.sql: the 14 tables lose their access
 -- rules, and signed-in users can again write to every other table the phone app
--- uses, as on older projects.
+-- uses, as on older projects. On a project made after 30 October 2026 that is more
+-- than they had before 0010.
 --
 -- If one screen broke, add a policy or a right for that one table in a new
 -- migration instead.
