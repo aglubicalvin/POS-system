@@ -117,7 +117,7 @@ erDiagram
 | `0007_mobile_money_reconciliation` | reconcile RPC, payments constraints | **no** |
 | `0008_authorize_admin_policies` | retargets 15 admin policies to `authenticated` | yes |
 | `0009_phase47_faults` | faults, approval_queues, supervisor role, block triggers | yes |
-| `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, new tables start closed | yes (the public key stays out) |
+| `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, direct writes only to `customers`, `payroll_deductions`, `faults` and `approval_queues`, new tables start closed | yes (the public key stays out) |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in

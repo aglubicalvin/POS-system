@@ -46,7 +46,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Functions | 12 — all `search_path=""` |
 | Triggers | 5 |
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
-| Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon` |
+| Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -116,8 +116,12 @@ Found later (2026-12-22, by reading the SQL):
   `processed_events`, `pending_events`, `rejected_events`. The checks above never
   looked at them. With the grants described in §4.1, anyone with the public key
   could read and change them.
+- On projects with Supabase's old default rights, an admin's session could also
+  change instalments and contracts directly, around the functions that check the
+  change and keep the balances in step.
 - Fixed by `0010_lock_open_tables`: rules on for all 14, no table or view right for
-  the public key, and later tables start closed. `SETUP.md` has a read-only query that
+  the public key, direct writes only where the app needs them, and later tables start
+  closed. `SETUP.md` has a read-only query that
   shows any table still open. Run it on every project after applying the migrations.
 
 ### 4.1 `profiles_self_read` — precise semantics

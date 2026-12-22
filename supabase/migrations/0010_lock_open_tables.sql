@@ -12,7 +12,10 @@
 --   1. turns on row level security for the 14. No policy means no access;
 --   2. takes every right on every table and view from `anon` (the public key)
 --      and `authenticated` (anyone signed in), then gives `authenticated` back
---      what the phone app uses. The policies from 0001-0009 still decide rows;
+--      only what is used: reading the app's tables, and writing four of them.
+--      The policies from 0001-0009 still decide which rows. Before this, an
+--      admin's session could change instalments and balances directly, around
+--      the functions that check the change and keep the balances in step;
 --   3. lets an admin read the stock history, the only one of the 14 the phone
 --      app shows;
 --   4. makes tables added later start closed. Supabase does this itself since
@@ -49,7 +52,8 @@ alter table public.rejected_events      enable row level security;
 -- ------------------------------------------------------------------
 revoke all on all tables in schema public from anon, authenticated;
 
-grant select, insert, update, delete on
+-- Reading.
+grant select on
   public.profiles,
   public.sales,
   public.sale_items,
@@ -65,10 +69,7 @@ grant select, insert, update, delete on
   public.hire_purchase_contracts,
   public.hire_purchase_payments,
   public.approval_queues,
-  public.faults
-to authenticated;
-
-grant select on
+  public.faults,
   public.dashboard_sales_daily,
   public.low_stock_overview,
   public.admin_product_catalog,
@@ -76,6 +77,12 @@ grant select on
   public.customer_purchase_summary,
   public.hire_purchase_overview
 to authenticated;
+
+-- Writing: the phone app's customer and deduction forms, and a supervisor
+-- handling a fault (which queues an approval). Prices, payments, contracts and
+-- instalments change only through functions, and those need no right here.
+grant insert, update on public.customers, public.payroll_deductions, public.faults to authenticated;
+grant insert on public.approval_queues to authenticated;
 
 -- service_role is Supabase's server-side key. It skips the policies, is on no
 -- till or phone, and scripts/e2e-supabase.ts uses it on a test project. A new

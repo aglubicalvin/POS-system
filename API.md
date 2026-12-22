@@ -100,6 +100,12 @@ without a sign-in are **refused** (`0010`).
 | `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
 | the six views | SELECT | admin only; `security_invoker` |
 | `product_categories`, `product_price_audit` | SELECT | admin |
+| `customers`, `payroll_deductions` | POST, PATCH | admin (the phone app's forms) |
+| `faults` | POST, PATCH | supervisor; a fault sent for approval adds its `approval_queues` row |
+
+Since `0010` nothing else can be written directly, not even by an admin. Prices,
+payments, contracts and instalments change only through the functions below, which
+check the change and keep the balances in step.
 
 Example:
 
