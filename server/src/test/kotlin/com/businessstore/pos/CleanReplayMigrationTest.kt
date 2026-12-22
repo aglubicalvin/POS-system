@@ -20,8 +20,8 @@ import kotlin.test.assertTrue
  *
  * Every test here creates its own throwaway database inside the embedded
  * PostgreSQL cluster, bootstraps only the canonical POS schema plus the Supabase
- * shim (roles, `auth.users`, `auth.uid()`), and then applies
- * `supabase/migrations/0001..0009` in filename order — one `execute` per file,
+ * shim (roles, `auth.users`, `auth.uid()`), and then applies every file in
+ * `supabase/migrations` in filename order — one `execute` per file,
  * no manual steps, no repair statements. The development project is never
  * touched: this cluster is a disposable local instance.
  *
@@ -67,28 +67,26 @@ class CleanReplayMigrationTest {
         }
     }
 
-    /** Canonical schema, then the shim, then 0001-0009 in order. No intervention. */
+    /** The shim, then the canonical schema, then every migration in order. No intervention. */
     private fun bootstrap(replay: Replay) {
         replay.db.read { conn -> SupabaseMigrations.installSupabaseShim(conn) }
         Schema.apply(replay.db)
-        grantClientAccess(replay.db)
-        for (file in MIGRATIONS) apply(replay.db, file)
-        // Supabase's default privileges cover tables created by later migrations.
-        grantClientAccess(replay.db)
+        for (file in SupabaseMigrations.FILES) apply(replay.db, file)
+    }
+
+    private fun onCleanDatabase(block: (Database) -> Unit) {
+        val replay = replay()
+        try {
+            bootstrap(replay)
+            block(replay.db)
+        } finally {
+            discard(replay)
+        }
     }
 
     private fun apply(db: Database, file: String) {
         val sql = Files.readString(SupabaseMigrations.migrationsDir().resolve(file))
         db.read { conn -> conn.createStatement().use { it.execute(sql) } }
-    }
-
-    private fun grantClientAccess(db: Database) {
-        db.read { conn ->
-            conn.createStatement().use {
-                it.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated, anon")
-                it.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated, anon")
-            }
-        }
     }
 
     // ------------------------------------------------------------------
@@ -120,6 +118,37 @@ class CleanReplayMigrationTest {
         db,
         "SELECT roles::text FROM pg_policies WHERE schemaname = 'public' AND policyname = '$policy'",
     )
+
+    private fun strings(db: Database, sql: String): List<String> =
+        query(db, sql) { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.sorted()
+
+    private fun tablesWithoutRules(db: Database): List<String> = strings(
+        db,
+        """
+        SELECT relname FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND NOT relrowsecurity
+        """.trimIndent(),
+    )
+
+    /** Every right a role holds on a table or view, as `users SELECT`. */
+    private fun rightsOf(db: Database, role: String): List<String> = strings(
+        db,
+        """
+        SELECT c.relname || ' ' || r.name
+          FROM pg_class c
+         CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS r(name)
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm')
+           AND has_table_privilege('$role', c.oid, r.name)
+        """.trimIndent(),
+    )
+
+    /** The statement must be refused for lack of rights, not just match no rows. */
+    private fun assertRefused(db: Database, role: String, userId: UUID?, sql: String) {
+        val failure = assertFailsWith<SQLException>("$role could run: $sql") {
+            asRole(db, role, userId) { conn -> conn.createStatement().use { it.execute(sql) } }
+        }
+        assertEquals("42501", failure.sqlState, "$sql: ${failure.message}")
+    }
 
     private fun <T> asRole(db: Database, role: String, userId: UUID?, block: (Connection) -> T): T =
         db.read { conn ->
@@ -201,6 +230,27 @@ class CleanReplayMigrationTest {
         return saleId to paymentId
     }
 
+    private fun seedStockMovement(db: Database) {
+        db.transaction { conn ->
+            conn.createStatement().use {
+                it.execute(
+                    """
+                    INSERT INTO products (product_id, device_id, sku, name, unit_price, created_at, updated_at)
+                    VALUES ('replay-product', 'replay-device', 'REPLAY-SKU', 'Replay product', 500, now(), now())
+                    """.trimIndent(),
+                )
+                it.execute(
+                    """
+                    INSERT INTO stock_movements (movement_id, device_id, product_id, quantity_delta, reason_code,
+                                                 user_id, occurred_at, created_at)
+                    VALUES ('replay-movement', 'replay-device', 'replay-product', 5, 'goods_received',
+                            'replay-cashier', now(), now())
+                    """.trimIndent(),
+                )
+            }
+        }
+    }
+
     private fun postFault(
         db: Database,
         supervisorId: UUID,
@@ -244,7 +294,7 @@ class CleanReplayMigrationTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `0001 to 0009 apply in order to a clean database`() {
+    fun `every migration applies in order to a clean database`() {
         val replay = replay()
         try {
             bootstrap(replay)
@@ -255,7 +305,7 @@ class CleanReplayMigrationTest {
                 assertTrue(tableExists(db, table), "canonical table $table missing")
             }
 
-            // Every object 0001-0009 advertises.
+            // Every object the migrations up to 0009 advertise.
             for (table in listOf(
                 "profiles", "product_categories", "product_price_audit", "customers",
                 "payroll_deductions", "hire_purchase_contracts", "hire_purchase_payments",
@@ -428,41 +478,62 @@ class CleanReplayMigrationTest {
     }
 
     // ------------------------------------------------------------------
-    // 4. Anonymous access
+    // 4. Who can reach which table
     // ------------------------------------------------------------------
 
     @Test
-    fun `anonymous requests reach no protected rows and no privileged function`() {
-        val replay = replay()
-        try {
-            bootstrap(replay)
-            val db = replay.db
-            val supervisor = seedIdentity(db, "admin", supervisor = true)
-            val (saleId, paymentId) = seedSaleAndPayment(db)
-            postFault(db, supervisor, saleId, paymentId)
+    fun `every table has access rules`() = onCleanDatabase { db ->
+        assertEquals(emptyList(), tablesWithoutRules(db), "tables without row level security")
+    }
 
-            for (table in listOf("payments", "customers", "faults", "approval_queues", "profiles", "sales")) {
-                val rows = asRole(db, "anon", null) { conn ->
-                    conn.createStatement().use { st ->
-                        st.executeQuery("SELECT count(*) FROM public.$table").use { rs -> rs.next(); rs.getLong(1) }
-                    }
-                }
-                assertEquals(0L, rows, "anon must not see $table")
-            }
+    @Test
+    fun `the public key reaches no table, no view and no privileged function`() = onCleanDatabase { db ->
+        val supervisor = seedIdentity(db, "admin", supervisor = true)
+        val (saleId, paymentId) = seedSaleAndPayment(db)
+        postFault(db, supervisor, saleId, paymentId)
 
-            // EXECUTE is revoked from anon on both 0009 helpers.
-            assertFailsWith<SQLException> {
-                asRole(db, "anon", null) { conn ->
-                    conn.createStatement().use { it.execute("SELECT public.is_supervisor()") }
-                }
+        assertEquals(emptyList(), rightsOf(db, "anon"), "rights the public key still holds")
+        // And the refusals are real. `users` holds the staff PIN hashes.
+        assertRefused(db, "anon", null, "SELECT pin_hash FROM public.users")
+        assertRefused(db, "anon", null, "UPDATE public.users SET role = 'admin'")
+        for (table in listOf("payments", "customers", "faults", "approval_queues", "profiles", "sales")) {
+            assertRefused(db, "anon", null, "SELECT count(*) FROM public.$table")
+        }
+        assertRefused(db, "anon", null, "SELECT public.is_supervisor()")
+        assertRefused(db, "anon", null, "SELECT public.process_approval_queues('$supervisor')")
+    }
+
+    @Test
+    fun `signed-in users hold exactly the rights the phone app uses`() = onCleanDatabase { db ->
+        val expected = APP_TABLES.flatMap { table -> listOf("SELECT", "INSERT", "UPDATE", "DELETE").map { "$table $it" } } +
+            (APP_VIEWS + "stock_movements").map { "$it SELECT" }
+        assertEquals(expected.sorted(), rightsOf(db, "authenticated"))
+    }
+
+    @Test
+    fun `only an admin reads the stock history, and no signed-in user changes it`() = onCleanDatabase { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val cashier = seedIdentity(db, "cashier", supervisor = false)
+        seedStockMovement(db)
+
+        fun rowsSeenBy(user: UUID): Long = asRole(db, "authenticated", user) { conn ->
+            conn.createStatement().use { st ->
+                st.executeQuery("SELECT count(*) FROM public.stock_movements").use { rs -> rs.next(); rs.getLong(1) }
             }
-            assertFailsWith<SQLException> {
-                asRole(db, "anon", null) { conn ->
-                    conn.createStatement().use { it.execute("SELECT public.process_approval_queues('$supervisor')") }
-                }
-            }
-        } finally {
-            discard(replay)
+        }
+        assertEquals(1L, rowsSeenBy(admin), "the phone app's stock history needs this")
+        assertEquals(0L, rowsSeenBy(cashier))
+        assertRefused(db, "authenticated", admin, "UPDATE public.stock_movements SET quantity_delta = 50")
+        assertRefused(db, "authenticated", admin, "DELETE FROM public.stock_movements")
+        // Staff PIN hashes: closed even to a signed-in admin.
+        assertRefused(db, "authenticated", admin, "SELECT pin_hash FROM public.users")
+    }
+
+    @Test
+    fun `a table added by a later migration starts closed`() = onCleanDatabase { db ->
+        db.read { conn -> conn.createStatement().use { it.execute("CREATE TABLE public.added_later (id int)") } }
+        for (role in listOf("anon", "authenticated", "service_role")) {
+            assertEquals(emptyList(), rightsOf(db, role).filter { it.startsWith("added_later ") }, role)
         }
     }
 
@@ -471,11 +542,34 @@ class CleanReplayMigrationTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `0009 then 0008 roll back cleanly and reapply`() {
+    fun `0010 rolls back without opening anything to the public key, and reapplies`() = onCleanDatabase { db ->
+        val signedIn = rightsOf(db, "authenticated")
+        seedStockMovement(db)
+
+        apply(db, "0010_lock_open_tables.rollback.sql")
+        assertEquals(LOCKED_BY_0010.sorted(), tablesWithoutRules(db))
+        val back = rightsOf(db, "authenticated")
+        for (table in LOCKED_BY_0010) assertTrue("$table SELECT" in back, "$table is not back for signed-in users")
+        assertEquals(emptyList(), rightsOf(db, "anon"), "a rollback must not publish the tables again")
+
+        // Reapply, twice: a second run changes nothing.
+        repeat(2) {
+            apply(db, "0010_lock_open_tables.sql")
+            assertEquals(emptyList(), tablesWithoutRules(db))
+            assertEquals(signedIn, rightsOf(db, "authenticated"))
+        }
+        assertEquals("1", scalarString(db, "SELECT count(*)::text FROM public.stock_movements"), "data must survive")
+    }
+
+    @Test
+    fun `0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
+
+            // Newest first.
+            apply(db, "0010_lock_open_tables.rollback.sql")
 
             // ---- 0009 rollback: fault infrastructure is gone ----
             apply(db, "0009_phase47_faults.rollback.sql")
@@ -506,11 +600,10 @@ class CleanReplayMigrationTest {
             val notPublic = ADMIN_POLICIES.filter { policyRoles(db, it) != "{public}" }
             assertTrue(notPublic.isEmpty(), "policies not restored to public: $notPublic")
 
-            // ---- reapply both, in order, and prove the lifecycle again ----
+            // ---- reapply all three, in order, and prove the lifecycle again ----
             apply(db, "0008_authorize_admin_policies.sql")
             apply(db, "0009_phase47_faults.sql")
-            // Supabase's default privileges cover the recreated tables too.
-            grantClientAccess(db)
+            apply(db, "0010_lock_open_tables.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -525,17 +618,23 @@ class CleanReplayMigrationTest {
     }
 
     private companion object {
-        /** The committed migration files, applied in filename order. */
-        val MIGRATIONS = listOf(
-            "0001_admin_foundation.sql",
-            "0002_product_management.sql",
-            "0003_dashboard_aggregation_and_authz.sql",
-            "0004_rpc_search_path_hardening.sql",
-            "0005_customers_payroll_hirepurchase.sql",
-            "0006_phase43_workflows.sql",
-            "0007_mobile_money_reconciliation.sql",
-            "0008_authorize_admin_policies.sql",
-            "0009_phase47_faults.sql",
+        /** Tables a signed-in user may use; each one's rules decide the rows. */
+        val APP_TABLES = listOf(
+            "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
+            "product_categories", "product_price_audit", "customers", "payroll_deductions",
+            "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
+        )
+
+        val APP_VIEWS = listOf(
+            "dashboard_sales_daily", "low_stock_overview", "admin_product_catalog", "admin_inventory_overview",
+            "customer_purchase_summary", "hire_purchase_overview",
+        )
+
+        /** The tables that had no access rules before 0010. */
+        val LOCKED_BY_0010 = listOf(
+            "users", "devices", "device_tokens", "device_sync_state", "shifts", "stock_movements", "suppliers",
+            "goods_received", "goods_received_items", "receipt_counters", "outbox", "processed_events",
+            "pending_events", "rejected_events",
         )
 
         /** The 15 policies migration 0008 retargets. */
