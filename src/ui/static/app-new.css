@@ -1424,6 +1424,13 @@
   grid-template-columns: minmax(0, 1fr) minmax(320px, 460px);
 }
 
+/* Too narrow for products and cart side by side: products first, the cart below. */
+@media (max-width: 860px) {
+  [data-ui='new'] #till-view main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 [data-ui='new'] #catalog {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
 }
