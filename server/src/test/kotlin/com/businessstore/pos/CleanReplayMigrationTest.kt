@@ -557,6 +557,36 @@ class CleanReplayMigrationTest {
     }
 
     @Test
+    fun `the check in the set-up guide finds nothing, and names whatever is left open`() = onCleanDatabase { db ->
+        val guide = Files.readString(SupabaseMigrations.migrationsDir().resolve("../../SETUP.md")).replace("\r\n", "\n")
+        val check = Regex("```sql\n(select c\\.relname as table_name.*?)```", RegexOption.DOT_MATCHES_ALL)
+            .find(guide)?.groupValues?.get(1) ?: error("SETUP.md has no check to run")
+        assertEquals(emptyList(), strings(db, check))
+
+        for ((mistake, table) in listOf(
+            "ALTER TABLE public.users DISABLE ROW LEVEL SECURITY" to "users",
+            "GRANT SELECT ON public.low_stock_overview TO anon" to "low_stock_overview",
+            "GRANT TRUNCATE ON public.sales TO anon" to "sales",
+            "GRANT UPDATE ON public.hire_purchase_payments TO authenticated" to "hire_purchase_payments",
+            "GRANT DELETE ON public.customers TO authenticated" to "customers",
+        )) {
+            db.read { conn ->
+                conn.autoCommit = false
+                try {
+                    conn.createStatement().use { st ->
+                        st.execute(mistake)
+                        val found = st.executeQuery(check).use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+                        assertEquals(listOf(table), found, mistake)
+                    }
+                } finally {
+                    conn.rollback()
+                    conn.autoCommit = true
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a table added by a later migration starts closed`() = onCleanDatabase { db ->
         db.read { conn -> conn.createStatement().use { it.execute("CREATE TABLE public.added_later (id int)") } }
         for (role in listOf("anon", "authenticated", "service_role")) {
@@ -569,15 +599,20 @@ class CleanReplayMigrationTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `0010 rolls back without opening anything to the public key, and reapplies`() = onCleanDatabase { db ->
+    fun `0010 rolls back without showing anyone the PIN hashes, and reapplies`() = onCleanDatabase { db ->
         val signedIn = rightsOf(db, "authenticated")
         seedStockMovement(db)
 
         apply(db, "0010_lock_open_tables.rollback.sql")
         assertEquals(LOCKED_BY_0010.sorted(), tablesWithoutRules(db))
         val back = rightsOf(db, "authenticated")
-        for (table in LOCKED_BY_0010) assertTrue("$table SELECT" in back, "$table is not back for signed-in users")
         assertTrue("hire_purchase_payments UPDATE" in back, "the write rights 0010 took are not back")
+        // Of the 14, the phone app reads one. `users` holds the staff PIN hashes, and now has no rules.
+        assertEquals(
+            listOf("stock_movements SELECT"),
+            back.filter { it.substringBefore(' ') in LOCKED_BY_0010 },
+            "a rollback must not open the others to everyone who can sign in",
+        )
         assertEquals(emptyList(), rightsOf(db, "anon"), "a rollback must not publish the tables again")
 
         // Reapply, twice: a second run changes nothing.
