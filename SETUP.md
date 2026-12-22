@@ -210,17 +210,22 @@ Expected: 30 tables, all with row level security, 6 views, 21 policies,
 12 functions, 5 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
-**no rows**. A row is a table without access rules, or a table or view that the
-public key, which ships inside the phone app, can still reach:
+**no rows**. A row is a table without access rules, a table or view that the
+public key, which ships inside the phone app, can still reach, or one that
+signed-in users can change directly when only a function should:
 
 ```sql
 select c.relname as table_name, c.relrowsecurity as has_access_rules,
        has_table_privilege('anon', c.oid, 'SELECT') as public_can_read,
-       has_table_privilege('anon', c.oid, 'UPDATE') as public_can_change
+       has_table_privilege('anon', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') as public_can_change,
+       has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') as signed_in_can_change
 from pg_class c
 where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm')
   and ((c.relkind in ('r', 'p') and not c.relrowsecurity)
-       or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE'))
+       or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+       or has_table_privilege('authenticated', c.oid, 'DELETE, TRUNCATE')
+       or (has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE')
+           and c.relname not in ('customers', 'payroll_deductions', 'faults', 'approval_queues')))
 order by 1;
 ```
 

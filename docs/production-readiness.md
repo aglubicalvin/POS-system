@@ -121,8 +121,12 @@ Found later (2026-12-22, by reading the SQL):
   change and keep the balances in step.
 - Fixed by `0010_lock_open_tables`: rules on for all 14, no table or view right for
   the public key, direct writes only where the app needs them, and later tables start
-  closed. `SETUP.md` has a read-only query that
-  shows any table still open. Run it on every project after applying the migrations.
+  closed. `SETUP.md` has a read-only query that lists any table still open to the
+  public key, or that signed-in users can change when only a function should. Run it
+  on every project after applying the migrations.
+- **Still open:** from the phone app an admin can add a payroll deduction, change its
+  status, or change a customer's staff number, with nothing in the activity log. The
+  payroll and customer details migrations replace those forms.
 
 ### 4.1 `profiles_self_read` — precise semantics
 

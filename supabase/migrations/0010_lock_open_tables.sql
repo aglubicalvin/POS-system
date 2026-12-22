@@ -81,6 +81,9 @@ to authenticated;
 -- Writing: the phone app's customer and deduction forms, and a supervisor
 -- handling a fault (which queues an approval). Prices, payments, contracts and
 -- instalments change only through functions, and those need no right here.
+-- So an admin can still add a deduction, or change its status, without a payment
+-- behind it, as today. The payroll migration replaces that form and takes the
+-- right away.
 grant insert, update on public.customers, public.payroll_deductions, public.faults to authenticated;
 grant insert on public.approval_queues to authenticated;
 
