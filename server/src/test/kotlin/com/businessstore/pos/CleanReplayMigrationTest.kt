@@ -130,7 +130,7 @@ class CleanReplayMigrationTest {
         """.trimIndent(),
     )
 
-    /** Every right a role holds on a table or view, as `users SELECT`. */
+    /** Every right a role holds on a table or view, or on a single column of it, as `users SELECT`. */
     private fun rightsOf(db: Database, role: String): List<String> = strings(
         db,
         """
@@ -138,7 +138,9 @@ class CleanReplayMigrationTest {
           FROM pg_class c
          CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS r(name)
          WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm')
-           AND has_table_privilege('$role', c.oid, r.name)
+           AND CASE WHEN r.name IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')
+                    THEN has_any_column_privilege('$role', c.oid, r.name)
+                    ELSE has_table_privilege('$role', c.oid, r.name) END
         """.trimIndent(),
     )
 
@@ -498,6 +500,16 @@ class CleanReplayMigrationTest {
     }
 
     @Test
+    fun `every table and view is on a list that says who may read it`() = onCleanDatabase { db ->
+        val all = strings(
+            db,
+            "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm')",
+        )
+        // New tables start closed, so a migration must grant what the app reads. A forgotten one shows up here.
+        assertEquals((APP_TABLES + APP_VIEWS + LOCKED_BY_0010).sorted(), all)
+    }
+
+    @Test
     fun `the public key reaches no table, no view and no function`() = onCleanDatabase { db ->
         val supervisor = seedIdentity(db, "admin", supervisor = true)
         val (saleId, paymentId) = seedSaleAndPayment(db)
@@ -569,6 +581,13 @@ class CleanReplayMigrationTest {
             "GRANT TRUNCATE ON public.sales TO anon" to "sales",
             "GRANT UPDATE ON public.hire_purchase_payments TO authenticated" to "hire_purchase_payments",
             "GRANT DELETE ON public.customers TO authenticated" to "customers",
+            // A right on a single column is enough to mark an instalment paid, or to read a hash.
+            "GRANT UPDATE (status) ON public.hire_purchase_payments TO authenticated" to "hire_purchase_payments",
+            "GRANT SELECT (pin_hash) ON public.users TO anon" to "users",
+            // These read their tables with the owner's rights, so the access rules don't apply.
+            "ALTER VIEW public.hire_purchase_overview SET (security_invoker = false)" to "hire_purchase_overview",
+            "CREATE MATERIALIZED VIEW public.staff AS SELECT * FROM public.users; GRANT SELECT ON public.staff TO authenticated"
+                to "staff",
         )) {
             db.read { conn ->
                 conn.autoCommit = false
