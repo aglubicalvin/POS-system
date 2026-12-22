@@ -78,3 +78,40 @@ test('48. on a narrow screen the sale screen is one column: products, then the c
   expect(catalog.width).toBeGreaterThan(300);
   expect(cart.y).toBeGreaterThanOrEqual(catalog.y + catalog.height - 1);
 });
+
+test('49. on a phone-width screen the scan box keeps a usable width and no banner button is cut off', async ({ page, till }) => {
+  await newLook(page);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, till, 'Esi Admin', PIN.admin);
+  // The fullest banner: a shift was closed before, so "Last Z-report" is offered too.
+  await page.evaluate(() => {
+    const doc = (globalThis as any).document;
+    doc.getElementById('last-z').hidden = false;
+  });
+
+  const search = page.locator('#product-search');
+  const box = (await search.boundingBox())!;
+  expect(box.width).toBeGreaterThan(200);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+
+  // Everything else in the banner is on the screen, and nothing sits on the scan box.
+  const parts = await page.locator('.brand-bar button:visible, .brand-bar .brand-avatar:visible, .brand-bar .brand-logo-placeholder:visible').all();
+  expect(parts.length).toBeGreaterThanOrEqual(4);
+  for (const part of parts) {
+    const other = (await part.boundingBox())!;
+    expect(other.x, await part.innerText()).toBeGreaterThanOrEqual(0);
+    expect(other.x + other.width, await part.innerText()).toBeLessThanOrEqual(360);
+    expect(other.y + other.height <= box.y || other.y >= box.y + box.height, await part.innerText()).toBe(true);
+  }
+
+  // The page starts below the banner, and a typed name finds the product.
+  const banner = (await page.locator('.brand-bar').boundingBox())!;
+  expect((await page.locator('#catalog').boundingBox())!.y).toBeGreaterThanOrEqual(banner.y + banner.height);
+  await search.fill('Key Soap');
+  await expect(page.locator('#catalog .product:visible')).toHaveCount(1);
+
+  // Pages without a scan box don't keep an empty row for it.
+  await tab(page, 'Customers').click();
+  expect((await page.locator('.brand-bar').boundingBox())!.height).toBeLessThan(80);
+});

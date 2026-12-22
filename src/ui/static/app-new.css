@@ -633,6 +633,14 @@
   box-shadow: 0 20px 48px rgba(20, 20, 20, 0.28);
 }
 
+/* app.css sizes these three by id, which beats the rule above: say it again. */
+[data-ui='new'] #sale-dialog,
+[data-ui='new'] #cashup-dialog,
+[data-ui='new'] #zreport-dialog {
+  min-width: min(420px, calc(100vw - 32px));
+  max-width: min(760px, calc(100vw - 32px));
+}
+
 [data-ui='new'] dialog::backdrop {
   background: var(--ui-overlay);
 }
@@ -1280,6 +1288,46 @@
 @media (max-width: 1100px) {
   [data-ui='new'] .brand-bar .brand-shop-name,
   [data-ui='new'] .brand-bar #shift-status {
+    display: none;
+  }
+}
+
+/* Phones: the scan box gets a row of its own. Beside the buttons only a few
+   pixels would be left for it. */
+@media (max-width: 640px) {
+  [data-ui='new'] body {
+    --brand-bar-height: 116px;
+  }
+
+  [data-ui='new'] .brand-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-content: center;
+    row-gap: 6px;
+  }
+
+  [data-ui='new'] .brand-bar-middle {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  /* A wide logo shrinks before it pushes a button off the screen. */
+  [data-ui='new'] .brand-bar .brand-logo {
+    flex: 0 1 auto;
+    max-width: min(220px, 100%);
+  }
+
+  /* It is also on the menu's "Cash-up & Z-reports" page. */
+  [data-ui='new'] .brand-bar #last-z {
+    display: none;
+  }
+
+  /* Pages without a scan box: one row again. */
+  [data-ui='new'] body[data-till-page]:not([data-till-page='sell']) {
+    --brand-bar-height: 64px;
+  }
+
+  [data-ui='new'] body[data-till-page]:not([data-till-page='sell']) .brand-bar-middle {
     display: none;
   }
 }

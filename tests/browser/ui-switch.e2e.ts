@@ -60,3 +60,25 @@ test('29. the new look is off by default, turned on by ?ui=new or the browser se
   await page.goto(till.base);
   expect(await look(page)).toBe('new');
 });
+
+test('in the new look, every dialog fits a phone-width screen', async ({ page, till }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  // No opening animation, so no box is measured while it is still growing.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${till.base}/?ui=new`);
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  // Opened empty on purpose: this is about the box, not what a sale puts in it.
+  const sizes = await page.evaluate(() => {
+    const dialogs = [...(globalThis as any).document.querySelectorAll('dialog')];
+    return dialogs.map((dialog: any) => {
+      dialog.showModal();
+      const box = dialog.getBoundingClientRect();
+      dialog.close();
+      return { id: String(dialog.id), left: Math.round(box.left), right: Math.round(box.right) };
+    });
+  });
+  expect(sizes.length).toBeGreaterThan(5);
+  // A dialog on a hidden screen measures 0 by 0 and would pass for nothing.
+  expect(sizes.filter((box) => box.right - box.left < 200)).toEqual([]);
+  expect(sizes.filter((box) => box.left < 0 || box.right > 360)).toEqual([]);
+});
