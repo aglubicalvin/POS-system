@@ -174,7 +174,9 @@ suite, and reports the before/after evidence.
   rejects.
 - **Enforced twice.** Run `lefthook install` once per clone (lefthook from
   <https://lefthook.dev>, e.g. `npm install -g lefthook`): its commit-msg hook
-  (`lefthook.yml`) rejects such messages. A hook can be skipped with
+  (`lefthook.yml`) rejects such messages, and its pre-push hook checks every
+  commit being pushed. Claude Code's own attribution is turned off in
+  `.claude/settings.json`. A hook can be skipped with
   `--no-verify`, so CI (`.github/workflows/attribution.yml`) always checks the PR
   title and description (every line, Markdown headings included), checks the
   PR's commit messages committed on or after the cutoff, and lists offending
@@ -189,6 +191,20 @@ suite, and reports the before/after evidence.
   naming AI. Tools whose name is also a person's name are matched only by their
   address. Writing about the rule in prose passes. The tool list cannot be
   complete; reviewers still read the text.
-- Both run `node scripts/check-attribution.mjs`; run it by hand with
-  `--message-file <file>`, `--range <base>..<head>` or `--text-file <file>`.
+- All run `node scripts/check-attribution.mjs`; run it by hand with
+  `--message-file <file>`, `--range <base>..<head>`, `--pre-push` (refs on
+  stdin) or `--text-file <file>`.
 - History is never rewritten to remove old trailers; squash-merge messages drop them.
+
+## 17. Project skill: pos-engineering-rules
+
+Every task in this repository follows `.claude/skills/pos-engineering-rules/SKILL.md`:
+
+- no AI attribution anywhere;
+- Capacitor for the Android app, with a migration plan approved before the Expo
+  app is touched;
+- reusable modules with tests next to them;
+- use of the installed code and UI skills.
+
+Read it before writing code, building UI, committing, opening a PR or pushing,
+and run its checklist before every commit and push.

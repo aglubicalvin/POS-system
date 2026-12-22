@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs';
+import { format } from 'node:util';
 import { test as base, expect, type Page } from '@playwright/test';
 import { openDb, type Db } from '../../src/db/db.ts';
 import { checkout } from '../../src/domain/checkout.ts';
@@ -61,6 +63,29 @@ function seed(): Omit<Till, 'base' | 'printer'> {
   return { db, deviceId, cashier, manager, admin, products };
 }
 
+/**
+ * The till server's log for one test, written to till-server.log in the test's
+ * output folder (kept with the trace when a test fails): every request when it
+ * starts and when it ends (status, time), whatever the server prints, and each
+ * shutdown step. A request with no end line is one the till never answered.
+ */
+function serverLog(file: string) {
+  const started = Date.now();
+  const write = (line: string) => appendFileSync(file, `+${String(Date.now() - started).padStart(6)}ms ${line}\n`);
+  const methods = ['log', 'info', 'warn', 'error'] as const;
+  const originals = methods.map((m) => console[m]);
+  methods.forEach((m, i) => {
+    console[m] = (...args: unknown[]) => {
+      write(`console.${m} ${format(...args)}`);
+      originals[i]!.apply(console, args);
+    };
+  });
+  return {
+    write,
+    restore: () => methods.forEach((m, i) => (console[m] = originals[i]!)),
+  };
+}
+
 export const test = base.extend<{ till: Till }>({
   /**
    * Test-only: TILL_UI=new runs the suite with the new till look, as a cashier
@@ -81,7 +106,8 @@ export const test = base.extend<{ till: Till }>({
       expect(await page.evaluate(() => (globalThis as any).document.documentElement.dataset.ui as string | undefined)).toBe('new');
     }
   },
-  till: async ({}, use) => {
+  till: async ({}, use, testInfo) => {
+    const log = serverLog(testInfo.outputPath('till-server.log'));
     const seeded = seed();
     const printer = await new FakePrinter().start();
     const printing = new PrintService(seeded.db, {
@@ -89,11 +115,27 @@ export const test = base.extend<{ till: Till }>({
       printers: { 'TILL-E2E': { type: 'network', host: '127.0.0.1', port: printer.port } },
     });
     const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId, printing });
-    await use({ ...seeded, printer, base: `http://127.0.0.1:${handle.port}` });
-    // The browser may still hold keep-alive connections; drop them so close() returns.
-    handle.server.closeAllConnections();
-    await handle.close();
-    await printer.stop();
+    let next = 0;
+    handle.server.on('request', (req, res) => {
+      const id = (next += 1);
+      const at = Date.now();
+      log.write(`#${id} -> ${req.method} ${req.url}`);
+      res.once('finish', () => log.write(`#${id} <- ${res.statusCode} ${req.method} ${req.url} (${Date.now() - at}ms)`));
+      res.once('close', () => { if (!res.writableFinished) log.write(`#${id} xx closed before an answer: ${req.method} ${req.url}`); });
+    });
+    log.write(`till on port ${handle.port}, printer on port ${printer.port}`);
+    try {
+      await use({ ...seeded, printer, base: `http://127.0.0.1:${handle.port}` });
+    } finally {
+      log.write('shutdown: closing connections');
+      // The browser may still hold keep-alive connections; drop them so close() returns.
+      handle.server.closeAllConnections();
+      await handle.close();
+      log.write('shutdown: server closed');
+      await printer.stop();
+      log.write(`shutdown: printer stopped (${printer.jobs.length} jobs)`);
+      log.restore();
+    }
   },
 });
 

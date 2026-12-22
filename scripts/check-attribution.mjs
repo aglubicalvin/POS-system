@@ -4,6 +4,7 @@
 //   node scripts/check-attribution.mjs --message-file <file>       one commit message (lefthook commit-msg)
 //   node scripts/check-attribution.mjs --range <base>..<head>      commits in a range (CI); commits
 //                                                                  before the cutoff are listed, not checked
+//   node scripts/check-attribution.mjs --pre-push                  commits being pushed, refs on stdin (lefthook pre-push)
 //   node scripts/check-attribution.mjs --text-file <file> [label]  PR title/description (CI)
 //
 // It matches attribution, not mentions: writing about the rule in prose passes.
@@ -16,12 +17,17 @@ import { pathToFileURL } from 'node:url';
 export const CUTOFF_FILE = new URL('./attribution-cutoff.txt', import.meta.url);
 
 const AI_TOOL =
-  'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0';
+  'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0|roo[ -]code|lovable|qodo|sourcegraph cody|grok|deepseek|qwen|llama|perplexity|devstral|jetbrains junie';
+// Tools whose name is also a person's name: a footer ("Generated with Cody") still
+// names the tool, but a co-author trailer matches them only by their address.
+const NAME_TOOL = 'cline|roo|kiro|trae|cody|mistral';
+const FOOTER_TOOL = `${AI_TOOL}|${NAME_TOOL}`;
 // After the tool name a footer may only add a model name, a version or a (note): never a sentence.
 const FOOTER_TAIL = '(?:\\s+(?:opus|sonnet|haiku|fable|[\\w.-]*\\d[\\w.-]*|\\([^)]*\\)))*';
 // Addresses that belong to an AI tool. A bare name such as "Devin" is a person's name
 // too, so that tool is matched only by its address.
-const AI_ADDRESS = 'anthropic\\.com|cognition\\.ai|cognition-labs\\.com|devin\\.ai|devin-ai-integration\\[bot\\]';
+const AI_ADDRESS =
+  'anthropic\\.com|cognition\\.ai|cognition-labs\\.com|devin\\.ai|devin-ai-integration\\[bot\\]|cline\\.bot|roocode\\.com|kiro\\.dev|trae\\.ai|sourcegraph\\.com|mistral\\.ai';
 const AI = new RegExp(`\\b(?:${AI_TOOL})\\b|${AI_ADDRESS}`, 'i');
 // A co-author literally named "AI" (case-sensitive, so "Ai Tanaka" or "Kai" pass).
 const AI_NAME = /\bAI\b/;
@@ -41,14 +47,14 @@ const RULES = [
     name: '"Generated with <AI tool>" line',
     test: (line) =>
       new RegExp(
-        `^[\\s\\W]*generated (?:with|by)\\s+(?:\\[\\s*)?(?:${AI_TOOL})\\b${FOOTER_TAIL}\\s*(?:\\]\\(\\S+\\))?[\\s.!*_]*$`,
+        `^[\\s\\W]*generated (?:with|by)\\s+(?:\\[\\s*)?(?:${FOOTER_TOOL}|(?:an? )?ai(?: (?:tool|assistant|agent|model))?)\\b${FOOTER_TAIL}\\s*(?:\\]\\(\\S+\\))?[\\s.!*_]*$`,
         'i',
       ).test(line),
   },
   {
     // A link whose text is "Generated with/by <AI tool>", wherever it sits in a line.
     name: '"Generated with <AI tool>" link',
-    test: (line) => new RegExp(`\\[\\s*[^\\]]*generated (?:with|by)\\s+(?:${AI_TOOL})\\b[^\\]]*\\]\\(\\S+\\)`, 'i').test(line),
+    test: (line) => new RegExp(`\\[\\s*[^\\]]*generated (?:with|by)\\s+(?:${FOOTER_TOOL})\\b[^\\]]*\\]\\(\\S+\\)`, 'i').test(line),
   },
   {
     // A badge: a Markdown or HTML image whose alt text or URL names an AI tool or "AI generated/assisted".
@@ -89,6 +95,46 @@ export function isCheckedCommit(committedAtSeconds, cutoff) {
   return committedAtSeconds * 1000 >= Date.parse(`${cutoff}T00:00:00Z`);
 }
 
+const ZERO_SHA = /^0+$/;
+
+/**
+ * The git-log revisions a pre-push hook must check, from the lines git writes on
+ * its stdin ("<local ref> <local sha> <remote ref> <remote sha>"): remote..local
+ * for an existing branch, every commit not on a remote for a new one, nothing for
+ * a deletion.
+ */
+export function pushRevisions(stdin) {
+  const revisions = [];
+  for (const line of stdin.split(/\r?\n/)) {
+    const [, localSha, , remoteSha] = line.trim().split(/\s+/);
+    if (!localSha || ZERO_SHA.test(localSha)) continue;
+    revisions.push(remoteSha && !ZERO_SHA.test(remoteSha) ? [`${remoteSha}..${localSha}`] : [localSha, '--not', '--remotes']);
+  }
+  return revisions;
+}
+
+function checkCommits(revisionArgs) {
+  const cutoff = readCutoff();
+  console.log(`checking commit messages committed on or after ${cutoff} (scripts/attribution-cutoff.txt)`);
+  const log = execFileSync('git', ['log', '--format=%H%x00%ct%x00%cI%x00%B%x1e', ...revisionArgs], {
+    encoding: 'utf8',
+    maxBuffer: 64 << 20,
+  });
+  let found = 0;
+  for (const record of log.split('\x1e')) {
+    if (!record.trim()) continue;
+    const [sha, committedAt, committedIso, body] = record.replace(/^\s+/, '').split('\0');
+    if (!isCheckedCommit(Number(committedAt), cutoff)) {
+      console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): pre-rule, ignored`);
+      continue;
+    }
+    const hits = findAttribution(body ?? '', { commitMessage: true });
+    if (hits.length === 0) console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): ok`);
+    found += report(`commit ${sha.slice(0, 7)}`, hits);
+  }
+  return found;
+}
+
 function report(label, hits) {
   for (const hit of hits) console.error(`${label}:${hit.line}: ${hit.rule}: ${hit.text}`);
   return hits.length;
@@ -97,26 +143,19 @@ function report(label, hits) {
 function main(argv) {
   const [mode, arg, label] = argv;
   let found = 0;
-  if (mode === '--message-file' || mode === '--text-file') {
-    const commitMessage = mode === '--message-file';
-    found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8'), { commitMessage }));
+  if (mode === '--message-file') {
+    // lefthook passes {1} unquoted, so a path with spaces (for example a worktree of a
+    // clone under "C:/Users/x/Business Store") arrives split: put it back together.
+    const file = argv.slice(1).join(' ');
+    found = report(file, findAttribution(readFileSync(file, 'utf8'), { commitMessage: true }));
+  } else if (mode === '--text-file') {
+    found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8'), { commitMessage: false }));
   } else if (mode === '--range') {
-    const cutoff = readCutoff();
-    console.log(`checking commit messages committed on or after ${cutoff} (scripts/attribution-cutoff.txt)`);
-    const log = execFileSync('git', ['log', '--format=%H%x00%ct%x00%cI%x00%B%x1e', arg], { encoding: 'utf8', maxBuffer: 64 << 20 });
-    for (const record of log.split('\x1e')) {
-      if (!record.trim()) continue;
-      const [sha, committedAt, committedIso, body] = record.replace(/^\s+/, '').split('\0');
-      if (!isCheckedCommit(Number(committedAt), cutoff)) {
-        console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): pre-rule, ignored`);
-        continue;
-      }
-      const hits = findAttribution(body ?? '', { commitMessage: true });
-      if (hits.length === 0) console.log(`commit ${sha.slice(0, 7)} (committed ${committedIso}): ok`);
-      found += report(`commit ${sha.slice(0, 7)}`, hits);
-    }
+    found = checkCommits([arg]);
+  } else if (mode === '--pre-push') {
+    for (const revisions of pushRevisions(readFileSync(0, 'utf8'))) found += checkCommits(revisions);
   } else {
-    console.error('usage: check-attribution.mjs --message-file <file> | --range <base>..<head> | --text-file <file> [label]');
+    console.error('usage: check-attribution.mjs --message-file <file> | --range <base>..<head> | --pre-push (refs on stdin) | --text-file <file> [label]');
     return 2;
   }
   if (found > 0) {

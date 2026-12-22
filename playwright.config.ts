@@ -18,5 +18,9 @@ export default defineConfig({
     ...(process.env.CI ? {} : { channel: 'chrome' }),
     headless: true,
     screenshot: 'only-on-failure',
+    // In CI a stuck click or fill fails on its own line (instead of the whole
+    // test timing out with no step named), and a failed test keeps its trace;
+    // the browser job uploads test-results/ when it fails.
+    ...(process.env.CI ? { trace: 'retain-on-failure' as const, actionTimeout: 10_000, navigationTimeout: 10_000 } : {}),
   },
 });

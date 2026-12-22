@@ -64,3 +64,35 @@ describe('scripts/windows/install-till.ps1 service privileges (review 6384130658
     expect(text).toMatch(/<requiredPrivileges>\s*<privilege>SeChangeNotifyPrivilege<\/privilege>\s*<\/requiredPrivileges>/);
   });
 });
+
+/**
+ * Re-running the installer on a PC where the till already runs (after changing
+ * the shop network or backup folder, or after an update) must restart the
+ * service: Start-Service does nothing to a running service, which would keep
+ * the old settings. The decision is a small function, run here on its own.
+ */
+describe('scripts/windows/install-till.ps1 restarts a running till', () => {
+  function startAction(status: string | null): string {
+    const fake = status === null ? '$null' : `([pscustomobject]@{ Status = '${status}' })`;
+    const command = [
+      `$e = $null; $t = $null`,
+      `$ast = [System.Management.Automation.Language.Parser]::ParseFile('${SCRIPT.replace(/'/g, "''")}', [ref]$t, [ref]$e)`,
+      `$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-ServiceStartAction' }, $true)`,
+      `if (-not $fn) { 'missing'; exit }`,
+      `. ([scriptblock]::Create($fn.Extent.Text))`,
+      `Get-ServiceStartAction ${fake}`,
+    ].join('; ');
+    return spawnSync(shell!, ['-NoProfile', '-Command', command], { encoding: 'utf8' }).stdout.trim();
+  }
+
+  it.skipIf(!shell)('restarts a running service, starts a stopped or new one', () => {
+    expect(startAction('Running')).toBe('Restart');
+    expect(startAction('Stopped')).toBe('Start');
+    expect(startAction(null)).toBe('Start');
+  }, 60_000);
+
+  it('uses that decision when starting the till', () => {
+    expect(text).toMatch(/\$startAction = Get-ServiceStartAction \(Get-Service -Name \$ServiceName -ErrorAction SilentlyContinue\)/);
+    expect(text).toMatch(/if \(\$startAction -eq 'Restart'\) \{ Restart-Service -Name \$ServiceName \} else \{ Start-Service -Name \$ServiceName \}/);
+  });
+});
