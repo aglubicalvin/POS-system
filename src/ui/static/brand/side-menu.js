@@ -450,19 +450,33 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
   }
 
   /** Fold or unfold, with a spring when motion is allowed (Framer Motion's spring, stiffness 400, damping 40). */
+  // Pressed again mid-fold: stop the running animation and start from where it is.
+  let folding = [];
+  let foldRun = 0;
   function setFolded(folded) {
     const from = nav.getBoundingClientRect().width;
+    for (const animation of folding) animation.stop?.();
+    folding = [];
+    nav.style.width = '';
+    tillView.style.paddingLeft = '';
     state.folded = folded;
     saveState();
     render();
     const M = motion(doc);
     if (!M) return;
+    // Measured with no inline width left over, so this is the width the CSS asks for.
     const to = nav.getBoundingClientRect().width;
+    const run = (foldRun += 1);
     const spring = { type: 'spring', stiffness: 400, damping: 40 };
+    const clear = () => {
+      if (run !== foldRun) return;
+      nav.style.width = '';
+      tillView.style.paddingLeft = '';
+    };
     nav.style.width = `${from}px`;
     tillView.style.paddingLeft = `${from}px`;
-    M.animate(nav, { width: `${to}px` }, spring).then(() => (nav.style.width = ''));
-    M.animate(tillView, { paddingLeft: `${to}px` }, spring).then(() => (tillView.style.paddingLeft = ''));
+    folding = [M.animate(nav, { width: `${to}px` }, spring), M.animate(tillView, { paddingLeft: `${to}px` }, spring)];
+    Promise.all(folding).then(clear, clear);
   }
 
   async function refreshBadges() {
