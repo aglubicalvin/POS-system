@@ -632,6 +632,14 @@
   box-shadow: 0 20px 48px rgba(20, 20, 20, 0.28);
 }
 
+/* app.css sizes these three by id, which beats the rule above: say it again. */
+[data-ui='new'] #sale-dialog,
+[data-ui='new'] #cashup-dialog,
+[data-ui='new'] #zreport-dialog {
+  min-width: min(420px, calc(100vw - 32px));
+  max-width: min(760px, calc(100vw - 32px));
+}
+
 [data-ui='new'] dialog::backdrop {
   background: var(--ui-overlay);
 }
