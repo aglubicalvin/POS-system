@@ -45,10 +45,11 @@ the E2E script).
 | `EventApplierTest` | event application, rollback, repricing |
 | `WireContractTest` | cross-language event fixture |
 | `MoneyTest` | integer arithmetic, rounding |
-| `Phase43WorkflowTest` (17) | customers, payroll, hire purchase, reconciliation |
+| `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
+| `HirePurchaseRulesTest` (22) | interest, schedules, payments, waiving, late payment, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (6) | 0001–0009 replay, rollbacks, anon denial |
+| `CleanReplayMigrationTest` (17) | every migration in order, rollbacks, who can reach which table and function |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test` (11 classes, 0 failures on the last full run).
@@ -134,7 +135,8 @@ public table and 0 auth users after the run).
 | Reconcile | wrong amount | error, row untouched |
 | Faults | plain admin escalates | 0 rows updated |
 | Faults | deny without reason | error, state unchanged |
-| Hire purchase | pay installment | balance reduced by exactly the installment |
+| Hire purchase | part payment | oldest installment first; balance down by exactly that amount |
+| Hire purchase | same request sent twice | one contract, one payment |
 | Payroll | deduction for a month | summary totals include it |
 
 ## 15. Bug reporting and severity

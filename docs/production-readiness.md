@@ -47,6 +47,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Triggers | 5 |
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
 | Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
+| Changed by `0011` | 33 tables, all with RLS; 24 policies (23 `TO authenticated`); 31 functions |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -211,7 +212,7 @@ item, one hire-purchase contract, an admin profile and a cashier profile).
 | `admin_inventory_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | products, stock_on_hand | refused | 0 rows | row returned |
 | `customer_purchase_summary` | `security_invoker=true` | postgres | `authenticated`, `service_role` | customers, sales, payroll_deductions | refused | 0 rows | row returned |
 | `dashboard_sales_daily` | `security_invoker=true` | postgres | `authenticated`, `service_role` | sales, sale_items, products | refused | 0 rows | row returned |
-| `hire_purchase_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | hire_purchase_contracts, customers, products | refused | 0 rows | row returned |
+| `hire_purchase_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | hire_purchase_contracts, hire_purchase_payments, customers, products | refused | 0 rows | row returned |
 | `low_stock_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | products, stock_on_hand | refused | 0 rows | row returned |
 
 All six are exposed through the Supabase Data API (they live in `public`), so each

@@ -52,13 +52,6 @@ export interface HirePurchaseContract {
   days_remaining: number | null;
   display_status: string;
 }
-export interface ProductOption { product_id: string; sku: string; name: string; description: string | null; unit_price: number; }
-export async function listProductsForHirePurchase(): Promise<ProductOption[]> {
-  const { data, error } = await client().from('products').select('product_id,sku,name,description,unit_price').eq('is_active', true).order('name').limit(1000);
-  if (error) throw new Error(`product choices query failed: ${error.message}`);
-  return (data ?? []) as ProductOption[];
-}
-
 export interface InventoryRow {
   product_id: string;
   sku: string;
@@ -121,29 +114,10 @@ export async function listPurchases(search = ''): Promise<Purchase[]> {
   return (data ?? []) as Purchase[];
 }
 
-export async function createHirePurchase(input: { customerId: string; productId: string; quantity: number; retailPrice: number; deposit: number; durationMonths: number; startDate: string }): Promise<string> {
-  const { data, error } = await client().rpc('admin_create_hire_purchase_contract', {
-    p_customer_id: input.customerId,
-    p_product_id: input.productId,
-    p_quantity: input.quantity,
-    p_retail_price: input.retailPrice,
-    p_deposit: input.deposit,
-    p_duration_months: input.durationMonths,
-    p_start_date: input.startDate,
-  });
-  if (error) throw new Error(`hire-purchase contract creation failed: ${error.message}`);
-  return data as string;
-}
-
 export async function listHirePurchasePayments(contractId: string): Promise<Array<{ hp_payment_id: string; amount: number; due_date: string; paid_at: string | null; status: string }>> {
   const { data, error } = await client().from('hire_purchase_payments').select('hp_payment_id,amount,due_date,paid_at,status').eq('contract_id', contractId).order('due_date');
   if (error) throw new Error(`installments query failed: ${error.message}`);
   return (data ?? []) as Array<{ hp_payment_id: string; amount: number; due_date: string; paid_at: string | null; status: string }>;
-}
-
-export async function payHirePurchaseInstallment(paymentId: string): Promise<void> {
-  const { error } = await client().rpc('admin_pay_hire_purchase_installment', { p_payment_id: paymentId });
-  if (error) throw new Error(`installment payment failed: ${error.message}`);
 }
 
 export async function listHirePurchase(): Promise<HirePurchaseContract[]> {
