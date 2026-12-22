@@ -176,6 +176,7 @@ async function showTill() {
   if (state.users.length === 0) state.users = await api('/api/users');
   await refreshProducts();
   await refreshShift();
+  focusScan();
 }
 
 /** Only buttons that work, and only for roles the server allows (it re-checks). */
@@ -345,7 +346,8 @@ async function openShift() {
   if (openingFloat === null) return alert('Enter an amount like 50 or 50.00');
   try {
     await api('/api/shift', { method: 'POST', body: JSON.stringify({ openingFloat }) });
-    refreshShift();
+    await refreshShift();
+    focusScan();
   } catch (error) {
     alert(error.message);
   }
@@ -409,6 +411,16 @@ function scanSubmit(event) {
   addToCart(product.productId);
   $('product-search').value = '';
   filterCatalog();
+  focusScan();
+}
+
+/**
+ * Put the cursor in the scan box so the next scan needs no click. Never while
+ * a dialog (PIN, cash-up, payment check, receipt, ...) is open: a PIN or a
+ * reference typed there must not land in the search box.
+ */
+function focusScan() {
+  if ($('till-view').hidden || document.querySelector('dialog[open]')) return;
   $('product-search').focus();
 }
 
@@ -1151,11 +1163,9 @@ function startRefund(kind) {
     $('sale-error').textContent = 'Enter how many of each item to refund.';
     return;
   }
-  state.refund = { kind, lines };
-  const methods = ['cash', ...new Set(sale.payments.filter((p) => p.status === 'confirmed' && p.method !== 'cash').map((p) => p.refundAs))];
-  $('refund-method').innerHTML = methods.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(REFUND_LABELS[m] ?? m)}</option>`).join('');
-  $('refund-reference').hidden = true;
-  $('refund-reference').value = '';
+  state.refund = { kind, lines, total: null };
+  $('refund-payouts').querySelectorAll('.refund-payout').forEach((row) => row.remove());
+  $('refund-payout-total').textContent = 'Working out the refund...';
   $('refund-manager').innerHTML = managerOptions();
   $('refund-pin').value = '';
   $('refund-reason').value = '';
@@ -1164,23 +1174,87 @@ function startRefund(kind) {
       ? `Void ${sale.receiptNumber}: refund everything not yet refunded and put it back in stock.`
       : `Refund ${lines.reduce((n, l) => n + l.quantity, 0)} item(s) from ${sale.receiptNumber}.`;
   $('refund-form').hidden = false;
+  loadRefundSplit(sale, kind, lines);
+}
+
+/**
+ * Ask the server what the refund comes to and what each way the customer paid
+ * can still take, then show one row per way: the amount (filled with the
+ * suggested split, cash first) and, for card/bank/MoMo, the reference of the
+ * money sent back. The server checks every part again when the refund is given.
+ */
+async function loadRefundSplit(sale, kind, lines) {
+  try {
+    const preview = await api(`/api/sales/${encodeURIComponent(sale.saleId)}/${kind}`, {
+      method: 'POST',
+      body: JSON.stringify({ preview: true, ...(kind === 'refund' ? { lines } : {}) }),
+    });
+    if (state.foundSale !== sale || state.refund?.lines !== lines) return;
+    state.refund.total = preview.refundedTotal;
+    const ways = preview.methods.filter((m) => m.left > 0);
+    if (ways.length === 0) {
+      $('refund-payout-total').textContent = 'Nothing received on this sale can be given back yet (MoMo not confirmed?).';
+      return;
+    }
+    $('refund-payouts').insertAdjacentHTML(
+      'beforeend',
+      ways
+        .map(
+          (m) => `<div class="refund-payout" data-method="${escapeHtml(m.refundMethod)}">
+            <span class="payout-label">${escapeHtml(REFUND_LABELS[m.refundMethod] ?? m.refundMethod)}</span>
+            <input class="payout-amount" inputmode="decimal" value="${toGhsText(m.suggested)}" aria-label="Amount ${escapeHtml(REFUND_LABELS[m.refundMethod] ?? m.refundMethod)}" />
+            <small>up to ${money(m.left)}</small>
+            ${m.refundMethod === 'cash' ? '' : `<input class="payout-ref" maxlength="64" placeholder="Reference of the money sent back" aria-label="Reference ${escapeHtml(REFUND_LABELS[m.refundMethod] ?? m.refundMethod)}" />`}
+          </div>`,
+        )
+        .join(''),
+    );
+    updateRefundSplitTotal();
+  } catch (error) {
+    $('refund-payout-total').textContent = '';
+    $('sale-error').textContent = error.message;
+  }
+}
+
+function refundSplitParts() {
+  return [...document.querySelectorAll('#refund-payouts .refund-payout')].map((row) => ({
+    refundMethod: row.dataset.method,
+    amount: parseGhs(row.querySelector('.payout-amount').value),
+    reference: row.querySelector('.payout-ref')?.value.trim() ?? '',
+  }));
+}
+
+function updateRefundSplitTotal() {
+  const total = state.refund?.total;
+  if (total == null) return;
+  const parts = refundSplitParts();
+  const given = parts.reduce((n, p) => n + (p.amount ?? 0), 0);
+  $('refund-payout-total').textContent =
+    given === total ? `Refund ${money(total)}.` : `Refund ${money(total)}: the amounts add up to ${money(given)}.`;
 }
 
 async function submitRefund(event) {
   event.preventDefault();
   const sale = state.foundSale;
   const { kind, lines } = state.refund;
-  const method = $('refund-method').value;
+  const parts = refundSplitParts().filter((p) => p.amount !== 0);
+  if (parts.some((p) => p.amount === null)) {
+    $('sale-error').textContent = 'Enter each amount in GHS, for example 2.50.';
+    return;
+  }
   const body = {
-    refundMethod: method,
-    ...(method === 'cash' ? {} : { reference: $('refund-reference').value.trim() }),
+    payouts: parts.map((p) => ({ refundMethod: p.refundMethod, amount: p.amount, ...(p.refundMethod === 'cash' ? {} : { reference: p.reference }) })),
     approval: { approverId: $('refund-manager').value, pin: $('refund-pin').value, reason: $('refund-reason').value },
     ...(kind === 'refund' ? { lines } : {}),
   };
   try {
     const result = await api(`/api/sales/${encodeURIComponent(sale.saleId)}/${kind}`, { method: 'POST', body: JSON.stringify(body) });
     $('refund-form').hidden = true;
-    $('sale-message').textContent = `Refund ${result.receiptNumber}: give back ${money(result.refundedTotal)} (${REFUND_LABELS[method] ?? method}).`;
+    const how = result.payouts.map((p) => REFUND_LABELS[p.refundMethod] ?? p.refundMethod);
+    $('sale-message').textContent =
+      result.payouts.length === 1
+        ? `Refund ${result.receiptNumber}: give back ${money(result.refundedTotal)} (${how[0]}).`
+        : `Refund ${result.receiptNumber}: give back ${money(result.refundedTotal)} (${result.payouts.map((p, i) => `${money(p.amount)} ${how[i]}`).join(', ')}).`;
     await showSale(sale.saleId);
     state.lastPrintedId = result.refundSaleId;
     printReceipt(result.refundSaleId, 'sale-print-status', 'sale-print-retry');
@@ -1201,6 +1275,7 @@ async function voidCart() {
   state.cart.clear();
   resetPayments();
   renderCart();
+  focusScan();
 }
 
 /* -------------------------------------------------------------------- wiring */
@@ -1218,6 +1293,8 @@ $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' 
 $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());
 $('receipt-close').addEventListener('click', () => $('receipt').close());
+// However the receipt closes (button or Esc), the next scan goes in the box.
+$('receipt').addEventListener('close', focusScan);
 $('receipt-print-retry').addEventListener('click', () => printReceipt(state.lastSaleId));
 $('find-sale').addEventListener('click', openFindSale);
 $('cashup-rows').addEventListener('input', updateCashupTotal);
@@ -1248,7 +1325,7 @@ $('sale-reprint').addEventListener('click', () => {
 $('sale-print-retry').addEventListener('click', () => printReceipt(state.lastPrintedId, 'sale-print-status', 'sale-print-retry'));
 $('sale-refund').addEventListener('click', () => startRefund('refund'));
 $('sale-void').addEventListener('click', () => startRefund('void'));
-$('refund-method').addEventListener('change', () => ($('refund-reference').hidden = $('refund-method').value === 'cash'));
+$('refund-payouts').addEventListener('input', updateRefundSplitTotal);
 $('refund-form').addEventListener('submit', submitRefund);
 $('refund-cancel').addEventListener('click', () => ($('refund-form').hidden = true));
 $('sale-close').addEventListener('click', () => $('sale-dialog').close());
@@ -1268,7 +1345,10 @@ $('cart-lines').addEventListener('click', (event) => {
 });
 $('catalog').addEventListener('click', (event) => {
   const card = event.target.closest('.product');
-  if (card && !card.classList.contains('out-of-stock')) addToCart(card.dataset.product);
+  if (card && !card.classList.contains('out-of-stock')) {
+    addToCart(card.dataset.product);
+    focusScan();
+  }
 });
 $('payment-lines').addEventListener('input', (event) => {
   const row = event.target.closest('.payment-line');

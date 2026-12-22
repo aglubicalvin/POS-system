@@ -39,6 +39,7 @@ import {
   NothingToRefundError,
   refundableMoney,
   refundedByItem,
+  previewRefund,
   refundSale,
   remainingRefundLines,
   type RefundLine,
@@ -1051,8 +1052,21 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     } else {
       lines = parseRefundLines(body.lines);
     }
-    const refundMethod = parseRefundMethod(body);
-    if ('error' in refundMethod) return respondJson(res, 400, { error: refundMethod.error });
+    // A preview writes nothing and needs no PIN: the refund total, what each
+    // way the sale was paid can still take, and a suggested split.
+    if (body.preview === true) {
+      try {
+        const preview = previewRefund(db, saleId, lines);
+        return respondJson(res, 200, {
+          refundedTotal: preview.refundedTotal,
+          methods: preview.methods.map((m) => ({ refundMethod: refundMethodName(m.method, m.provider), left: m.left, suggested: m.suggested })),
+        });
+      } catch (error) {
+        return handleDomainError(res, error);
+      }
+    }
+    const refundMethods = parseRefundPayouts(body);
+    if ('error' in refundMethods) return respondJson(res, 400, { error: refundMethods.error });
     const shift = openShiftForDevice(db, session.deviceId);
     if (!shift) return respondJson(res, 409, { error: 'open a shift on this till before giving a refund' });
     const approved = checkManagerApproval(context, session, body, 'refund', address);
@@ -1066,15 +1080,21 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         reason: approved.reason,
         lines,
         shiftId: shift.shift_id,
-        refundMethod: refundMethod.method,
+        ...refundMethods.input,
       });
+      const paidBack = db
+        .prepare('SELECT method, provider, provider_ref, amount FROM payments WHERE sale_id = ? ORDER BY created_at, rowid')
+        .all(refund.sale_id) as Array<{ method: string; provider: string | null; provider_ref: string | null; amount: number }>;
+      const payouts = paidBack.map((p) => ({ refundMethod: refundMethodName(p.method, p.provider), amount: p.amount, reference: p.provider_ref }));
       return respondJson(res, 201, {
         refundSaleId: refund.sale_id,
         receiptNumber: refund.receipt_number,
         originalReceipt: sale.receipt_number,
         refundedTotal,
-        method: refundMethod.method.method,
-        reference: refundMethod.method.reference ?? null,
+        // One method: kept for older tills. Split refunds list every part.
+        method: paidBack.length === 1 ? paidBack[0]!.method : null,
+        reference: paidBack.length === 1 ? paidBack[0]!.provider_ref : null,
+        payouts,
       });
     } catch (error) {
       if (error instanceof NothingToRefundError) return respondJson(res, 409, { error: error.message });
@@ -1420,6 +1440,32 @@ function parseRefundMethod(body: Record<string, unknown>): { method: RefundMetho
   const reference = optionalString(body, 'reference')?.trim() ?? '';
   if (reference.length > 64) return { error: 'references are at most 64 characters' };
   return { method: { method: kind.method, ...(kind.provider ? { provider: kind.provider } : {}), ...(reference ? { reference } : {}) } };
+}
+
+/**
+ * How the money goes back: `refundMethod` (+ `reference`) for one method, or
+ * `payouts` [{ refundMethod, amount, reference }] to split it across methods.
+ */
+function parseRefundPayouts(
+  body: Record<string, unknown>,
+): { input: { refundMethod: RefundMethodInput } | { refundMethods: RefundMethodInput[] } } | { error: string } {
+  if (body.payouts === undefined) {
+    const single = parseRefundMethod(body);
+    return 'error' in single ? single : { input: { refundMethod: single.method } };
+  }
+  if (!Array.isArray(body.payouts) || body.payouts.length === 0 || body.payouts.length > 5) {
+    return { error: 'payouts must list 1 to 5 ways the money goes back' };
+  }
+  const parts: RefundMethodInput[] = [];
+  for (const part of body.payouts) {
+    if (part === null || typeof part !== 'object' || Array.isArray(part)) return { error: 'each payout must be an object' };
+    const parsed = parseRefundMethod(part as Record<string, unknown>);
+    if ('error' in parsed) return parsed;
+    const amount = (part as Record<string, unknown>).amount;
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) return { error: 'each payout needs an amount in pesewas' };
+    parts.push({ ...parsed.method, amount });
+  }
+  return { input: { refundMethods: parts } };
 }
 
 function replayCheckout(
