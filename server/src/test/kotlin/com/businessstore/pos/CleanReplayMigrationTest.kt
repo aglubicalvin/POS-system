@@ -701,28 +701,7 @@ class CleanReplayMigrationTest {
     fun `a contract from before 0011 keeps its figures, and the rollback never loses a payment`() =
         onCleanDatabase(upTo = "0010") { db ->
             val admin = seedIdentity(db, "admin", supervisor = false)
-            seedSaleAndPayment(db) // brings the cashier the old function looks for
-            seedStockMovement(db) // brings the product
-            fun asAdmin(sql: String): String? = asRole(db, "authenticated", admin) { conn ->
-                conn.createStatement().use { st -> st.executeQuery(sql).use { rs -> if (rs.next()) rs.getString(1) else null } }
-            }
-            db.read { conn ->
-                conn.createStatement().use {
-                    it.execute("UPDATE products SET tax_rate_bp = 1250")
-                    it.execute("INSERT INTO customers (customer_id, full_name) VALUES ('$OLD_CUSTOMER', 'Esi')")
-                }
-            }
-            // Made and part-paid as the phone app does it: 2 x GHS 5.00 + 12.5%, GHS 1.00 down, 6 months.
-            val contract = asAdmin(
-                "SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 2, 500, 100, 6, current_date)",
-            )
-            val instalment = "SELECT hp_payment_id FROM hire_purchase_payments WHERE contract_id = '$contract' ORDER BY due_date"
-            asAdmin("SELECT admin_pay_hire_purchase_installment(($instalment LIMIT 1))")
-            db.read { conn ->
-                conn.createStatement().use {
-                    it.execute("UPDATE hire_purchase_payments SET status = 'overdue' WHERE hp_payment_id = ($instalment LIMIT 1 OFFSET 1)")
-                }
-            }
+            val contract = contractFromThePhoneApp(db, admin)
 
             apply(db, "0011_hire_purchase_rules.sql")
             val figures = """
@@ -735,9 +714,19 @@ class CleanReplayMigrationTest {
                 "1125 125 0 0 855 active 170/170 paid, 0/170 pending, 0/170 pending, 0/170 pending, 0/170 pending, 0/175 pending",
                 scalarString(db, figures),
             )
+            // Nothing lowers its one payroll deduction for the whole balance any more, so it is closed.
+            assertEquals("855 cancelled", scalarString(db, "SELECT concat_ws(' ', amount, status) FROM payroll_deductions"))
+            // The deposit and the instalment it was paid before are listed like any other payment.
+            val received = """
+                SELECT concat_ws(' ', (SELECT sum(p.amount) FROM hire_purchase_receipts JOIN payments p USING (payment_id)),
+                                      (SELECT sum(amount) FROM hire_purchase_allocations),
+                                      (SELECT sum(paid_amount) FROM hire_purchase_payments))
+            """.trimIndent()
+            assertEquals("270 170 170", scalarString(db, received))
 
             // It takes payments the new way. After that a rollback would lose one, so it refuses.
-            asAdmin("SELECT admin_record_hp_payment(gen_random_uuid(), '$contract', 200, 'cash', NULL, shop_today())")
+            callAs(db, admin, "SELECT admin_record_hp_payment(gen_random_uuid(), '$contract', 200, 'cash', NULL, shop_today())")
+            assertEquals("470 370 370", scalarString(db, received))
             val paid =
                 "1125 125 0 0 655 active 170/170 paid, 170/170 paid, 30/170 pending, 0/170 pending, 0/170 pending, 0/175 pending"
             assertEquals(paid, scalarString(db, figures))
@@ -745,6 +734,61 @@ class CleanReplayMigrationTest {
             assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
             assertEquals(paid, scalarString(db, figures))
         }
+
+    @Test
+    fun `the 0011 rollback gives an older contract back as it was, even after it went late`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            val contract = contractFromThePhoneApp(db, admin)
+            // Four months later: the second instalment has been due for two months.
+            db.read { conn ->
+                conn.createStatement().use { it.execute("UPDATE hire_purchase_payments SET due_date = due_date - interval '4 months'") }
+            }
+            val state = """
+                SELECT concat_ws(' ', c.status, c.remaining_balance, d.status, d.amount)
+                  FROM hire_purchase_contracts c JOIN payroll_deductions d USING (sale_id)
+            """.trimIndent()
+            assertEquals("active 855 pending 855", scalarString(db, state))
+
+            apply(db, "0011_hire_purchase_rules.sql")
+            callAs(db, admin, "SELECT hp_refresh_status()")
+            assertEquals("defaulted 855 cancelled 855", scalarString(db, state))
+            apply(db, "0011_hire_purchase_rules.rollback.sql")
+            assertEquals("active 855 pending 855", scalarString(db, state))
+
+            // The phone app's function takes a payment again, and lowers both.
+            callAs(db, admin, "SELECT admin_pay_hire_purchase_installment((${instalmentsOf(contract)} LIMIT 1 OFFSET 1))")
+            assertEquals("active 685 pending 685", scalarString(db, state))
+        }
+
+    /** Made and part-paid as the phone app did it: 2 x GHS 5.00 + 12.5%, GHS 1.00 down, 6 months, the second instalment overdue. */
+    private fun contractFromThePhoneApp(db: Database, admin: UUID): String {
+        seedSaleAndPayment(db) // brings the cashier the old function looks for
+        seedStockMovement(db) // brings the product
+        db.read { conn ->
+            conn.createStatement().use {
+                it.execute("UPDATE products SET tax_rate_bp = 1250")
+                it.execute("INSERT INTO customers (customer_id, full_name) VALUES ('$OLD_CUSTOMER', 'Esi')")
+            }
+        }
+        val contract = callAs(
+            db, admin, "SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 2, 500, 100, 6, current_date)",
+        )!!
+        callAs(db, admin, "SELECT admin_pay_hire_purchase_installment((${instalmentsOf(contract)} LIMIT 1))")
+        db.read { conn ->
+            conn.createStatement().use {
+                it.execute("UPDATE hire_purchase_payments SET status = 'overdue' WHERE hp_payment_id = (${instalmentsOf(contract)} LIMIT 1 OFFSET 1)")
+            }
+        }
+        return contract
+    }
+
+    private fun instalmentsOf(contract: String) =
+        "SELECT hp_payment_id FROM hire_purchase_payments WHERE contract_id = '$contract' ORDER BY due_date"
+
+    private fun callAs(db: Database, admin: UUID, sql: String): String? = asRole(db, "authenticated", admin) { conn ->
+        conn.createStatement().use { st -> st.executeQuery(sql).use { rs -> if (rs.next()) rs.getString(1) else null } }
+    }
 
     @Test
     fun `0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {

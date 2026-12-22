@@ -414,6 +414,7 @@ class HirePurchaseRulesTest {
                 "gen_random_uuid(), '$esi', '$tv', 1, NULL, 0, NULL, NULL, 12, public.shop_today(), 390000)",
             "SELECT public.admin_record_hp_payment(gen_random_uuid(), '$id', 100, 'cash', NULL, public.shop_today())",
             "SELECT public.admin_waive_hp_installment(gen_random_uuid(), '${instalment(id, 1)}', 'Because')",
+            "SELECT public.hp_refresh_status()",
         )
         val notAdmins = listOf(
             office.person("Yaw", "cashier"), office.person("Mansa", "manager"), office.person("Left last year", "admin", active = false),
