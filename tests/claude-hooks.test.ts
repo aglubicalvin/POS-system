@@ -13,6 +13,7 @@ import { isMigrationPath, migrationEditVerdict } from '../scripts/hooks/guard-mi
 import { isDomainSource } from '../scripts/hooks/related-tests.mjs';
 
 const guardScript = fileURLToPath(new URL('../scripts/hooks/guard-migrations.mjs', import.meta.url));
+const relatedScript = fileURLToPath(new URL('../scripts/hooks/related-tests.mjs', import.meta.url));
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 function runGuard(input: unknown, sessionFolder = repoRoot) {
@@ -42,6 +43,9 @@ describe('hook settings', () => {
 describe('hook input', () => {
   it('reads the edited file path from Claude Code hook JSON', () => {
     expect(readHookFilePath('{"tool_name":"Edit","tool_input":{"file_path":"/r/src/a.ts"}}')).toBe('/r/src/a.ts');
+    // Claude Code opens "a.ts " as a.ts, so the hooks must see the same file.
+    expect(readHookFilePath('{"tool_name":"Edit","tool_input":{"file_path":" /r/src/a.ts "}}')).toBe('/r/src/a.ts');
+    expect(readHookFilePath('{"tool_name":"Edit","tool_input":{"file_path":"  "}}')).toBeNull();
     expect(readHookFilePath('{"tool_name":"Bash","tool_input":{"command":"ls"}}')).toBeNull();
     expect(readHookFilePath('not json')).toBeNull();
   });
@@ -149,5 +153,23 @@ describe('related tests hook', () => {
     expect(isDomainSource('src/ui/server.ts')).toBe(false);
     expect(isDomainSource('src/domain/notes.md')).toBe(false);
     expect(isDomainSource('tests/money.test.ts')).toBe(false);
+  });
+
+  it('says the tests did not run, not that they failed, in a checkout without node_modules', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'related-'));
+    try {
+      mkdirSync(join(checkout, '.git'));
+      mkdirSync(join(checkout, 'src/domain'), { recursive: true });
+      const file = join(checkout, 'src/domain/money.ts');
+      writeFileSync(file, 'export {};\n');
+      const run = spawnSync(process.execPath, [relatedScript], { input: JSON.stringify({ tool_input: { file_path: file } }), encoding: 'utf8' });
+      expect(run.status).toBe(0);
+      expect(run.stderr).toBe('');
+      const { hookSpecificOutput } = JSON.parse(run.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
+      expect(hookSpecificOutput.hookEventName).toBe('PostToolUse');
+      expect(hookSpecificOutput.additionalContext).toMatch(/did not run.*npm ci/s);
+    } finally {
+      rmSync(checkout, { recursive: true, force: true });
+    }
   });
 });
