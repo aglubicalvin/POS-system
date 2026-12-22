@@ -8,6 +8,10 @@ import { describe, expect, it } from 'vitest';
  * must still be paired after a restart, and a till keeps its pairing in the
  * browser's own storage: a kiosk, private or guest window empties that every
  * time it closes, and the shop would need an admin PIN on every till every day.
+ *
+ * That storage must keep the pairing and nothing else. In a real window, Edge
+ * offered to save the admin's PIN, and signed the till in to the Microsoft
+ * account of whoever was signed in to Windows.
  */
 const SCRIPT = fileURLToPath(new URL('../scripts/windows/till-window.ps1', import.meta.url));
 const GUIDE = fileURLToPath(new URL('../docs/install-windows.md', import.meta.url));
@@ -56,8 +60,16 @@ describe('scripts/windows/till-window.ps1', () => {
     const line = callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' '${profile}'`);
     expect(line).toBe(
       `--app="${SERVER}/?ui=new" --start-fullscreen --user-data-dir="${profile}" ` +
-        '--no-first-run --no-default-browser-check --hide-crash-restore-bubble',
+        '--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-sync',
     );
+  });
+
+  it.skipIf(!shell)('its profile never saves a PIN or a form entry, and never signs in to a Microsoft account', () => {
+    expect(JSON.parse(callFunction('Get-ProfilePreferences', 'Get-ProfilePreferences'))).toEqual({
+      credentials_enable_service: false,
+      autofill: { profile_enabled: false },
+      signin: { allowed_on_next_startup: false },
+    });
   });
 
   it.skipIf(!shell).each([
@@ -81,6 +93,7 @@ describe('scripts/windows/till-window.ps1', () => {
     expect(planned.status).toBe(0);
     for (const path of shortcuts) expect(planned.output).toContain(path);
     expect(planned.output).toContain(`--app="${SERVER}/?ui=new" --start-fullscreen`);
+    expect(planned.output).toContain('BusinessStore\\till-window\\Default\\Preferences');
     expect(planned.output).not.toContain('Done');
 
     expect(run(['-Remove', '-WhatIf']).status).toBe(0);
