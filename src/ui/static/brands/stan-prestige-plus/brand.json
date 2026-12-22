@@ -1,0 +1,24 @@
+{
+  "businessName": "STAN Prestige Plus",
+  "shortName": "STAN",
+  "tagline": "Electronics, hire purchase and sale of general goods",
+  "address": "P. O. Box 1527, Osu – Accra · GS-0797-7789",
+  "phones": [
+    "+233 26 6 648 327",
+    "+233 55 9 049 39"
+  ],
+  "email": "stanfordprestigeplus@gmail.com",
+  "receiptHeader": "",
+  "receiptFooter": "",
+  "colours": {
+    "primary": "#e01c23",
+    "primary-dark": "#630f0b",
+    "primary-light": "#fde8e9",
+    "background": "#ffffff",
+    "text": "#141414"
+  },
+  "logos": {
+    "full": "logo-full.png",
+    "mark": "logo-mark.png"
+  }
+}

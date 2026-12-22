@@ -22,6 +22,12 @@ export interface TillConfig {
   backupKeepDays: number;
   /** Receipt printers, by till name ("TILL-1") or device id. See docs/printing.md. */
   printers?: Record<string, PrinterConfig>;
+  /**
+   * The brand pack the till shows: a folder name in src/ui/static/brands/
+   * (e.g. "kofi-hardware"). Unset: the neutral pack. TILL_BRAND overrides it.
+   * Read at start-up, so switching needs a restart, not a rebuild.
+   */
+  brand?: string;
 }
 
 export class TillConfigError extends Error {
@@ -78,6 +84,8 @@ export function loadTillConfig(env: Env = process.env, cwd = process.cwd()): Til
   const deviceId = set(env.TILL_DEVICE_ID) ?? file.deviceId;
   if (db) config.db = db;
   if (deviceId) config.deviceId = deviceId;
+  const brand = set(env.TILL_BRAND) ?? (typeof file.brand === 'string' ? set(file.brand) : undefined);
+  if (brand) config.brand = brand;
   config.printers = readPrinters(file.printers);
   if (!Number.isInteger(config.port) || config.port < 0 || config.port > 65_535) {
     throw new TillConfigError(`port must be a whole number from 0 to 65535, got '${port}'`);
