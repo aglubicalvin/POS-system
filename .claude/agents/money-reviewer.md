@@ -19,8 +19,10 @@ deductions or customers.
    Money maths goes through `src/domain/money.ts`.
 2. **Schedules add up.** Instalments sum exactly to the financed amount; the last one
    takes the remainder. Look for tests with awkward numbers.
-3. **Money not received is never counted.** Pending payroll deductions, unconfirmed MoMo
-   and "credit" never count as paid in totals, balances, reports or the cash drawer.
+3. **Money not received is never counted.** Pending payroll deductions and unconfirmed MoMo
+   never count as paid in totals, balances, reports or the cash drawer. A `credit` payment
+   is money received only for a paid instalment (key `hp-installment:…`), and is never
+   cash in the drawer.
 4. **No double counting.** Retried requests, a payroll file imported twice, two tills at
    once: is each protected by an idempotency key, unique constraint or lock, and tested?
 5. **Caps.** A payment or refund can never exceed what is owed or was received, per channel.

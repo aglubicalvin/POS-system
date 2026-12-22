@@ -29,11 +29,13 @@ never invent an answer to one. Ask the owner.
 5. Instalments are due monthly from `start_date + 1 month`. Every instalment is the base
    amount except the **last, which takes whatever remains**, so the schedule always adds
    up exactly to `financed`. Test that sum for awkward numbers (financed not divisible
-   by the months, 1 month, deposit = total, deposit = 0).
+   by the months, 1 month, deposit = total, deposit = 0). Instalments of 0 are not
+   written: 5 pesewas over 12 months is one row, the last.
 6. A deposit is recorded as a confirmed cash payment with idempotency key
    `hp-deposit:<contract_id>`.
 7. The financed balance is recorded as one `payroll_deductions` row
-   (`deduction_month` = start month, status `pending`).
+   (`deduction_month` = start month, status `pending`). Its amount is what is **still
+   owed**: each payment lowers it, so it is 0 by the time the row is `paid`.
 8. `financed = 0` makes the contract `completed` at once.
 
 ## Paying an instalment (`admin_pay_hire_purchase_installment`)
@@ -42,6 +44,16 @@ never invent an answer to one. Ask the owner.
 - Only `pending` or `overdue` instalments are payable, on an `active` contract.
 - An instalment can never exceed the contract's `remaining_balance`.
 - The contract's balance drops by the amount; at zero it becomes `completed`.
+- The money received is a confirmed `payments` row: method `credit`, idempotency key
+  `hp-installment:<hp_payment_id>`. Add up received money from those rows and the
+  deposit, not from the deduction row.
+
+## Gaps in today's code (don't copy them)
+
+- Creating a contract and paying an instalment write nothing to `audit_log`.
+- The contract's sale names the oldest active user as cashier, not the admin who made it.
+- `customer_purchase_summary.total_payroll_deductions` adds up what is still owed, so a
+  customer who has paid everything shows 0.
 
 ## Statuses (CHECK constraints: don't add values without a migration)
 
@@ -57,11 +69,12 @@ The admin view shows `overdue` when `end_date` has passed on an `active` contrac
 ## Safety rules that always apply
 
 - **Money not received is never counted as received.** A payroll deduction counts as money
-  in only when it is `paid`, never at `pending` or `processed`. The same holds for MoMo.
+  in only when it is `paid`, never at `pending` or `processed` (and see above for where
+  today's code keeps the amount). MoMo counts only once it is `confirmed`.
 - **No double counting.** Importing or recording the same month's payroll file twice must
   change nothing the second time (use idempotency keys or unique constraints, and test it).
-- **Every change to a contract, instalment or deduction is in the activity log**: who, when,
-  what, and the approver.
+- **Every change to a contract, instalment or deduction must be in the activity log**: who,
+  when, what, and the approver.
 - **Authorization lives in SQL** (`public.is_admin()`, RLS), not only in the UI. The till
   still refuses hire purchase today and tells cashiers to use the paper forms; keep that
   until the owner approves the till flow.

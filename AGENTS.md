@@ -223,8 +223,8 @@ Added for the hire-purchase and payroll-deduction work. Development-time only.
 
 | Kind | File | What it does |
 | --- | --- | --- |
-| Hook (before edits) | `scripts/hooks/guard-migrations.mjs` | Blocks editing a `supabase/migrations/NNNN_*.sql` file that is already on `main` (§2), in every worktree. New migrations are allowed. |
-| Hook (after edits) | `scripts/hooks/related-tests.mjs` | After a change under `src/domain/`, runs `vitest related` on it and reports failures to the agent. |
+| Hook (before edits) | `scripts/hooks/guard-migrations.mjs` | Stops Claude Code's edit tools from changing a `supabase/migrations/NNNN_*.sql` file that is already on `main` (§2), in every worktree. New migrations are allowed. It doesn't see shell commands: the review still has to. |
+| Hook (after edits) | `scripts/hooks/related-tests.mjs` | After a change under `src/domain/`, runs `vitest related` on it and reports failures, or that the tests could not run, to the agent. |
 | Skill (owner runs it) | `.claude/skills/create-migration/` | `/create-migration`: next number, forward SQL plus rollback, security rules, tests on a disposable database. |
 | Skill (loaded by the agent) | `.claude/skills/hire-purchase-rules/` | The money rules for contracts, instalments, payroll deductions and customers, and the open decisions to ask the owner about. |
 | Subagent | `.claude/agents/money-reviewer.md` | Read-only review of money changes before the human review. |

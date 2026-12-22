@@ -9,7 +9,8 @@ export function readHookFilePath(raw) {
   try {
     const input = JSON.parse(raw);
     const path = input?.tool_input?.file_path;
-    return typeof path === 'string' && path.length > 0 ? path : null;
+    // Trimmed, as Claude Code does before it opens the file: "0005_x.sql " is 0005_x.sql.
+    return typeof path === 'string' && path.trim() !== '' ? path.trim() : null;
   } catch {
     return null;
   }
