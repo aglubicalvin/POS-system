@@ -39,8 +39,10 @@ contributors (human or AI), not a runtime component.
 | `server/tools/ProbeState.java` | Read-only parity audits (requires `PROBE_CONFIRM=yes`) |
 | `server/tools/ApplyMigration.java` | Transaction-scoped migration apply on a test DB |
 
-No MCP servers are configured for this project; see `MCP.md` for how one would be
-added and why none is present today.
+One MCP server is configured, for development only: `context7` in `.mcp.json`, for
+public library documentation (no credentials, no database access). Never send it
+code, credentials or customer data. No database MCP server is configured; see
+`MCP.md` §3 for why, and for the rules any new server must meet.
 
 ## 4. Triggers and execution conditions
 
@@ -226,6 +228,7 @@ Added for the hire-purchase and payroll-deduction work. Development-time only.
 | Skill (owner runs it) | `.claude/skills/create-migration/` | `/create-migration`: next number, forward SQL plus rollback, security rules, tests on a disposable database. |
 | Skill (loaded by the agent) | `.claude/skills/hire-purchase-rules/` | The money rules for contracts, instalments, payroll deductions and customers, and the open decisions to ask the owner about. |
 | Subagent | `.claude/agents/money-reviewer.md` | Read-only review of money changes before the human review. |
+| MCP server | `.mcp.json` → `context7` | Public library documentation (Electron, Capacitor, Expo…). No credentials; see `MCP.md` §3. |
 
 Both hooks are wired in `.claude/settings.json`, need Node 24, and are tested in
 `tests/claude-hooks.test.ts`. They add checks; they never replace the human
