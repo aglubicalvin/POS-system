@@ -15,31 +15,31 @@ const newLook = (page: Page) =>
 /** A 3:1 test logo, so a stretched image is easy to measure. */
 const WIDE_LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="300" height="100" fill="#c8102e"/></svg>';
 
-test('30. the new look shows the brand banner on login and the till, with the placeholder logo when no logo file is set', async ({ page, till }) => {
+test('30. the new look shows the brand banner on the till and the brand panel on login, with the placeholder logo when no logo file is set', async ({ page, till }) => {
   await newLook(page);
   await page.goto(till.base);
   const bar = page.locator('.brand-bar');
   await expect(bar).toHaveCount(1);
   await expect(page.locator('.brand-login .brand-logo-placeholder')).toHaveText('Your logo');
-  await expect(page.locator('.brand-login .brand-shop-name')).toHaveText('Business Store');
+  await expect(page.locator('.brand-login .brand-shop-name')).toHaveText('STAN Prestige Plus');
 
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await expect(bar).toBeVisible();
   await expect(bar.locator('.brand-logo-placeholder')).toHaveText('Your logo');
-  await expect(bar.locator('.brand-shop-name')).toHaveText('Business Store');
-  // The cashier's name sits at the banner's right, inside its height.
+  // The cashier shows as initials at the banner's right, and by name at the foot of the menu.
   const barBox = (await bar.boundingBox())!;
-  const nameBox = (await page.locator('#cashier-name').boundingBox())!;
-  expect(nameBox.x).toBeGreaterThan(barBox.x + barBox.width / 2);
-  expect(nameBox.y).toBeGreaterThanOrEqual(barBox.y);
-  expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(barBox.y + barBox.height);
+  const avatar = bar.locator('.brand-avatar');
+  await expect(avatar).toHaveText('AC');
+  const avatarBox = (await avatar.boundingBox())!;
+  expect(avatarBox.x).toBeGreaterThan(barBox.x + barBox.width / 2);
+  await expect(page.locator('.till-menu-who #cashier-name')).toHaveText('Ama Cashier');
 });
 
 test('31. a logo file keeps its shape inside the banner and never overflows it', async ({ page, till }) => {
   await newLook(page);
   // brand.json ships with no logo (the placeholder); point it at a test file here.
   await page.route('**/brand/brand.json', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ shopName: 'Business Store', logo: 'brand/logo.svg' }) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ shopName: 'STAN Prestige Plus', logo: 'brand/logo.svg' }) }),
   );
   await page.route('**/brand/logo.svg', (route) => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: WIDE_LOGO }));
   await login(page, till, 'Ama Cashier', PIN.cashier);
