@@ -133,7 +133,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_create_hire_purchase_contract` | `(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint) → uuid` | Contract, schedule, sale, deposit and stock together; refused if the total isn't the one the admin saw |
 | `admin_record_hp_payment` | `(uuid, uuid, bigint, text, text, date) → jsonb` | Money that came in; pays the oldest installment first, in part if need be |
 | `admin_waive_hp_installment` | `(uuid, uuid, text)` | Let the customer off what is still unpaid of one installment; needs a reason |
-| `hp_refresh_status` | `(uuid = null)` | Bring one contract's status, or everyone's, in line with the calendar; any signed-in user |
+| `hp_refresh_status` | `(uuid = null)` | Bring one contract's status, or everyone's, in line with the calendar |
 | `admin_create_hire_purchase_contract` (7 arguments), `admin_pay_hire_purchase_installment` | the phone app's old two | Refuse since `0011`: they know no interest |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
 

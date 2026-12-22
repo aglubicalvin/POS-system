@@ -6,18 +6,29 @@
 -- made with the new rules: the old tables have nowhere to keep them. Restore a
 -- backup or fix forward then.
 --
--- The activity log keeps its rows. Instalments someone had marked 'overdue' by
--- hand before 0011 stay 'pending'.
+-- Older contracts get their payroll deduction back as it was. Those that went two
+-- months late under 0011 are active again, because the old functions take no payment
+-- on a defaulted one. The monthly rate is lost. The activity log keeps its rows.
+-- Instalments someone had marked 'overdue' by hand before 0011 stay 'pending'.
 
 do $$
 begin
   if exists (select 1 from public.hire_purchase_contracts where request_id is not null)
-     or exists (select 1 from public.hire_purchase_receipts)
+     or exists (select 1 from public.hire_purchase_receipts where recorded_by is not null)
      or exists (select 1 from public.hire_purchase_payments where waive_request_id is not null) then
     raise exception 'hire purchase records made with the 0011 rules would be lost: nothing was undone';
   end if;
 end;
 $$;
+
+update public.hire_purchase_contracts c
+   set status = 'active', updated_at = now()
+ where c.status = 'defaulted'
+   and exists (select 1 from public.audit_log a
+                where a.device_id = 'office' and a.action = 'hp.status_changed' and a.entity_id = c.contract_id::text);
+update public.payroll_deductions
+   set status = replaced_status, updated_at = now() where replaced_status is not null;
+alter table public.payroll_deductions drop column replaced_status;
 
 drop view public.hire_purchase_overview;
 

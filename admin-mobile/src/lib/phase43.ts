@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabase';
+import { formatPeso } from './summary';
 
 export type PaymentChannel = 'cash' | 'ghana_card' | 'payroll_deduction' | 'momo';
 export interface Customer {
@@ -51,6 +52,14 @@ export interface HirePurchaseContract {
   end_date: string | null;
   days_remaining: number | null;
   display_status: string;
+}
+export interface Installment {
+  hp_payment_id: string;
+  amount: number;
+  paid_amount: number;
+  waived_amount: number;
+  due_date: string;
+  status: string;
 }
 export interface InventoryRow {
   product_id: string;
@@ -114,10 +123,21 @@ export async function listPurchases(search = ''): Promise<Purchase[]> {
   return (data ?? []) as Purchase[];
 }
 
-export async function listHirePurchasePayments(contractId: string): Promise<Array<{ hp_payment_id: string; amount: number; due_date: string; paid_at: string | null; status: string }>> {
-  const { data, error } = await client().from('hire_purchase_payments').select('hp_payment_id,amount,due_date,paid_at,status').eq('contract_id', contractId).order('due_date');
+export async function listHirePurchasePayments(contractId: string): Promise<Installment[]> {
+  const { data, error } = await client().from('hire_purchase_payments').select('hp_payment_id,amount,paid_amount,waived_amount,due_date,status').eq('contract_id', contractId).order('due_date');
   if (error) throw new Error(`installments query failed: ${error.message}`);
-  return (data ?? []) as Array<{ hp_payment_id: string; amount: number; due_date: string; paid_at: string | null; status: string }>;
+  return (data ?? []) as Installment[];
+}
+
+/** One installment as the schedule shows it. It can be paid in parts, and what is waived was never paid. */
+export function installmentLine(row: Pick<Installment, 'amount' | 'paid_amount' | 'waived_amount' | 'due_date' | 'status'>): string {
+  const amount = Number(row.amount);
+  const paid = Number(row.paid_amount);
+  const waived = Number(row.waived_amount);
+  let state = row.status;
+  if (waived > 0) state = `${formatPeso(paid)} paid, ${formatPeso(waived)} waived`;
+  else if (paid > 0 && paid < amount) state = `${formatPeso(paid)} paid, ${formatPeso(amount - paid)} to go`;
+  return `${row.due_date} · ${formatPeso(amount)} · ${state}`;
 }
 
 export async function listHirePurchase(): Promise<HirePurchaseContract[]> {

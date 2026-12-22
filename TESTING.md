@@ -49,7 +49,7 @@ the E2E script).
 | `HirePurchaseRulesTest` (22) | interest, schedules, payments, waiving, late payment, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (17) | every migration in order, rollbacks, who can reach which table and function |
+| `CleanReplayMigrationTest` (18) | every migration in order, rollbacks, who can reach which table and function |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test` (11 classes, 0 failures on the last full run).

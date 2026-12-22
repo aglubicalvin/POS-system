@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatPeso } from '@/lib/summary';
-import { contractCountdown, listHirePurchase, listHirePurchasePayments, type HirePurchaseContract } from '@/lib/phase43';
+import { contractCountdown, installmentLine, listHirePurchase, listHirePurchasePayments, type HirePurchaseContract, type Installment } from '@/lib/phase43';
 
-type Installment = { hp_payment_id: string; amount: number; due_date: string; paid_at: string | null; status: string };
 export default function HirePurchaseScreen() {
   const [contracts, setContracts] = useState<HirePurchaseContract[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -40,7 +39,7 @@ export default function HirePurchaseScreen() {
           <Text style={[styles.countdown, countdown.overdue && styles.error]}>{countdown.label} · {row.display_status}</Text>
           <Text style={styles.link}>{open === row.contract_id ? 'Hide payment schedule' : 'View payment schedule'}</Text>
         </Pressable>
-        {open === row.contract_id ? (installments[row.contract_id] ?? []).map((p) => <Text key={p.hp_payment_id} style={styles.installment}>{p.due_date} · {formatPeso(Number(p.amount))} · {p.status}</Text>) : null}
+        {open === row.contract_id ? (installments[row.contract_id] ?? []).map((p) => <Text key={p.hp_payment_id} style={styles.installment}>{installmentLine(p)}</Text>) : null}
       </View>;
     })}
     {!contracts.length ? <Text style={styles.body}>No hire-purchase contracts recorded.</Text> : null}

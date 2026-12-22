@@ -19,10 +19,14 @@
 -- Money received has one home, `payments`. hire_purchase_receipts adds who
 -- recorded a payment, the day it came in and the contract it is for;
 -- hire_purchase_allocations says which instalments it paid. Waived amounts are
--- kept apart, so they are never counted as received.
+-- kept apart, so they are never counted as received. An admin records money after
+-- seeing it arrive, so that record is its confirmation, MoMo, card and bank money
+-- included, as a manager's check is at the till.
 --
--- Contracts that already exist keep their figures, with a rate and interest of 0.
--- The two functions the phone app used refuse from now on: they know no interest.
+-- Contracts that already exist keep their figures, with a rate and interest of 0,
+-- and what they were paid before is listed with the rest. Their one payroll
+-- deduction for the whole balance is closed: 0012 makes one per month. The two
+-- functions the phone app used refuse from now on: they know no interest.
 --
 -- Apply order: after 0010. Rollback: 0011_hire_purchase_rules.rollback.sql.
 
@@ -101,7 +105,7 @@ create table public.hire_purchase_receipts (
   contract_id uuid not null references public.hire_purchase_contracts (contract_id),
   request_id  uuid not null unique,
   received_on date not null,
-  recorded_by uuid not null references public.profiles (id),
+  recorded_by uuid references public.profiles (id), -- null for money from before this migration
   recorded_at timestamptz not null default now()
 );
 create index hire_purchase_receipts_contract_idx on public.hire_purchase_receipts (contract_id, received_on);
@@ -113,6 +117,29 @@ create table public.hire_purchase_allocations (
   primary key (payment_id, hp_payment_id)
 );
 create index hire_purchase_allocations_installment_idx on public.hire_purchase_allocations (hp_payment_id);
+
+-- What older contracts were paid before. The old functions didn't note by whom.
+insert into public.hire_purchase_receipts (payment_id, contract_id, request_id, received_on, recorded_at)
+select p.payment_id, old.contract_id, gen_random_uuid(), (p.created_at at time zone 'Africa/Accra')::date, p.created_at
+  from (
+    select c.contract_id, 'hp-deposit:' || c.contract_id::text as key from public.hire_purchase_contracts c
+    union all
+    select i.contract_id, 'hp-installment:' || i.hp_payment_id::text from public.hire_purchase_payments i
+  ) old
+  join public.payments p on p.idempotency_key = old.key;
+insert into public.hire_purchase_allocations (payment_id, hp_payment_id, amount)
+select p.payment_id, i.hp_payment_id, p.amount
+  from public.hire_purchase_payments i
+  join public.payments p on p.idempotency_key = 'hp-installment:' || i.hp_payment_id::text;
+
+-- Each payment used to lower a contract's one deduction for its whole balance. Nothing
+-- does any more, so it is closed, before someone counts it as money a second time.
+alter table public.payroll_deductions
+  add column replaced_status text; -- what it was, for the rollback
+update public.payroll_deductions d
+   set replaced_status = d.status, status = 'cancelled', updated_at = now()
+  from public.hire_purchase_contracts c
+ where c.sale_id = d.sale_id and d.status in ('pending', 'processed');
 
 -- Admins read them. Nobody signed in writes them: only the functions below do.
 alter table public.hp_settings               enable row level security;
@@ -199,8 +226,9 @@ $$;
 -- 3. Who did what
 -- ------------------------------------------------------------------
 -- The activity log is one hash chain per device, and the office has its own.
--- Each row's hash covers the row and the hash before it, as src/domain/audit.ts
--- does for a till, so a changed or missing row shows.
+-- Each row's hash covers the row and the hash before it, so a changed or missing row
+-- shows. The idea is the till's (src/domain/audit.ts), but the hashed text differs:
+-- office rows are checked with office_audit_hash, not with the till's verifyChain.
 create function public.office_audit_hash(
   p_seq bigint, p_at timestamptz, p_actor text, p_action text,
   p_entity_type text, p_entity_id text, p_details jsonb, p_prev_hash text
@@ -323,13 +351,17 @@ $$;
 
 -- The only place that changes a contract's status: paid off, two months late, or
 -- active. It writes what the figures and the calendar already say, so the log
--- names nobody, and anyone signed in may run it. It skips a contract that someone
--- is changing at this moment, because that change ends with this too.
+-- names nobody. It skips a contract that someone is changing at this moment, because
+-- that change ends with this too. An admin may run it; a later migration also runs
+-- it for the tills, with nobody signed in.
 create function public.hp_refresh_status(p_contract_id uuid default null) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   v record;
 begin
+  if auth.uid() is not null and not public.is_admin() then
+    raise exception 'only an admin may bring contracts up to date' using errcode = '42501';
+  end if;
   for v in
     select c.contract_id, c.status, o.due_date, s.new_status
       from public.hire_purchase_contracts c
