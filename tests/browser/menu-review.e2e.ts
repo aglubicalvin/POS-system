@@ -68,3 +68,13 @@ test('47. the banner hides whenever the till screen is hidden (pairing, login)',
   await expect(page.locator('.brand-bar')).toBeHidden();
   await expect(menu(page)).toBeHidden();
 });
+
+test('48. on a narrow screen the sale screen is one column: products, then the cart below', async ({ page, till }) => {
+  await newLook(page);
+  await page.setViewportSize({ width: 600, height: 900 });
+  await login(page, till, 'Esi Admin', PIN.admin);
+  const catalog = (await page.locator('#catalog').boundingBox())!;
+  const cart = (await page.locator('#cart').boundingBox())!;
+  expect(catalog.width).toBeGreaterThan(300);
+  expect(cart.y).toBeGreaterThanOrEqual(catalog.y + catalog.height - 1);
+});
