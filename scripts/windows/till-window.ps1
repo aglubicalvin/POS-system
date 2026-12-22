@@ -3,10 +3,10 @@
   Make the till open by itself, full screen, on a till PC - and stay paired.
 
 .DESCRIPTION
-  Run once on every till PC, the server PC too, signed in to Windows as the
-  person who uses the till. No administrator rights needed. It makes two
+  Run once on every till PC, the server PC too, signed in to the one Windows
+  account that PC always uses. No administrator rights needed. It makes two
   shortcuts called "Business Store Till": one on the desktop, and one that opens
-  the till each time that person signs in to Windows.
+  the till each time that account signs in to Windows.
 
   The till opens in Microsoft Edge, in a browser profile of its own
   (%LOCALAPPDATA%\BusinessStore\till-window), so it is still paired after a
