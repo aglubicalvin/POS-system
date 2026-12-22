@@ -222,3 +222,31 @@ Framer Motion (`motion/react`) needs React and a package install, so its pattern
   - a sale number and an "Online" badge;
   - the till name in the banner (no API returns it to the sale screen);
   - a logo on the printed receipt (printing is unchanged; only the on-screen receipt shows it).
+
+## 10. STAN Prestige Plus: banner and side menu (new look only)
+
+Section 9 described the earlier white-and-red brand: an awning banner and placeholder colours. This section replaces it.
+
+- **Colours** (`brand/tokens.css`):
+  - brand red `#e01c23` for the main actions, the open tab, badges and the line under the banner;
+  - dark red `#630f0b` for pressed states, headings and the focus ring;
+  - light red `#fde8e9` for soft highlights;
+  - white;
+  - `#141414` for text, and the greys `#4a4f57`, `#d5d7db` and `#f6f7f9`;
+  - `#6b7079` for input edges, because they need 3:1 contrast and `#d5d7db` is only 1.44:1;
+  - green `#166534` on `#dcfce7` for paid up and confirmed.
+  No blue remains; test 39 checks the computed colours of the rendered screens. The logo image is shown as supplied.
+- **Banner** (`brand/brand-bar.js`, `brand/brand.css`): white, with a 3 px red line underneath. It holds the menu button, the logo slot, the till's own scan box (moved, same element), the till's shift chip and its Open/Close shift and Last Z-report buttons (moved), and the user's initials.
+- **Side menu** (`brand/side-menu.js`, `brand/side-menu.css`):
+  - Open (option B): 270 px, the open tab solid red with white text.
+  - Folded (option C's strip): 76 px, the top section only, icon over a short label, the open tab light red.
+  - Sections fold with a chevron, and long sections show 3 tabs plus "Show N more".
+  - The fold and section choices are saved per user on the till, in `localStorage["till-menu:<userId>"]`. With nothing saved, screens narrower than 1200 px start folded.
+- **The till's own buttons are moved, not copied:** Find sale, Unconfirmed MoMo, Sales report, Manage (as Products), Discount limit and Log out. app.js still decides who sees them, and the server still refuses what a role may not do. Goods received, Staff & PINs, Backups, Data import and the cash-up limit open Manage at their form.
+- **Settings** shows to managers and admins, so managers keep the cash-up and discount limits they have today. The rest of Admin is for admins only.
+- **Pages** for tabs with no backend say "Not available in the till yet — keep using the paper forms" and hold no controls: Customers, Hire purchase, Payroll deductions, Suppliers, Sales history, Activity log, and Tills & devices. The Hire purchase page lays out the Goods Received Form columns.
+- **Dialogs stay dialogs:** each opens from the menu over the page, and the menu is usable again once it is closed.
+- **Motion:** `vendor/motion.js` is the framework-free build of Framer Motion (`motion` 15.0.3, MIT), copied byte-for-byte (unit test). It springs the menu fold (stiffness 400, damping 40) and gives a press to taps (scale 0.97, then a spring back). It is skipped under reduced motion.
+- **Badges:** the unconfirmed MoMo count and the staff count, from real data only. "Due today" and the number of tills have no data, so they show no badge.
+- **Logo files:** put `logo-full.png` (and later `logo-mark.png`) in `src/ui/static/brand/`, then set `"logo": "brand/logo-full.png"` in `brand/brand.json`. File names may not contain spaces. Until then, the "Your logo" placeholder shows.
+- **Not done:** the till's name in the banner (no API gives it to the sale screen), and a logo on the printed receipt (printing is unchanged).

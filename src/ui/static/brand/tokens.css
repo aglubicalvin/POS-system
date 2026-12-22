@@ -1,23 +1,29 @@
 /*
- * The shop's brand colours, in one place. Swap these values for the company's
- * real red and white; everything in the new look reads them from here.
- * Placeholder values until the real codes arrive. Checked pairs (WCAG AA 4.5:1):
- *   --brand-on (#ffffff) on --brand (#c8102e)          5.88:1
- *   --brand-on on --brand-strong (#9e0b22)             8.32:1
- *   --brand on --brand-surface (#ffffff)               5.88:1
- *   --brand on --brand-tint (#fdecee)                  5.16:1
- * Other apps can use the same values by putting class="brand-theme" on <html>.
- * Errors and "not received" do not use these: they keep their own, darker
- * shade (--ui-danger in app-new.css) and always carry an icon or words.
+ * STAN Prestige Plus colours, in one place: red and white, with near-black and
+ * greys for readability. Swap values here only. Checked pairs (WCAG AA 4.5:1):
+ *   white on --brand (#e01c23)                4.82:1  (any size)
+ *   --brand on white                          4.82:1
+ *   --brand-strong (#630f0b) on --brand-tint  11.16:1
+ *   white on --brand-strong                   13.09:1
+ *   --ink-2 (#4a4f57) on white                 8.24:1
+ * Not used: --brand text on --brand-tint (4.10:1, fails); the open tab uses
+ * --brand-strong instead. The logo is shown as supplied and is not recoloured.
+ * Other apps can use these by putting class="brand-theme" on <html>.
  */
 :root[data-ui='new'],
 .brand-theme {
-  --brand: #c8102e;
-  --brand-strong: #9e0b22;
-  --brand-tint: #fdecee;
+  --brand: #e01c23;
+  --brand-strong: #630f0b;
+  --brand-tint: #fde8e9;
   --brand-on: #ffffff;
   --brand-surface: #ffffff;
-  --brand-page: #faf7f7;
-  --brand-bar-height: 56px;
-  --brand-awning: 12px;
+  --brand-page: #f6f7f9;
+  --ink: #141414;
+  --ink-2: #4a4f57;
+  --line: #d5d7db;
+  --soft: #f6f7f9;
+  --brand-bar-height: 64px;
+  --brand-line: 3px;
+  --menu-open: 270px;
+  --menu-folded: 76px;
 }

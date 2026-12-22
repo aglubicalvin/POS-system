@@ -7,9 +7,13 @@ import { expect, login, PIN, test } from './fixture.ts';
  * role, and every existing screen reachable from it. With the look off, none of it.
  */
 
+/** New look on, as a till where "Show more" was opened (test 35 clears that itself). */
 const newLook = (page: Page) =>
   page.addInitScript(() => {
     localStorage.setItem('till-ui', 'new');
+    if (localStorage.getItem('till-menu:*') === null) {
+      localStorage.setItem('till-menu:*', JSON.stringify({ more: { records: true, admin: true, stock: true } }));
+    }
   });
 
 const menu = (page: Page) => page.locator('nav.till-menu');
@@ -38,9 +42,11 @@ test('34. the menu button folds the menu to an icon strip with the top section o
 });
 
 test('35. sections fold with their chevron, "Show N more" reveals the rest, and both are remembered for the user', async ({ page, till }) => {
-  await newLook(page);
-  // Start this user from no saved menu state (the fixture saves "show all" for the suite).
-  await page.addInitScript(() => localStorage.removeItem('till-menu:*'));
+  // Start this user from no saved menu state.
+  await page.addInitScript(() => {
+    localStorage.setItem('till-ui', 'new');
+    localStorage.setItem('till-menu:*', '{}');
+  });
   await login(page, till, 'Esi Admin', PIN.admin);
   const records = menu(page).getByRole('button', { name: 'Records' });
   await expect(records).toHaveAttribute('aria-expanded', 'true');
@@ -177,20 +183,23 @@ test('38. keyboard only: fold the menu, unfold it, and open a tab with Enter', a
   }
 });
 
-/** Blue = hue 190-260 with HSL saturation of 15% or more (the brand's greys are below that). */
+/**
+ * Blue = hue 190-260 with a chroma (max - min channel) of at least 0.08. Chroma,
+ * not HSL saturation: near white, HSL saturation is inflated, so the shop's own
+ * light grey #F6F7F9 would read as 18% "saturated". Slate #475569 (chroma 0.13)
+ * and every real blue are still caught; the greys #4A4F57 and #F6F7F9 are not.
+ */
 function isBlue(rgb: string): boolean {
   const m = rgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
   if (!m || (m[4] !== undefined && Number(m[4]) === 0)) return false;
   const [r, g, b] = [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return false;
-  const d = max - min;
-  const s = d / (1 - Math.abs(2 * l - 1));
-  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const chroma = max - min;
+  if (chroma < 0.08) return false;
+  let h = max === r ? ((g - b) / chroma) % 6 : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4;
   h = (h * 60 + 360) % 360;
-  return h >= 190 && h <= 260 && s >= 0.15;
+  return h >= 190 && h <= 260;
 }
 
 test('39. no blue colour is left in the new look (the logo image aside)', async ({ page, till }) => {
