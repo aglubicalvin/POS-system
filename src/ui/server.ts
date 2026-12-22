@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative as relativePath, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get, run, transaction, type Db } from '../db/db.ts';
 import { createApproval } from '../domain/approvals.ts';
@@ -1817,6 +1817,11 @@ function serveStatic(res: ServerResponse, relative: string): void {
   if (!file.startsWith(resolve(STATIC_DIR))) {
     return respondJson(res, 403, { error: 'forbidden' });
   }
+  // Brand packs only through /brand-pack/ (the active pack's own logos): check the
+  // resolved path, so "..", "." and backslashes cannot reach brands/ another way.
+  // Upper and lower case are the same folder on Windows.
+  const inside = relativePath(resolve(STATIC_DIR), file).split(/[\\/]/)[0] ?? '';
+  if (inside.toLowerCase() === 'brands') return respondJson(res, 404, { error: 'not found' });
   try {
     const content = readFileSync(file);
     const ext = relative.slice(relative.lastIndexOf('.'));
