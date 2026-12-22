@@ -2,12 +2,15 @@
 
 PostgreSQL 18 (Supabase). Canonical DDL: `server/src/main/resources/db/schema.sql`
 (recorded as migration `0000 baseline_schema`). Admin extensions live in
-`supabase/migrations/0001`–`0009`. The till uses a parallel SQLite dialect in
+`supabase/migrations/0001`–`0010`. The till uses a parallel SQLite dialect in
 `src/db/schema.ts`; the two are kept field-identical by `tests/schema.test.ts`.
 
 Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views,
 20 policies, 12 functions, 5 triggers, 60 foreign keys, 111 CHECK constraints,
 68 UNIQUE constraints, 0 sequences, 0 tables without a primary key.**
+`0010` adds one policy (21) and turns on row level security for the 14 tables that
+had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
+measured on a project).
 
 ## 1. Table structures
 
@@ -114,6 +117,7 @@ erDiagram
 | `0007_mobile_money_reconciliation` | reconcile RPC, payments constraints | **no** |
 | `0008_authorize_admin_policies` | retargets 15 admin policies to `authenticated` | yes |
 | `0009_phase47_faults` | faults, approval_queues, supervisor role, block triggers | yes |
+| `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, new tables start closed | yes (the public key stays out) |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in
@@ -139,7 +143,7 @@ apply). The 0006/0007 rollback gap is tracked in `docs/production-readiness.md`.
 | Orphan `payments.sale_id` | 0 |
 | MD5 checksums, live vs backup (customers, sales, profiles, payments) | match |
 | Sequences | 0 — all keys are client-supplied text or `gen_random_uuid()` |
-| RLS enabled | on every client-reachable table |
+| RLS enabled | on 16 of 30 tables (the other 14 were open until `0010`) |
 | `search_path` pinned | 12/12 public functions |
 
 The dev project was rebuilt from these migrations with its data preserved; the

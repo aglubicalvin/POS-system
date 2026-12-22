@@ -184,14 +184,15 @@ guarantee and reports `database_identity=confirmed_by_tls_and_expected_target`
 when the session does not expose a project suffix. The project identity is
 ultimately the operator's `POS_EXPECTED_TARGET` assertion, backed by verified TLS.
 
-To apply migrations `0001`-`0009` afterwards (deliberate, separate step):
+To apply migrations `0001`-`0010` afterwards (deliberate, separate step):
 
 ```bash
 supabase projects list
 for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
          0004_rpc_search_path_hardening 0005_customers_payroll_hirepurchase \
          0006_phase43_workflows 0007_mobile_money_reconciliation \
-         0008_authorize_admin_policies 0009_phase47_faults; do
+         0008_authorize_admin_policies 0009_phase47_faults \
+         0010_lock_open_tables; do
   supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql"
 done
 ```
@@ -205,7 +206,23 @@ CHECK_URL=jdbc:postgresql://<host>:5432/postgres CHECK_USER=… CHECK_PASS=… \
 PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
-Expected: 30 tables, 6 views, 20 policies, 12 functions, 5 triggers.
+Expected: 30 tables, all with row level security, 6 views, 21 policies,
+12 functions, 5 triggers.
+
+Then run this check in the Supabase SQL editor (it only reads). It must return
+**no rows**. A row is a table without access rules, or one that the public key,
+which ships inside the phone app, can still reach:
+
+```sql
+select c.relname as table_name, c.relrowsecurity as has_access_rules,
+       has_table_privilege('anon', c.oid, 'SELECT') as public_can_read,
+       has_table_privilege('anon', c.oid, 'UPDATE') as public_can_change
+from pg_class c
+where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and (not c.relrowsecurity
+       or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE'))
+order by 1;
+```
 
 ### Migration runner exit codes (`server/tools/ApplyMigration.java`)
 

@@ -88,9 +88,10 @@ $$;
 create or replace function public.is_supervisor() returns boolean … is_admin() and is_supervisor …
 ```
 
-19 of 20 policies target `authenticated`; the one `{public}` policy
-(`profiles_self_read`) filters on `auth.uid() = id` and is verified to return zero
-rows to anon.
+20 of 21 policies target `authenticated`; the one `{public}` policy
+(`profiles_self_read`) filters on `auth.uid() = id`. Since `0010` the public key
+(`anon`) holds no right on any table or view, so it is refused before any policy
+is read.
 
 ## 10. Profile management and deactivation
 

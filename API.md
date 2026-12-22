@@ -91,12 +91,13 @@ terminal state.
 
 ## 2. Admin API (PostgREST)
 
-Every read is RLS-gated. Anonymous requests return **zero rows**, never data.
+Every read is RLS-gated. The public key alone reaches no table or view: requests
+without a sign-in are **refused** (`0010`).
 
 | Table/view | Method | Who |
 | --- | --- | --- |
 | `profiles` | SELECT | own row (any authenticated); all rows (admin) |
-| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
+| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
 | the six views | SELECT | admin only; `security_invoker` |
 | `product_categories`, `product_price_audit` | SELECT | admin |
 
