@@ -96,7 +96,9 @@ test('49. on a phone-width screen the scan box keeps a usable width and no banne
   expect(box.x + box.width).toBeLessThanOrEqual(360);
 
   // Everything else in the banner is on the screen, and nothing sits on the scan box.
-  const parts = await page.locator('.brand-bar button:visible, .brand-bar .brand-avatar:visible, .brand-bar .brand-logo-placeholder:visible').all();
+  const parts = await page
+    .locator('.brand-bar button:visible, .brand-bar .brand-avatar:visible, .brand-bar .brand-logo:visible, .brand-bar .brand-logo-placeholder:visible')
+    .all();
   expect(parts.length).toBeGreaterThanOrEqual(4);
   for (const part of parts) {
     const other = (await part.boundingBox())!;
