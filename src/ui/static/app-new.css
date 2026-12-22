@@ -184,16 +184,8 @@
   font-weight: 600;
 }
 
-/* The list of MoMo not yet confirmed: the pending colour everywhere. */
-[data-ui='new'] #momo-pending {
-  background: var(--ui-pending-bg);
-  border-color: var(--ui-pending-border);
-  color: var(--ui-pending);
-}
-
-[data-ui='new'] #logout {
-  color: var(--ui-danger);
-}
+/* Unconfirmed MoMo and Log out are menu tabs now, styled like the others
+   (brand/side-menu.css); the old header chip colours are gone. */
 
 /* -------------------------------------------------------------- the layout */
 
@@ -1589,4 +1581,10 @@
 
 [data-ui='new'] #momo-rows .momo-not-received::before {
   content: '\2715  ';
+}
+
+/* Table rules: the shop's own hairline grey, not the old palette's. */
+[data-ui='new'] th,
+[data-ui='new'] td {
+  border-bottom-color: var(--ui-hairline);
 }
