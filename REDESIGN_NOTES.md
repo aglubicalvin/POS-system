@@ -344,3 +344,10 @@ The till shows whichever company's **brand pack** is active. No company's name, 
    - a logo error means "Your logo" is showing.
 
 For STAN Prestige Plus, the shop's `till.config.json` must say `"brand": "stan-prestige-plus"`. Without it, the till shows the neutral "Business Store Till".
+
+## 13. Required checks on `main`: do these with the merges
+
+- When #16 merges, add `browser-new-look` to `main`'s required checks in the same step.
+- When #18 merges, add `browser-sample-co`.
+
+Not before: a required check blocks every PR into `main` whose branch doesn't have that CI job yet.
