@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import { addToCart, expect, login, PIN, setPayment, test } from './fixture.ts';
+import { readFileSync } from 'node:fs';
+import { addToCart, brandPack, expect, login, PIN, setPayment, test } from './fixture.ts';
 
 /**
  * The shop's brand in the new look: a banner with the logo slot and shop name on
@@ -12,20 +13,22 @@ const newLook = (page: Page) =>
     localStorage.setItem('till-ui', 'new');
   });
 
-/** A 3:1 test logo, so a stretched image is easy to measure. */
-const WIDE_LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100"><rect width="300" height="100" fill="#c8102e"/></svg>';
+/** A 3:1 test logo (300x100 PNG), so a stretched image is easy to measure. */
+const WIDE_LOGO = readFileSync('tests/browser/fixtures/wide-logo.png');
 
-test('30. the new look shows the brand banner on the till and the brand panel on login, with the placeholder logo when no logo file is set', async ({ page, till }) => {
+test('30. the new look shows the active brand: its name on the login panel, its logo in the banner, the cashier at the right', async ({ page, till }) => {
   await newLook(page);
   await page.goto(till.base);
   const bar = page.locator('.brand-bar');
   await expect(bar).toHaveCount(1);
-  await expect(page.locator('.brand-login .brand-logo-placeholder')).toHaveText('Your logo');
-  await expect(page.locator('.brand-login .brand-shop-name')).toHaveText('STAN Prestige Plus');
+  await expect(page.locator('.brand-login .brand-shop-name')).toHaveText(brandPack().businessName);
 
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await expect(bar).toBeVisible();
-  await expect(bar.locator('.brand-logo-placeholder')).toHaveText('Your logo');
+  // The pack's own logo, loaded (not the placeholder), at its own shape.
+  const logo = bar.locator('img.brand-logo');
+  await expect(logo).toBeVisible();
+  expect(await logo.evaluate((img: any) => img.complete && img.naturalWidth > 0)).toBe(true);
   // The cashier shows as initials at the banner's right, and by name at the foot of the menu.
   const barBox = (await bar.boundingBox())!;
   const avatar = bar.locator('.brand-avatar');
@@ -37,11 +40,12 @@ test('30. the new look shows the brand banner on the till and the brand panel on
 
 test('31. a logo file keeps its shape inside the banner and never overflows it', async ({ page, till }) => {
   await newLook(page);
-  // brand.json ships with no logo (the placeholder); point it at a test file here.
-  await page.route('**/brand/brand.json', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ shopName: 'STAN Prestige Plus', logo: 'brand/logo.svg' }) }),
-  );
-  await page.route('**/brand/logo.svg', (route) => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: WIDE_LOGO }));
+  // Point the page at a 3:1 test logo, whatever the active pack's logo is.
+  await page.route('**/brand/brand.json', async (route) => {
+    const body = JSON.parse((await (await route.fetch()).text()) || '{}');
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...body, logoFull: '/brand-pack/wide-logo.png' }) });
+  });
+  await page.route('**/brand-pack/wide-logo.png', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: WIDE_LOGO }));
   await login(page, till, 'Ama Cashier', PIN.cashier);
   const logo = page.locator('.brand-bar img.brand-logo');
   await expect(logo).toBeVisible();
