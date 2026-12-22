@@ -1211,8 +1211,9 @@
   display: none;
 }
 
-/* The banner and menu belong to the till; the login screen has its brand panel. */
-[data-ui='new'] body:has(#login-view:not([hidden])) > .brand-bar,
+/* The banner and menu belong to the till: hidden whenever the till is (login,
+   pairing). The login screen has its own brand panel. */
+[data-ui='new'] body:has(#till-view[hidden]) > .brand-bar,
 [data-ui='new'] body:has(#till-view[hidden]) > .till-menu {
   display: none;
 }

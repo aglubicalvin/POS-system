@@ -270,6 +270,8 @@ test('39. no blue colour is left on any new-look screen (the logo image aside)',
 
   await tab(page, 'Reports').click();
   await page.click('#report-run');
+  // The report fills in after the request answers: sweep the rows, not an empty table.
+  await expect(page.locator('#report-rows tr')).not.toHaveCount(0);
   await sweep('reports');
   await page.click('#report-close');
 
