@@ -95,3 +95,43 @@ describe('serving the active brand pack', () => {
     }
   });
 });
+
+/**
+ * The real packs folder (src/ui/static/brands/) sits inside the till's static
+ * files, so no tidied-up path may reach another pack through the ordinary file
+ * handler: "..", ".", backslashes and upper case all resolve to the same folder.
+ */
+describe('the ordinary file handler never serves a brand pack', () => {
+  let real: TillUiHandle;
+  beforeAll(async () => {
+    const store = seedStore();
+    real = await startTillUi(store.db, { port: 0, deviceId: store.deviceId, brand: 'stan-prestige-plus' });
+  });
+  afterAll(async () => real.close());
+
+  it('refuses every spelling of a path into brands/', async () => {
+    const sample = JSON.parse((await import('node:fs')).readFileSync('src/ui/static/brands/sample-co/brand.json', 'utf8'));
+    for (const path of [
+      '/brands/sample-co/brand.json',
+      '/BRANDS/sample-co/brand.json',
+      '/brand/../brands/sample-co/brand.json',
+      '/./brands/sample-co/brand.json',
+      '/x/../Brands/sample-co/brand.json',
+      '/brand\\..\\brands\\sample-co\\brand.json',
+      '/brand/%2e%2e/brands/sample-co/brand.json',
+      '/brands/sample-co/logo-full.png',
+    ]) {
+      const res: { status: number; body: string } = await new Promise((resolve, reject) => {
+        const req = request({ host: '127.0.0.1', port: real.port, path, method: 'GET' }, (r) => {
+          let body = '';
+          r.on('data', (c) => (body += c));
+          r.on('end', () => resolve({ status: r.statusCode ?? 0, body }));
+        });
+        req.on('error', reject);
+        req.end();
+      });
+      expect(res.status, path).toBeGreaterThanOrEqual(400);
+      expect(res.body.includes(sample.businessName), path).toBe(false);
+    }
+  });
+});
