@@ -250,3 +250,41 @@ Section 9 described the earlier white-and-red brand: an awning banner and placeh
 - **Badges:** the unconfirmed MoMo count and the staff count, from real data only. "Due today" and the number of tills have no data, so they show no badge.
 - **Logo files:** put `logo-full.png` (and later `logo-mark.png`) in `src/ui/static/brand/`, then set `"logo": "brand/logo-full.png"` in `brand/brand.json`. File names may not contain spaces. Until then, the "Your logo" placeholder shows.
 - **Not done:** the till's name in the banner (no API gives it to the sale screen), and a logo on the printed receipt (printing is unchanged).
+
+## 11. For the reviewer: changes after the red tests, the vendored file and one extra tab
+
+### Tests changed after the red-tests commit (134a7a9)
+
+- **Test 39, "no blue":**
+  - **Why it changed:**
+    - As first written, it called a colour blue when its hue was 190–260 and its HSL saturation was at least 0.15.
+    - Near white, HSL saturation is inflated, so the shop's own light grey `#F6F7F9` counted as 18% saturated and blue. The first build run reported 207 such elements: table headers, Manage forms and the scan box.
+    - It now measures chroma instead: the largest colour channel minus the smallest, at least 0.08.
+  - **What still fails it:** real blues and the old slate greys (`#475569` has chroma 0.13).
+  - **What now passes:** the greys the shop chose, `#4A4F57` and `#F6F7F9`.
+  - **The sweep was widened later**, in its own commit. It now covers every new-look screen: login, sale, the cash-up page and dialog, Z-report, receipt, find sale (results and detail), MoMo, reports, hire purchase and Manage.
+  - **The wider sweep is proven to work:** a blue planted on the MoMo and Z-report close buttons made it fail, and it passed again once the plant was removed.
+- **Tests 36–37:**
+  - **Why they changed:** they expect the "Show more" lists already open. Only the new-look test hook (`TILL_UI=new`) saved that state, so with the look off the menu showed 3 tabs per section and the tests failed.
+  - **The fix:** each test now saves the state itself, and test 35 clears it to test the default.
+  - **What did not change:** the menu code and the expected tab lists.
+
+### Why `motion` is vendored
+
+- **What it is:** the npm package `motion` 15.0.3 by Motion B.V., the framework-free build of Framer Motion.
+  - Licence: MIT; the text is in `src/ui/static/vendor/motion.LICENSE.txt`.
+  - It was added as an exact devDependency (`"motion": "15.0.3"`) with your approval.
+- **Why it's copied into the till:** the till is plain HTML and JavaScript with no build step, and the till machines must work offline. So `node_modules/motion/dist/motion.js` (the UMD build, which sets `window.Motion`) is copied unchanged to `src/ui/static/vendor/motion.js`.
+- **Checksum:**
+  - SHA-256 `c37ba99f27232bf8d99ff79fe9e3eb121b4262a7bc6cb821bdc70843bfdceea6`, identical for both files.
+  - `tests/vendor-motion.test.ts` checks the pinned version and that the two files match byte for byte.
+  - `.gitattributes` marks `src/ui/static/vendor/**` as binary, so git never changes its line endings.
+- **When it loads:** only when the new look is on (test 40 checks this). It is used for the menu-fold spring and button presses only, and is skipped under reduced motion.
+- **If it fails to load:** everything still works, just without animation.
+
+### The Discount limit tab
+
+- **What was added:** a "Discount limit" tab under Admin, shown to managers and admins. It wasn't in the menu list in the brief.
+- **What it is:** the till's existing `#discount-limit` button, moved unchanged.
+- **Why:** managers can change the discount limit today. Without the tab the new look would have taken that away from them, because the Admin section's other tabs are for admins only.
+- **Who can see it:** the same people as before, and the server checks every change as it always has.
