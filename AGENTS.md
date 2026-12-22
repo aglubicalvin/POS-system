@@ -172,15 +172,17 @@ suite, and reports the before/after evidence.
   below read only commit messages and the PR title and description. A file scan
   is left out because the checker's own tests must contain the patterns it
   rejects.
-- **Enforced twice.** Run `lefthook install` once per clone (lefthook from
-  <https://lefthook.dev>, e.g. `npm install -g lefthook`): its commit-msg hook
-  (`lefthook.yml`) rejects such messages, and its pre-push hook checks every
-  commit being pushed. Claude Code's own attribution is turned off in
-  `.claude/settings.json`. A hook can be skipped with
-  `--no-verify`, so CI (`.github/workflows/attribution.yml`) always checks the PR
-  title and description (every line, Markdown headings included), checks the
-  PR's commit messages committed on or after the cutoff, and lists offending
-  lines. Only commit messages skip lines starting with `#` (git comments).
+- **Enforced three ways.**
+  1. `.claude/settings.json` turns off Claude Code's own attribution.
+  2. The hooks in `lefthook.yml`: run `lefthook install` once per clone
+     (lefthook from <https://lefthook.dev>, e.g. `npm install -g lefthook`).
+     Its commit-msg hook rejects such messages, and its pre-push hook checks
+     every commit being pushed.
+  3. CI. A hook can be skipped with `--no-verify`, so CI
+     (`.github/workflows/attribution.yml`) always checks the PR title and
+     description (every line, Markdown headings included), checks the PR's
+     commit messages committed on or after the cutoff, and lists offending
+     lines. Only commit messages skip lines starting with `#` (git comments).
 - **Cutoff.** One date in `scripts/attribution-cutoff.txt` (UTC). Commits
   committed before it are pre-rule: CI lists them as "pre-rule, ignored". It is
   the day the rule was adopted (2026-12-10), so the rule's own commits are
@@ -188,12 +190,16 @@ suite, and reports the before/after evidence.
 - **What counts.** Attribution, not mentions: a `Co-Authored-By:` trailer (also
   block-quoted with `>`) naming an AI tool, its address, or a co-author called
   `AI`; a footer line or link "Generated with/by <AI tool>"; or an image badge
-  naming AI. Tools whose name is also a person's name are matched only by their
-  address. Writing about the rule in prose passes. The tool list cannot be
+  naming AI. Tools whose name is also a person's name are matched in a trailer
+  only by their address, but still in a footer, link or badge. Short model
+  names that also appear in ordinary image names and URLs count in a badge only
+  inside the "generated with/by" phrase. Writing about the rule in prose passes. The tool list cannot be
   complete; reviewers still read the text.
 - All run `node scripts/check-attribution.mjs`; run it by hand with
   `--message-file <file>`, `--range <base>..<head>`, `--pre-push` (refs on
-  stdin) or `--text-file <file>`.
+  stdin) or `--text-file <file>`. A `--message-file` path that arrives in
+  pieces (the hook passes it unquoted) is read only if it is the repository's
+  own `COMMIT_EDITMSG` or `MERGE_MSG`; otherwise the check fails closed.
 - History is never rewritten to remove old trailers; squash-merge messages drop them.
 
 ## 17. Project skill: pos-engineering-rules

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -210,23 +210,110 @@ describe('pre-push: the CLI', () => {
   });
 });
 
-describe('commit-msg hook: a message path with a space', () => {
+describe('commit-msg hook: a message path with spaces', () => {
   // lefthook passes {1} unquoted, so C:/Users/x/Business Store/.git/COMMIT_EDITMSG
-  // arrives split into several arguments.
-  function runSplit(message: string): number {
-    const dir = mkdtempSync(join(tmpdir(), 'attribution space-'));
-    const file = join(dir, 'COMMIT_EDITMSG');
-    writeFileSync(file, message);
+  // arrives split into several arguments. The script rebuilds the path only as the
+  // repository's own commit or merge message file (review 6446530849).
+  const git = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  /** A git repository at <root>/<name> with `message` in .git/<file>; returns the message path. */
+  function repoWithMessage(root: string, name: string, message: string, file = 'COMMIT_EDITMSG'): string {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q');
+    const path = join(dir, '.git', file);
+    writeFileSync(path, message);
+    return path;
+  }
+  function hook(cwd: string, path: string) {
+    return spawnSync(process.execPath, [CLI, '--message-file', ...path.split(/ +/)], { cwd, encoding: 'utf8' });
+  }
+  const TRAILER = 'fix: a thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n';
+  const CLEAN = 'fix: a thing\n';
+  function inRoot<T>(body: (root: string) => T): T {
+    const root = mkdtempSync(join(tmpdir(), 'attribution-'));
     try {
-      return spawnSync(process.execPath, [CLI, '--message-file', ...file.split(' ')], { encoding: 'utf8' }).status ?? -1;
+      return body(root);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   }
-  it('reads the whole path and fails an AI trailer', () => {
-    expect(runSplit('fix: a thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n')).toBe(1);
+  it('reads the whole path and fails an AI trailer', () =>
+    inRoot((root) => {
+      const path = repoWithMessage(root, 'Business Store', TRAILER);
+      expect(hook(join(root, 'Business Store'), path).status).toBe(1);
+    }));
+  it('reads the whole path and passes a clean message', () =>
+    inRoot((root) => {
+      const path = repoWithMessage(root, 'Business Store', CLEAN);
+      expect(hook(join(root, 'Business Store'), path).status).toBe(0);
+    }));
+  it('keeps a run of two spaces: reads the real message, not a file at the single-space path', () =>
+    inRoot((root) => {
+      const real = repoWithMessage(root, 'Business  Store', TRAILER);
+      repoWithMessage(root, 'Business Store', CLEAN);
+      expect(hook(join(root, 'Business  Store'), real).status).toBe(1);
+      const clean = repoWithMessage(root, 'Shop  Two', CLEAN);
+      repoWithMessage(root, 'Shop Two', TRAILER);
+      expect(hook(join(root, 'Shop  Two'), clean).status).toBe(0);
+    }));
+  it('checks a merge message file the same way', () =>
+    inRoot((root) => {
+      const path = repoWithMessage(root, 'Business  Store', TRAILER, 'MERGE_MSG');
+      repoWithMessage(root, 'Business Store', CLEAN, 'MERGE_MSG');
+      expect(hook(join(root, 'Business  Store'), path).status).toBe(1);
+    }));
+  it('fails closed when the pieces are not the repository\'s message file', () =>
+    inRoot((root) => {
+      const repo = join(root, 'repo');
+      repoWithMessage(root, 'repo', CLEAN);
+      const other = join(root, 'notes dir', 'message.txt');
+      mkdirSync(join(root, 'notes dir'));
+      writeFileSync(other, CLEAN);
+      const result = hook(repo, other);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toMatch(/commit message file/);
+    }));
+  it('still reads a single --message-file argument as given', () =>
+    inRoot((root) => {
+      const file = join(root, 'my  message.txt');
+      writeFileSync(file, TRAILER);
+      expect(spawnSync(process.execPath, [CLI, '--message-file', file], { encoding: 'utf8' }).status).toBe(1);
+    }));
+});
+
+// Review 6446530849: badges use the footer tool list, without the four short model names.
+describe('AI badge: which tool names count', () => {
+  const PERSON_NAMED = ['Cline', 'Roo', 'Kiro', 'Trae', 'Cody', 'Mistral'];
+  it('fails a badge whose alt text is just a person-named tool', () => {
+    for (const tool of PERSON_NAMED) {
+      expect(flagged(`![${tool}](https://img.shields.io/badge/build-passing-green)`), tool).toEqual(['AI badge']);
+    }
   });
-  it('reads the whole path and passes a clean message', () => {
-    expect(runSplit('fix: a thing\n')).toBe(0);
+  it('fails an HTML image whose alt text is the footer phrase with a person-named tool', () => {
+    for (const tool of PERSON_NAMED) {
+      expect(flagged(`<img alt="Generated with ${tool}" src="https://example.com/badge.svg">`), tool).toEqual(['AI badge']);
+    }
+  });
+  it('passes images whose alt text or URL only contains one of the short model names', () => {
+    expect(flagged('![photo](https://example.com/llama.png)')).toEqual([]);
+    expect(flagged('![Grok sales chart](https://example.com/chart.png)')).toEqual([]);
+    expect(flagged('<img src="https://cdn.example.com/qwen/logo.png" alt="logo">')).toEqual([]);
+    expect(flagged('![map](https://example.com/deepseek-map.svg)')).toEqual([]);
+  });
+  it('still fails the footer phrase with a short model name inside an HTML image', () => {
+    for (const tool of ['Grok', 'Llama', 'Qwen', 'DeepSeek']) {
+      expect(flagged(`<img alt="Generated with ${tool}" src="https://example.com/badge.svg">`), tool).toEqual(['AI badge']);
+    }
+  });
+  it('still fails the other tools in a badge and passes an ordinary one', () => {
+    expect(flagged('![Claude](https://example.com/b.svg)')).toEqual(['AI badge']);
+    expect(flagged('![photo](https://example.com/team.png)')).toEqual([]);
+  });
+});
+
+describe('a tool with a person\'s name, by its address', () => {
+  it('fails the tool address and passes the person', () => {
+    expect(flagged('Co-Authored-By: Cody <noreply@sourcegraph.com>')).toEqual(['AI Co-Authored-By trailer']);
+    expect(flagged('Co-authored-by: Cody Mensah <cody@example.com>')).toEqual([]);
   });
 });
