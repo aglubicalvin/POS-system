@@ -146,6 +146,10 @@ function adjust(hex, partners, toward) {
 const AA = 4.5;
 const WHITE = '#ffffff';
 const BLACK = '#000000';
+/** The lightest fixed grey the till puts behind text (panels, table heads). */
+const PANEL_GREY = '#f6f7f9';
+/** Colours that pass against white and the panel grey, for a pack that cannot be fixed. */
+const FALLBACK = { primary: '#404040', 'primary-dark': '#262626', text: '#171717' };
 
 /**
  * Make a pack's colours safe to use: white text on the primary colour (buttons,
@@ -157,10 +161,14 @@ const BLACK = '#000000';
 export function safeColours(colours) {
   const out = { ...colours };
   const warnings = [];
+  // The till's panels, inputs and greys are light whatever the pack says, so the
+  // page background must be light too: dark text has to read on both.
+  if (contrastRatio(PANEL_GREY, out.background) > 1.5 || contrastRatio(BLACK, out.background) < 12) {
+    warnings.push(`background ${out.background} is too dark for the till's light panels; using ${WHITE}`);
+    out.background = WHITE;
+  }
   const fix = (key, partners) => {
-    const darkBackground = luminance(out.background) < 0.18;
-    const toward = key === 'text' && darkBackground ? WHITE : BLACK;
-    const next = adjust(out[key], partners, toward);
+    const next = adjust(out[key], partners, BLACK);
     if (next !== out[key]) {
       warnings.push(`${key} ${out[key]} is too low in contrast; using ${next}`);
       out[key] = next;
@@ -168,7 +176,19 @@ export function safeColours(colours) {
   };
   fix('primary', [WHITE, out.background]);
   fix('primary-dark', [WHITE, out['primary-light']]);
-  fix('text', [out.background]);
+  fix('text', [out.background, PANEL_GREY]);
+  // Moving toward black always ends in a pass against light partners; check anyway,
+  // so no failing colour is ever returned.
+  for (const [key, partners] of [
+    ['primary', [WHITE, out.background]],
+    ['primary-dark', [WHITE, out['primary-light']]],
+    ['text', [out.background, PANEL_GREY]],
+  ]) {
+    if (!partners.every((p) => contrastRatio(out[key], p) >= AA)) {
+      warnings.push(`${key} ${out[key]} still fails; using ${FALLBACK[key]}`);
+      out[key] = FALLBACK[key];
+    }
+  }
   return { colours: out, warnings };
 }
 
