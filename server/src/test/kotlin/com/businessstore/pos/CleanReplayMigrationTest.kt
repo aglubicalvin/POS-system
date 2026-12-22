@@ -142,6 +142,17 @@ class CleanReplayMigrationTest {
         """.trimIndent(),
     )
 
+    /** Functions `role` can call. Trigger functions are left out: PostgreSQL never lets anyone call those directly. */
+    private fun functionsFor(db: Database, role: String): List<String> = strings(
+        db,
+        """
+        SELECT p.oid::regprocedure::text FROM pg_proc p
+         WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype <> 'trigger'::regtype
+           AND has_function_privilege('$role', p.oid, 'EXECUTE')
+         ORDER BY 1
+        """.trimIndent(),
+    )
+
     /** The statement must be refused for lack of rights, not just match no rows. */
     private fun assertRefused(db: Database, role: String, userId: UUID?, sql: String) {
         val failure = assertFailsWith<SQLException>("$role could run: $sql") {
@@ -487,12 +498,14 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `the public key reaches no table, no view and no privileged function`() = onCleanDatabase { db ->
+    fun `the public key reaches no table, no view and no function`() = onCleanDatabase { db ->
         val supervisor = seedIdentity(db, "admin", supervisor = true)
         val (saleId, paymentId) = seedSaleAndPayment(db)
         postFault(db, supervisor, saleId, paymentId)
 
         assertEquals(emptyList(), rightsOf(db, "anon"), "rights the public key still holds")
+        // PostgreSQL lets everyone run a new function, so each migration has to take that away.
+        assertEquals(emptyList(), functionsFor(db, "anon"), "functions the public key can run")
         // And the refusals are real. `users` holds the staff PIN hashes.
         assertRefused(db, "anon", null, "SELECT pin_hash FROM public.users")
         assertRefused(db, "anon", null, "UPDATE public.users SET role = 'admin'")
@@ -504,10 +517,24 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `signed-in users hold exactly the rights the phone app uses`() = onCleanDatabase { db ->
-        val expected = APP_TABLES.flatMap { table -> listOf("SELECT", "INSERT", "UPDATE", "DELETE").map { "$table $it" } } +
-            (APP_VIEWS + "stock_movements").map { "$it SELECT" }
+    fun `signed-in users read the app's tables and write only four of them`() = onCleanDatabase { db ->
+        val expected = (APP_TABLES + APP_VIEWS + "stock_movements").map { "$it SELECT" } + APP_WRITES
         assertEquals(expected.sorted(), rightsOf(db, "authenticated"))
+    }
+
+    @Test
+    fun `an admin can't change money around the functions that check it`() = onCleanDatabase { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        for (sql in listOf(
+            "UPDATE public.hire_purchase_payments SET status = 'paid'",
+            "UPDATE public.hire_purchase_contracts SET remaining_balance = 0",
+            "DELETE FROM public.payroll_deductions",
+            "UPDATE public.payments SET status = 'confirmed'",
+            "UPDATE public.sales SET total = 0",
+            "DELETE FROM public.audit_log",
+        )) {
+            assertRefused(db, "authenticated", admin, sql)
+        }
     }
 
     @Test
@@ -550,6 +577,7 @@ class CleanReplayMigrationTest {
         assertEquals(LOCKED_BY_0010.sorted(), tablesWithoutRules(db))
         val back = rightsOf(db, "authenticated")
         for (table in LOCKED_BY_0010) assertTrue("$table SELECT" in back, "$table is not back for signed-in users")
+        assertTrue("hire_purchase_payments UPDATE" in back, "the write rights 0010 took are not back")
         assertEquals(emptyList(), rightsOf(db, "anon"), "a rollback must not publish the tables again")
 
         // Reapply, twice: a second run changes nothing.
@@ -618,7 +646,7 @@ class CleanReplayMigrationTest {
     }
 
     private companion object {
-        /** Tables a signed-in user may use; each one's rules decide the rows. */
+        /** Tables a signed-in user may read; each one's rules decide the rows. */
         val APP_TABLES = listOf(
             "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
             "product_categories", "product_price_audit", "customers", "payroll_deductions",
@@ -628,6 +656,15 @@ class CleanReplayMigrationTest {
         val APP_VIEWS = listOf(
             "dashboard_sales_daily", "low_stock_overview", "admin_product_catalog", "admin_inventory_overview",
             "customer_purchase_summary", "hire_purchase_overview",
+        )
+
+        /**
+         * Everything a signed-in user may write directly: the phone app's customer and
+         * deduction forms, and a supervisor's faults. All other changes go through functions.
+         */
+        val APP_WRITES = listOf(
+            "customers INSERT", "customers UPDATE", "payroll_deductions INSERT", "payroll_deductions UPDATE",
+            "faults INSERT", "faults UPDATE", "approval_queues INSERT",
         )
 
         /** The tables that had no access rules before 0010. */
