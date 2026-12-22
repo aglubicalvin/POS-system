@@ -747,13 +747,50 @@ class CleanReplayMigrationTest {
             val state = """
                 SELECT concat_ws(' ', c.status, c.remaining_balance, d.status, d.amount)
                   FROM hire_purchase_contracts c JOIN payroll_deductions d USING (sale_id)
+                 WHERE d.notes = 'Hire-purchase financed balance'
             """.trimIndent()
             assertEquals("active 855 pending 855", scalarString(db, state))
+            // Others someone added by hand: three on the contract's sale, one on no sale.
+            fun change(sql: String) = db.read { conn -> conn.createStatement().use { it.execute(sql) } }
+            change(
+                """
+                INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status)
+                SELECT customer_id, sale_id, x.amount, '2026-12', x.status
+                  FROM hire_purchase_contracts, (VALUES (50, 'processed'), (60, 'paid'), (70, 'cancelled')) x (amount, status)
+                UNION ALL SELECT '$OLD_CUSTOMER', NULL, 80, '2026-12', 'pending'
+                """.trimIndent(),
+            )
+            val byHand = "SELECT string_agg(concat_ws(' ', amount, status), ', ' ORDER BY amount) FROM payroll_deductions WHERE notes IS NULL"
+            val log = """
+                SELECT string_agg(line, ', ' ORDER BY line COLLATE "C") FROM (
+                  SELECT concat_ws(' ', action, details ->> 'from', details ->> 'to') AS line
+                    FROM audit_log WHERE device_id = 'office') lines
+            """.trimIndent()
 
             apply(db, "0011_hire_purchase_rules.sql")
             callAs(db, admin, "SELECT hp_refresh_status()")
             assertEquals("defaulted 855 cancelled 855", scalarString(db, state))
+            // Only open ones on the contract's sale are closed, and each has its line in the log.
+            assertEquals("50 cancelled, 60 paid, 70 cancelled, 80 pending", scalarString(db, byHand))
+            assertEquals(
+                "hp.status_changed active defaulted, payroll.status_changed pending cancelled, payroll.status_changed processed cancelled",
+                scalarString(db, log),
+            )
             apply(db, "0011_hire_purchase_rules.rollback.sql")
+            assertEquals("active 855 pending 855", scalarString(db, state))
+            assertEquals("50 processed, 60 paid, 70 cancelled, 80 pending", scalarString(db, byHand))
+            assertEquals(
+                "hp.status_changed active defaulted, hp.status_changed defaulted active, " +
+                    "payroll.status_changed cancelled pending, payroll.status_changed cancelled processed, " +
+                    "payroll.status_changed pending cancelled, payroll.status_changed processed cancelled",
+                scalarString(db, log),
+            )
+
+            // One that somebody closes in between stays closed through the next round.
+            change("UPDATE payroll_deductions SET status = 'cancelled' WHERE amount = 50")
+            apply(db, "0011_hire_purchase_rules.sql")
+            apply(db, "0011_hire_purchase_rules.rollback.sql")
+            assertEquals("50 cancelled, 60 paid, 70 cancelled, 80 pending", scalarString(db, byHand))
             assertEquals("active 855 pending 855", scalarString(db, state))
 
             // The phone app's function takes a payment again, and lowers both.
