@@ -105,6 +105,21 @@ describe('contrastRatio and safeColours', () => {
     expect(warnings.join(' ')).toMatch(/primary/);
   });
 
+  it('never returns a primary colour that still fails, even on a black background', () => {
+    const { colours, warnings } = safeColours({ ...GOOD.colours, primary: '#000000', background: '#000000' });
+    expect(contrastRatio('#ffffff', colours.primary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colours.primary, colours.background)).toBeGreaterThanOrEqual(4.5);
+    expect(warnings.length).toBeGreaterThan(0);
+  });
+
+  it("turns a dark page background light, because the till's panels and greys are light", () => {
+    const { colours, warnings } = safeColours({ ...GOOD.colours, background: '#000000', text: '#ffffff' });
+    expect(colours.background).toBe('#ffffff');
+    expect(contrastRatio(colours.text, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colours.text, '#f6f7f9')).toBeGreaterThanOrEqual(4.5);
+    expect(warnings.join(' ')).toMatch(/background/);
+  });
+
   it('fixes the open tab when its text would not stand out on the light tint', () => {
     const { colours, warnings } = safeColours({ ...GOOD.colours, 'primary-dark': '#5eead4' });
     expect(contrastRatio(colours['primary-dark'], colours['primary-light'])).toBeGreaterThanOrEqual(4.5);
