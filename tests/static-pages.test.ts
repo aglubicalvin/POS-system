@@ -12,7 +12,7 @@ const STATIC = fileURLToPath(new URL('../src/ui/static', import.meta.url));
 
 const SECURE_ONLY = new RegExp(
   [
-    String.raw`\bcrypto\??\.(?:randomUUID|subtle)\b`,
+    String.raw`\brandomUUID\b|\bcrypto\b.*\bsubtle\b|\bsubtle\b.*\bcrypto\b`,
     String.raw`\bnavigator\??\.(?:bluetooth|clipboard|credentials|geolocation|gpu|hid|locks|mediaDevices|requestMIDIAccess|serial|serviceWorker|share|storage|usb|wakeLock|xr)\b`,
     String.raw`\b(?:showDirectoryPicker|showOpenFilePicker|showSaveFilePicker|BarcodeDetector|PaymentRequest|PushManager)\b`,
     String.raw`\bcaches\.(?:open|match|has|keys|delete)\b`,
@@ -37,7 +37,8 @@ describe('till pages over plain http', () => {
 
   it('are all read by this check, which knows the usual culprits', () => {
     expect(pages.map((file) => relative(STATIC, file))).toEqual(expect.arrayContaining(['app.js', 'index.html', 'receipt.html']));
-    for (const bad of ['crypto.randomUUID()', 'window.crypto.subtle.digest', 'navigator.clipboard.writeText(x)', "caches.open('v1')"]) {
+    const culprits = ['crypto.randomUUID()', "crypto['randomUUID']()", 'window.crypto.subtle.digest', 'const { subtle } = crypto;', 'navigator.clipboard.writeText(x)', "caches.open('v1')"];
+    for (const bad of culprits) {
       expect(bad.match(SECURE_ONLY), bad).not.toBeNull();
     }
     expect('crypto.getRandomValues(bytes)'.match(SECURE_ONLY)).toBeNull();
