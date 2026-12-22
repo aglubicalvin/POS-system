@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, login, PIN, test } from './fixture.ts';
+import { addToCart, expect, login, PIN, test } from './fixture.ts';
 
 /**
  * The side menu in the new look (STAN Prestige Plus): a banner on every till screen,
@@ -202,7 +202,7 @@ function isBlue(rgb: string): boolean {
   return h >= 190 && h <= 260;
 }
 
-test('39. no blue colour is left in the new look (the logo image aside)', async ({ page, till }) => {
+test('39. no blue colour is left on any new-look screen (the logo image aside)', async ({ page, till }) => {
   await newLook(page);
   await page.setViewportSize({ width: 1366, height: 1400 });
   const blues: string[] = [];
@@ -227,6 +227,52 @@ test('39. no blue colour is left in the new look (the logo image aside)', async 
   await login(page, till, 'Esi Admin', PIN.admin);
   await page.locator('#product-search').focus();
   await sweep('sale');
+
+  // Z-report: open a shift with no float, close it with nothing in the drawer.
+  page.once('dialog', (dialog) => void dialog.accept('0.00'));
+  await page.click('#open-shift');
+  await expect(page.locator('#close-shift')).toBeVisible();
+  await tab(page, 'Cash-up & Z-reports').click();
+  await sweep('cash-up page');
+  await tab(page, 'Sell').click();
+  await page.click('#close-shift');
+  await expect(page.locator('#cashup-dialog')).toBeVisible();
+  await sweep('cash-up');
+  await page.click('#cashup-submit');
+  await expect(page.locator('#zreport-dialog')).toBeVisible();
+  await expect(page.locator('#zreport-rows')).toContainText('Expected cash');
+  await sweep('z-report');
+  await page.click('#zreport-close');
+
+  // Receipt: a cash sale with change.
+  await addToCart(page, 'Sachet Water 500ml', 2);
+  await page.locator('#payment-lines .pay-tendered').first().fill('5.00');
+  await page.click('#checkout');
+  await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
+  const receipt = (await page.locator('#receipt-number').textContent())!.replace('Receipt ', '');
+  await sweep('receipt');
+  await page.click('#receipt-close');
+
+  // Find sale: search, then open the sale with its refund rows.
+  await tab(page, 'Find sale & refunds').click();
+  await page.fill('#sale-search', receipt.slice(-4));
+  await page.click('#sale-search-form button[type=submit]');
+  await sweep('find sale results');
+  await page.locator('#sale-results .sale-pick', { hasText: receipt }).click();
+  await expect(page.locator('#sale-detail-title')).toHaveText(`Receipt ${receipt}`);
+  await sweep('find sale detail');
+  await page.click('#sale-close');
+
+  await tab(page, 'Unconfirmed MoMo').click();
+  await expect(page.locator('#momo-dialog')).toBeVisible();
+  await sweep('momo');
+  await page.click('#momo-close');
+
+  await tab(page, 'Reports').click();
+  await page.click('#report-run');
+  await sweep('reports');
+  await page.click('#report-close');
+
   await tab(page, 'Hire purchase').click();
   await sweep('hire purchase');
   await tab(page, 'Products').click();
