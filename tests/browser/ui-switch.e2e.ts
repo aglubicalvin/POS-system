@@ -18,7 +18,7 @@ const shownWhileHidden = (page: Page) =>
       .map((el: any) => String(el.id || el.className || el.tagName));
   });
 
-test('27. the new look is off by default, turned on by ?ui=new or the browser setting, off again with ?ui=old; hidden stays hidden', async ({
+test('29. the new look is off by default, turned on by ?ui=new or the browser setting, off again with ?ui=old; hidden stays hidden', async ({
   page,
   till,
 }) => {

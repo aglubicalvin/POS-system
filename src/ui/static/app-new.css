@@ -1113,3 +1113,76 @@
   font-size: var(--ui-text-lg);
   font-weight: 700;
 }
+
+/* ---- Refund split by payment method (from #13): one row per way the money goes back */
+[data-ui='new'] #refund-payouts {
+  flex-basis: 100%;
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+}
+
+[data-ui='new'] #refund-payouts legend {
+  padding: 0 var(--ui-space-1);
+  font-weight: 700;
+}
+
+[data-ui='new'] #refund-payouts .refund-payout {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) 8rem auto;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) 0;
+  border-bottom: 1px solid var(--ui-hairline);
+}
+
+[data-ui='new'] #refund-payouts .refund-payout:last-child {
+  border-bottom: none;
+}
+
+[data-ui='new'] #refund-payouts .payout-label {
+  min-width: 0;
+  font-weight: 600;
+}
+
+[data-ui='new'] #refund-payouts .payout-amount {
+  width: 100%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #refund-payouts small {
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+[data-ui='new'] #refund-payouts .payout-ref {
+  grid-column: 1 / -1;
+}
+
+/* It shows both "Refund GHS x." and a mismatch, and CSS can't tell which: neutral, never green. */
+[data-ui='new'] #refund-payout-total {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+[data-ui='new'] dialog #refund-payout-total:not(:empty) {
+  color: var(--ui-text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+  [data-ui='new'] #refund-payouts .refund-payout {
+    grid-template-columns: 1fr 7rem;
+  }
+
+  [data-ui='new'] #refund-payouts small {
+    grid-column: 1 / -1;
+  }
+}
