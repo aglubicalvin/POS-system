@@ -1291,6 +1291,46 @@
   }
 }
 
+/* Phones: the scan box gets a row of its own. Beside the buttons only a few
+   pixels would be left for it. */
+@media (max-width: 640px) {
+  [data-ui='new'] body {
+    --brand-bar-height: 116px;
+  }
+
+  [data-ui='new'] .brand-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-content: center;
+    row-gap: 6px;
+  }
+
+  [data-ui='new'] .brand-bar-middle {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  /* A wide logo shrinks before it pushes a button off the screen. */
+  [data-ui='new'] .brand-bar .brand-logo {
+    flex: 0 1 auto;
+    max-width: min(220px, 100%);
+  }
+
+  /* It is also on the menu's "Cash-up & Z-reports" page. */
+  [data-ui='new'] .brand-bar #last-z {
+    display: none;
+  }
+
+  /* Pages without a scan box: one row again. */
+  [data-ui='new'] body[data-till-page]:not([data-till-page='sell']) {
+    --brand-bar-height: 64px;
+  }
+
+  [data-ui='new'] body[data-till-page]:not([data-till-page='sell']) .brand-bar-middle {
+    display: none;
+  }
+}
+
 /* ------------------------------------------- login: split, brand on the left */
 
 [data-ui='new'] #login-view {
