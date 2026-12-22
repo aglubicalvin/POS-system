@@ -67,17 +67,17 @@ class CleanReplayMigrationTest {
         }
     }
 
-    /** The shim, then the canonical schema, then every migration in order. No intervention. */
-    private fun bootstrap(replay: Replay) {
+    /** The shim, then the canonical schema, then every migration in order, [upTo] being the last. No intervention. */
+    private fun bootstrap(replay: Replay, upTo: String = "9999") {
         replay.db.read { conn -> SupabaseMigrations.installSupabaseShim(conn) }
         Schema.apply(replay.db)
-        for (file in SupabaseMigrations.FILES) apply(replay.db, file)
+        for (file in SupabaseMigrations.FILES.filter { it.take(4) <= upTo }) apply(replay.db, file)
     }
 
-    private fun onCleanDatabase(block: (Database) -> Unit) {
+    private fun onCleanDatabase(upTo: String = "9999", block: (Database) -> Unit) {
         val replay = replay()
         try {
-            bootstrap(replay)
+            bootstrap(replay, upTo)
             block(replay.db)
         } finally {
             discard(replay)
@@ -85,7 +85,8 @@ class CleanReplayMigrationTest {
     }
 
     private fun apply(db: Database, file: String) {
-        val sql = Files.readString(SupabaseMigrations.migrationsDir().resolve(file))
+        // Windows checkouts have \r\n, which would end up inside the functions' text.
+        val sql = Files.readString(SupabaseMigrations.migrationsDir().resolve(file)).replace("\r\n", "\n")
         db.read { conn -> conn.createStatement().use { it.execute(sql) } }
     }
 
@@ -154,6 +155,43 @@ class CleanReplayMigrationTest {
          ORDER BY 1
         """.trimIndent(),
     )
+
+    /** Everything a migration can change in `public`, one line each, so two moments can be compared. */
+    private fun schemaOf(db: Database): List<String> = strings(
+        db,
+        """
+        SELECT 'table ' || c.relname || ' ' || c.relkind::text || ' rules=' || c.relrowsecurity
+          FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
+        UNION ALL
+        SELECT 'column ' || c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+               || ' notnull=' || a.attnotnull || ' default=' || coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+          FROM pg_class c
+          JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+          LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
+        UNION ALL
+        SELECT 'constraint ' || conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid)
+          FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+        UNION ALL
+        SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname = 'public'
+        UNION ALL
+        SELECT 'policy ' || tablename || ' ' || policyname || ' ' || cmd || ' ' || roles::text
+               || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '')
+          FROM pg_policies WHERE schemaname = 'public'
+        UNION ALL
+        SELECT 'view ' || viewname || ' ' || definition FROM pg_views WHERE schemaname = 'public'
+        UNION ALL
+        SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+        """.trimIndent(),
+    ) + listOf("anon", "authenticated", "service_role").flatMap { role ->
+        // The other rights a table can have mean nothing on a view.
+        val rights = rightsOf(db, role).filter { it.substringAfter(' ') in listOf("SELECT", "INSERT", "UPDATE", "DELETE") }
+        (rights + functionsFor(db, role)).map { "$role: $it" }
+    }
+
+    /** What is in one and not in the other. */
+    private fun changes(before: List<String>, after: List<String>): List<String> =
+        (before - after.toSet()).map { "gone: $it" } + (after - before.toSet()).map { "new: $it" }
 
     /** The statement must be refused for lack of rights, not just match no rows. */
     private fun assertRefused(db: Database, role: String, userId: UUID?, sql: String) {
@@ -535,6 +573,11 @@ class CleanReplayMigrationTest {
     }
 
     @Test
+    fun `signed-in users can run only the functions meant for them`() = onCleanDatabase { db ->
+        assertEquals(APP_FUNCTIONS.sorted(), functionsFor(db, "authenticated"))
+    }
+
+    @Test
     fun `an admin can't change money around the functions that check it`() = onCleanDatabase { db ->
         val admin = seedIdentity(db, "admin", supervisor = false)
         for (sql in listOf(
@@ -618,7 +661,7 @@ class CleanReplayMigrationTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `0010 rolls back without showing anyone the PIN hashes, and reapplies`() = onCleanDatabase { db ->
+    fun `0010 rolls back without showing anyone the PIN hashes, and reapplies`() = onCleanDatabase(upTo = "0010") { db ->
         val signedIn = rightsOf(db, "authenticated")
         seedStockMovement(db)
 
@@ -644,13 +687,74 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0011 rolls back to the exact earlier schema, and reapplies`() = onCleanDatabase(upTo = "0010") { db ->
+        val before = schemaOf(db)
+        apply(db, "0011_hire_purchase_rules.sql")
+        val after = schemaOf(db)
+        apply(db, "0011_hire_purchase_rules.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0011_hire_purchase_rules.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+    }
+
+    @Test
+    fun `a contract from before 0011 keeps its figures, and the rollback never loses a payment`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            seedSaleAndPayment(db) // brings the cashier the old function looks for
+            seedStockMovement(db) // brings the product
+            fun asAdmin(sql: String): String? = asRole(db, "authenticated", admin) { conn ->
+                conn.createStatement().use { st -> st.executeQuery(sql).use { rs -> if (rs.next()) rs.getString(1) else null } }
+            }
+            db.read { conn ->
+                conn.createStatement().use {
+                    it.execute("UPDATE products SET tax_rate_bp = 1250")
+                    it.execute("INSERT INTO customers (customer_id, full_name) VALUES ('$OLD_CUSTOMER', 'Esi')")
+                }
+            }
+            // Made and part-paid as the phone app does it: 2 x GHS 5.00 + 12.5%, GHS 1.00 down, 6 months.
+            val contract = asAdmin(
+                "SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 2, 500, 100, 6, current_date)",
+            )
+            val instalment = "SELECT hp_payment_id FROM hire_purchase_payments WHERE contract_id = '$contract' ORDER BY due_date"
+            asAdmin("SELECT admin_pay_hire_purchase_installment(($instalment LIMIT 1))")
+            db.read { conn ->
+                conn.createStatement().use {
+                    it.execute("UPDATE hire_purchase_payments SET status = 'overdue' WHERE hp_payment_id = ($instalment LIMIT 1 OFFSET 1)")
+                }
+            }
+
+            apply(db, "0011_hire_purchase_rules.sql")
+            val figures = """
+                SELECT concat_ws(' ', total_amount, tax_amount, interest_amount, monthly_rate_bp, remaining_balance, status, (
+                         SELECT string_agg(paid_amount || '/' || amount || ' ' || i.status, ', ' ORDER BY installment_no)
+                           FROM hire_purchase_payments i WHERE i.contract_id = c.contract_id))
+                  FROM hire_purchase_contracts c
+            """.trimIndent()
+            assertEquals(
+                "1125 125 0 0 855 active 170/170 paid, 0/170 pending, 0/170 pending, 0/170 pending, 0/170 pending, 0/175 pending",
+                scalarString(db, figures),
+            )
+
+            // It takes payments the new way. After that a rollback would lose one, so it refuses.
+            asAdmin("SELECT admin_record_hp_payment(gen_random_uuid(), '$contract', 200, 'cash', NULL, shop_today())")
+            val paid =
+                "1125 125 0 0 655 active 170/170 paid, 170/170 paid, 30/170 pending, 0/170 pending, 0/170 pending, 0/175 pending"
+            assertEquals(paid, scalarString(db, figures))
+            val refused = assertFailsWith<SQLException> { apply(db, "0011_hire_purchase_rules.rollback.sql") }
+            assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
+            assertEquals(paid, scalarString(db, figures))
+        }
+
+    @Test
+    fun `0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0011_hire_purchase_rules.rollback.sql")
             apply(db, "0010_lock_open_tables.rollback.sql")
 
             // ---- 0009 rollback: fault infrastructure is gone ----
@@ -682,10 +786,11 @@ class CleanReplayMigrationTest {
             val notPublic = ADMIN_POLICIES.filter { policyRoles(db, it) != "{public}" }
             assertTrue(notPublic.isEmpty(), "policies not restored to public: $notPublic")
 
-            // ---- reapply all three, in order, and prove the lifecycle again ----
+            // ---- reapply them all, in order, and prove the lifecycle again ----
             apply(db, "0008_authorize_admin_policies.sql")
             apply(db, "0009_phase47_faults.sql")
             apply(db, "0010_lock_open_tables.sql")
+            apply(db, "0011_hire_purchase_rules.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -705,6 +810,7 @@ class CleanReplayMigrationTest {
             "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
             "product_categories", "product_price_audit", "customers", "payroll_deductions",
             "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
+            "hp_settings", "hire_purchase_receipts", "hire_purchase_allocations",
         )
 
         val APP_VIEWS = listOf(
@@ -720,6 +826,25 @@ class CleanReplayMigrationTest {
             "customers INSERT", "customers UPDATE", "payroll_deductions INSERT", "payroll_deductions UPDATE",
             "faults INSERT", "faults UPDATE", "approval_queues INSERT",
         )
+
+        /**
+         * Everything a signed-in user may run. The `admin_` ones check that it is an admin;
+         * the last line says only what the calendar says, or who is asking.
+         */
+        val APP_FUNCTIONS = listOf(
+            "admin_update_product_price(text,bigint,text)", "admin_set_product_category(text,text)",
+            "admin_update_product_media(text,text,text,text)",
+            "admin_reconcile_mobile_money_payment(text,text,bigint)", "process_approval_queues(uuid)",
+            "admin_set_hp_rate(integer)", "admin_quote_hire_purchase(text,bigint,bigint,integer,date)",
+            "admin_create_hire_purchase_contract(uuid,uuid,text,bigint,text,bigint,text,text,integer,date,bigint)",
+            "admin_record_hp_payment(uuid,uuid,bigint,text,text,date)", "admin_waive_hp_installment(uuid,uuid,text)",
+            // The phone app's old two. They only say to use the office pages.
+            "admin_create_hire_purchase_contract(uuid,text,bigint,bigint,bigint,integer,date)",
+            "admin_pay_hire_purchase_installment(uuid)",
+            "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()", "is_admin()", "is_supervisor()",
+        )
+
+        const val OLD_CUSTOMER = "7b1f0e52-6f6c-4b7e-9d53-0c1c5a0a0010"
 
         /** The tables that had no access rules before 0010. */
         val LOCKED_BY_0010 = listOf(
