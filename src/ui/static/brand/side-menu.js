@@ -321,7 +321,23 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     return count ? `<span class="till-badge" aria-hidden="true">${count}</span>` : '';
   };
 
+  /** A stable name for a menu control, so focus can return to its replacement. */
+  const focusKey = (el) => {
+    if (!el || !nav.contains(el)) return null;
+    for (const attr of ['section', 'more', 'page', 'manage']) {
+      if (el.dataset?.[attr]) return `[data-${attr}="${el.dataset[attr]}"]`;
+    }
+    return el.id ? `#${el.id}` : null;
+  };
+
+  // Original till buttons a closed, folded or hidden section leaves out stay in
+  // the page (hidden), so code that finds them by id, such as Manage, still works.
+  const spare = doc.createElement('div');
+  spare.hidden = true;
+  spare.className = 'till-menu-spare';
+
   function render() {
+    const refocus = focusKey(doc.activeElement);
     const sections = menuFor(user ? user.role : 'cashier', state);
     const listItem = (item) => {
       const li = doc.createElement('li');
@@ -407,7 +423,12 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     }
     scroll.append(foot);
 
-    nav.replaceChildren(scroll);
+    const placed = new Set(scroll.querySelectorAll('button'));
+    for (const button of Object.values(moved)) {
+      if (!placed.has(button)) spare.append(button);
+    }
+    nav.replaceChildren(scroll, spare);
+    if (refocus) nav.querySelector(refocus)?.focus();
     doc.body.classList.toggle('till-menu-folded', state.folded);
     menuButton.setAttribute('aria-expanded', String(!state.folded));
     showPage();

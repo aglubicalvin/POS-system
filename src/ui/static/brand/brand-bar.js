@@ -118,13 +118,22 @@ export function mountBrand(doc, brand, details = { tagline: '', address: '', pho
   });
 }
 
+/** How long the banner waits for brand/brand.json before mounting with the defaults. */
+const BRAND_WAIT_MS = 3000;
+
 async function start() {
   let raw = null;
+  // The original header is hidden in the new look, so the banner must mount even
+  // when the brand file never answers: give up after a short wait.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), BRAND_WAIT_MS);
   try {
-    const response = await fetch('brand/brand.json', { cache: 'no-cache' });
+    const response = await fetch('brand/brand.json', { cache: 'no-cache', signal: controller.signal });
     if (response.ok) raw = await response.json();
   } catch {
-    // No config or not JSON: use the defaults and the placeholder logo.
+    // No config, not JSON or too slow: use the defaults and the placeholder logo.
+  } finally {
+    clearTimeout(timer);
   }
   mountBrand(document, readBrand(raw), readShopDetails(raw));
 }
