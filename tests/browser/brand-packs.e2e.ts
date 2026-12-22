@@ -39,7 +39,7 @@ test.describe('with the sample-co pack active', () => {
     const logo = bar.locator('img.brand-logo');
     await expect(logo).toBeVisible();
     expect(await logo.getAttribute('src')).toBe('/brand-pack/logo-full.png');
-    expect(await logo.evaluate((img: any) => img.complete && img.naturalWidth > 0)).toBe(true);
+    await expect.poll(() => logo.evaluate((img: any) => img.complete && img.naturalWidth > 0)).toBe(true);
     // The pack's colour reaches the page only through the brand tokens.
     const brand = await page.evaluate(() => (globalThis as any).getComputedStyle((globalThis as any).document.documentElement).getPropertyValue('--brand').trim());
     expect(brand.toLowerCase()).toBe(SAMPLE.colours.primary!.toLowerCase());

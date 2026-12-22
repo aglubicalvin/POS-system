@@ -25,10 +25,15 @@ test('30. the new look shows the active brand: its name on the login panel, its 
 
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await expect(bar).toBeVisible();
-  // The pack's own logo, loaded (not the placeholder), at its own shape.
-  const logo = bar.locator('img.brand-logo');
-  await expect(logo).toBeVisible();
-  expect(await logo.evaluate((img: any) => img.complete && img.naturalWidth > 0)).toBe(true);
+  // The pack's own logo, loaded (not the placeholder), at its own shape; a pack
+  // with no logo (the neutral default) shows the "Your logo" placeholder instead.
+  if (brandPack().logos?.full) {
+    const logo = bar.locator('img.brand-logo');
+    await expect(logo).toBeVisible();
+    await expect.poll(() => logo.evaluate((img: any) => img.complete && img.naturalWidth > 0)).toBe(true);
+  } else {
+    await expect(bar.locator('.brand-logo-placeholder')).toHaveText('Your logo');
+  }
   // The cashier shows as initials at the banner's right, and by name at the foot of the menu.
   const barBox = (await bar.boundingBox())!;
   const avatar = bar.locator('.brand-avatar');

@@ -94,7 +94,7 @@ function serverLog(file: string) {
 export const ACTIVE_BRAND = process.env.TILL_BRAND || 'stan-prestige-plus';
 
 /** The active pack's brand.json, so tests expect whatever company is active. */
-export function brandPack(id: string = ACTIVE_BRAND): { businessName: string; shortName: string; tagline?: string; address?: string; phones?: string[]; colours: Record<string, string> } {
+export function brandPack(id: string = ACTIVE_BRAND): { businessName: string; shortName: string; tagline?: string; address?: string; phones?: string[]; colours: Record<string, string>; logos?: { full?: string; mark?: string } } {
   return JSON.parse(readFileSync(`src/ui/static/brands/${id}/brand.json`, 'utf8'));
 }
 
