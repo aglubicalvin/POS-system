@@ -214,3 +214,19 @@ Every task in this repository follows `.claude/skills/pos-engineering-rules/SKIL
 
 Read it before writing code, building UI, committing, opening a PR or pushing,
 and run its checklist before every commit and push.
+
+## 18. Claude Code automations for money work
+
+Added for the hire-purchase and payroll-deduction work. Development-time only.
+
+| Kind | File | What it does |
+| --- | --- | --- |
+| Hook (before edits) | `scripts/hooks/guard-migrations.mjs` | Blocks editing a `supabase/migrations/NNNN_*.sql` file that is already on `main` (§2). New migrations are allowed. |
+| Hook (after edits) | `scripts/hooks/related-tests.mjs` | After a change under `src/domain/`, runs `vitest related` on it and reports failures to the agent. |
+| Skill (owner runs it) | `.claude/skills/create-migration/` | `/create-migration`: next number, forward SQL plus rollback, security rules, tests on a disposable database. |
+| Skill (loaded by the agent) | `.claude/skills/hire-purchase-rules/` | The money rules for contracts, instalments, payroll deductions and customers, and the open decisions to ask the owner about. |
+| Subagent | `.claude/agents/money-reviewer.md` | Read-only review of money changes before the human review. |
+
+Both hooks are wired in `.claude/settings.json`, need Node 24, and are tested in
+`tests/claude-hooks.test.ts`. They add checks; they never replace the human
+review or the CI gates.

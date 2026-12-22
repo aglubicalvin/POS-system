@@ -2,8 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
+// @ts-expect-error -- plain .mjs script without type declarations
 import { toRepoRelative, readHookFilePath } from '../scripts/hooks/hook-input.mjs';
+// @ts-expect-error -- plain .mjs script without type declarations
 import { isMigrationPath, migrationEditVerdict } from '../scripts/hooks/guard-migrations.mjs';
+// @ts-expect-error -- plain .mjs script without type declarations
 import { isDomainSource } from '../scripts/hooks/related-tests.mjs';
 
 const guardScript = fileURLToPath(new URL('../scripts/hooks/guard-migrations.mjs', import.meta.url));
