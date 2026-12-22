@@ -93,6 +93,9 @@ Firewall with Advanced Security*: a block rule wins over the till's allow rule.
   each of them.
 - It has its own browser profile. A till paired in an ordinary browser window
   has to be paired once more here.
+- In that profile Edge never offers to save a PIN, never remembers what was typed
+  into a form, and never signs in to a Microsoft account. An ordinary browser
+  window does offer to save PINs, so don't use one as a till.
 - **Don't use Edge's kiosk mode** (`msedge --kiosk`) or a private window for a
   till. Both forget the pairing every time they close, so every till would need an
   admin PIN again after each restart.
@@ -250,7 +253,8 @@ and the brief allowed no lasting changes):
 - [ ] On each till PC: set up the full-screen till window (step 5), pair, log in,
       sell.
 - [ ] Restart each till PC and sign in to Windows: the till opens full screen by
-      itself and asks who is logging in, not for pairing.
+      itself and asks who is logging in, not for pairing. Edge never offers to save
+      a PIN.
 - [ ] Three tills selling at the same moment on the real network; the last
       unit of a product sells once.
 - [ ] A PC on guest Wi-Fi (if the shop has one) cannot open the till.

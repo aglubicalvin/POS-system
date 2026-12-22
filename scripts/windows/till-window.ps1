@@ -13,6 +13,10 @@
   restart. Edge's kiosk mode cannot do that: it always runs as a private window,
   which forgets the pairing every time it closes.
 
+  In that profile, and nowhere else, Edge never offers to save a PIN, never
+  remembers what was typed into a form, and never signs in to the Microsoft
+  account of whoever is signed in to Windows.
+
   Full screen is not a lock: F11, or holding Esc, leaves it and Alt+F4 closes it.
 
   Use -WhatIf to see what it would do without changing anything.
@@ -37,7 +41,14 @@ $ErrorActionPreference = 'Stop'
 function Get-EdgeArguments([string]$Server, [string]$ProfileDir) {
   $address = $Server.TrimEnd('/') + '/?ui=new'
   return "--app=`"$address`" --start-fullscreen --user-data-dir=`"$ProfileDir`" " +
-    '--no-first-run --no-default-browser-check --hide-crash-restore-bubble'
+    '--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-sync'
+}
+
+# The profile's first settings. Edge reads them on its first start and keeps them.
+# Without them it offers to save the PINs managers type, and brings the saved
+# passwords of the Windows user's Microsoft account onto the till.
+function Get-ProfilePreferences {
+  return '{"credentials_enable_service":false,"autofill":{"profile_enabled":false},"signin":{"allowed_on_next_startup":false}}'
 }
 
 if (-not $Remove -and $Server -notmatch '^https?://[A-Za-z0-9.-]+(:\d{1,5})?/?\z') {
@@ -61,6 +72,12 @@ $edge = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) | Where-Object { $_ } |
   ForEach-Object { Join-Path $_ 'Microsoft\Edge\Application\msedge.exe' } |
   Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { throw 'Microsoft Edge is not on this PC. Install it from https://www.microsoft.com/edge and run this again.' }
+
+$preferences = Join-Path $profileDir 'Default\Preferences'
+if (-not (Test-Path $preferences) -and $PSCmdlet.ShouldProcess($preferences, 'Never save PINs or form entries, never sign in to a Microsoft account')) {
+  New-Item -ItemType Directory -Force (Split-Path $preferences) | Out-Null
+  [IO.File]::WriteAllText($preferences, (Get-ProfilePreferences))
+}
 
 $arguments = Get-EdgeArguments $Server $profileDir
 foreach ($path in $shortcuts) {
