@@ -1,9 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 // @ts-expect-error -- plain .mjs script without type declarations
-import { toRepoRelative, readHookFilePath } from '../scripts/hooks/hook-input.mjs';
+import { locate, readHookFilePath } from '../scripts/hooks/hook-input.mjs';
 // @ts-expect-error -- plain .mjs script without type declarations
 import { isMigrationPath, migrationEditVerdict } from '../scripts/hooks/guard-migrations.mjs';
 // @ts-expect-error -- plain .mjs script without type declarations
@@ -12,13 +15,29 @@ import { isDomainSource } from '../scripts/hooks/related-tests.mjs';
 const guardScript = fileURLToPath(new URL('../scripts/hooks/guard-migrations.mjs', import.meta.url));
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
-function runGuard(input: unknown) {
+function runGuard(input: unknown, sessionFolder = repoRoot) {
   return spawnSync(process.execPath, [guardScript], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: repoRoot },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: sessionFolder },
   });
 }
+
+describe('hook settings', () => {
+  it('start node directly, with no shell: PowerShell does not expand $CLAUDE_PROJECT_DIR', () => {
+    const { hooks } = JSON.parse(readFileSync(join(repoRoot, '.claude/settings.json'), 'utf8')) as {
+      hooks: Record<string, { hooks: { command: string; args?: string[] }[] }[]>;
+    };
+    const commands = Object.values(hooks).flatMap((groups) => groups.flatMap((group) => group.hooks));
+    expect(commands).toHaveLength(2);
+    for (const { command, args } of commands) {
+      expect(command).toBe('node');
+      expect(args).toHaveLength(1);
+      expect(args![0]).toMatch(/^\$\{CLAUDE_PROJECT_DIR\}\/scripts\/hooks\//);
+      expect(existsSync(args![0]!.replace('${CLAUDE_PROJECT_DIR}', repoRoot))).toBe(true);
+    }
+  });
+});
 
 describe('hook input', () => {
   it('reads the edited file path from Claude Code hook JSON', () => {
@@ -27,13 +46,61 @@ describe('hook input', () => {
     expect(readHookFilePath('not json')).toBeNull();
   });
 
-  it('turns absolute paths into repo-relative ones, Windows paths included', () => {
-    expect(toRepoRelative('/home/u/pos/supabase/migrations/0005_x.sql', '/home/u/pos')).toBe('supabase/migrations/0005_x.sql');
-    expect(toRepoRelative('C:\\work\\pos\\hp\\src\\domain\\money.ts', 'C:\\work\\pos\\hp')).toBe('src/domain/money.ts');
-    expect(toRepoRelative('c:\\Work\\POS\\hp\\src\\domain\\money.ts', 'C:\\work\\pos\\hp')).toBe('src/domain/money.ts');
-    expect(toRepoRelative('src/domain/money.ts', '/home/u/pos')).toBe('src/domain/money.ts');
-    expect(toRepoRelative('/elsewhere/file.ts', '/home/u/pos')).toBeNull();
-    expect(toRepoRelative('/home/u/pos-other/supabase/migrations/0001_a.sql', '/home/u/pos')).toBeNull();
+  it('finds the checkout a file is in and its path there, for a new file too', () => {
+    const root = realpathSync.native(repoRoot);
+    expect(locate(join(repoRoot, 'src/domain/money.ts'))).toEqual({ root, relPath: 'src/domain/money.ts' });
+    expect(locate(join(repoRoot, 'src/not-there-yet/new.ts'))).toMatchObject({ relPath: 'src/not-there-yet/new.ts' });
+    expect(locate(join(tmpdir(), 'no-checkout-here.ts'))).toBeNull();
+  });
+});
+
+/**
+ * The guard must judge the file, not where the session was started: sessions
+ * start in the main checkout and edit files in worktrees (AGENTS.md, Workflow).
+ */
+describe('migration guard, in a repository with a second checkout', () => {
+  const APPLIED = 'supabase/migrations/0001_first.sql';
+  let dir: string;
+  let main: string;
+  let worktree: string;
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', main, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
+  const guard = (file: string) => runGuard({ tool_name: 'Edit', tool_input: { file_path: file } }, main).status;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'guard-'));
+    main = join(dir, 'main checkout');
+    worktree = join(dir, 'worktree');
+    mkdirSync(join(main, 'supabase/migrations'), { recursive: true });
+    writeFileSync(join(main, APPLIED), 'select 1;\n');
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-q', '--no-verify', '-m', 'first migration');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('worktree', 'add', '-q', '--detach', worktree);
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+
+  it('blocks an applied migration in a worktree when the session started in the main checkout', () => {
+    expect(guard(join(main, APPLIED))).toBe(2);
+    expect(guard(join(worktree, APPLIED))).toBe(2);
+  });
+
+  it('blocks it under another spelling of its path', () => {
+    expect(guard(`${worktree}/docs/../${APPLIED}`)).toBe(2);
+    expect(guard(join(worktree, 'Supabase/MIGRATIONS/0001_First.SQL'))).toBe(2);
+  });
+
+  it('blocks writing it again after it was deleted from disk, and allows the next number', () => {
+    rmSync(join(worktree, APPLIED));
+    expect(guard(join(worktree, APPLIED))).toBe(2);
+    expect(guard(join(worktree, 'supabase/migrations/0002_second.sql'))).toBe(0);
+  });
+
+  it('protects a migration that exists when origin/main is unknown', () => {
+    git('update-ref', '-d', 'refs/remotes/origin/main');
+    expect(guard(join(main, APPLIED))).toBe(2);
+    expect(guard(join(main, 'supabase/migrations/0002_second.sql'))).toBe(0);
   });
 });
 
