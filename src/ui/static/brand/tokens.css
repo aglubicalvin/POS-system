@@ -1,0 +1,23 @@
+/*
+ * The shop's brand colours, in one place. Swap these values for the company's
+ * real red and white; everything in the new look reads them from here.
+ * Placeholder values until the real codes arrive. Checked pairs (WCAG AA 4.5:1):
+ *   --brand-on (#ffffff) on --brand (#c8102e)          5.88:1
+ *   --brand-on on --brand-strong (#9e0b22)             8.32:1
+ *   --brand on --brand-surface (#ffffff)               5.88:1
+ *   --brand on --brand-tint (#fdecee)                  5.16:1
+ * Other apps can use the same values by putting class="brand-theme" on <html>.
+ * Errors and "not received" do not use these: they keep their own, darker
+ * shade (--ui-danger in app-new.css) and always carry an icon or words.
+ */
+:root[data-ui='new'],
+.brand-theme {
+  --brand: #c8102e;
+  --brand-strong: #9e0b22;
+  --brand-tint: #fdecee;
+  --brand-on: #ffffff;
+  --brand-surface: #ffffff;
+  --brand-page: #faf7f7;
+  --brand-bar-height: 56px;
+  --brand-awning: 12px;
+}

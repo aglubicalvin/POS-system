@@ -1,0 +1,124 @@
+/*
+ * Reusable brand components: the banner, the logo slot and the login brand
+ * panel. Colours come from brand/tokens.css. brand-bar.js builds the elements.
+ *
+ * Banner: a red shop awning across the top (a scalloped edge under a solid
+ * bar). Layout reference, idea only, no code copied: 21st.dev app headers
+ * "logo left, account right".
+ */
+
+.brand-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--brand-bar-height);
+  padding: 0 20px;
+  box-sizing: border-box;
+  background: var(--brand);
+  color: var(--brand-on);
+}
+
+/* The awning edge: white-on-red scallops, decoration only. */
+.brand-bar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(-1 * var(--brand-awning));
+  height: var(--brand-awning);
+  background: radial-gradient(circle at 12px 0, var(--brand) 12px, transparent 12.5px) 0 0 / 24px var(--brand-awning) repeat-x;
+  pointer-events: none;
+}
+
+/* The logo slot: fixed height, the image keeps its shape and never overflows. */
+.brand-logo,
+.brand-logo-placeholder {
+  flex: none;
+  height: 36px;
+  box-sizing: border-box;
+}
+
+.brand-logo {
+  width: auto;
+  max-width: 160px;
+  object-fit: contain;
+}
+
+.brand-logo-placeholder {
+  display: inline-grid;
+  place-items: center;
+  min-width: 72px;
+  padding: 0 8px;
+  border: 2px dashed currentColor;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.brand-bar .brand-logo-placeholder {
+  background: var(--brand-surface);
+  color: var(--brand-strong);
+  border-color: var(--brand-surface);
+}
+
+.brand-shop-name {
+  min-width: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Login brand panel (the red half of the split login). Layout idea only, no
+   code copied: 21st.dev "Sign In Split Screen" (no licence published) and the
+   logo-over-title heading of 21st.dev "Login Card" by Mohammad Shehadeh, MIT
+   licence (github.com/MohammadShehadeh/hirael). */
+.brand-login {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: 32px;
+  background: var(--brand);
+  color: var(--brand-on);
+  text-align: center;
+}
+
+.brand-login .brand-logo,
+.brand-login .brand-logo-placeholder {
+  height: 96px;
+}
+
+.brand-login .brand-logo {
+  max-width: 280px;
+}
+
+.brand-login .brand-logo-placeholder {
+  min-width: 220px;
+  font-size: 15px;
+}
+
+.brand-login .brand-shop-name {
+  font-size: 2rem;
+  white-space: normal;
+}
+
+/* Logo at the head of the on-screen receipt. */
+.brand-receipt {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+  color: var(--brand-strong);
+}
+
+.brand-receipt .brand-logo,
+.brand-receipt .brand-logo-placeholder {
+  height: 48px;
+}

@@ -202,3 +202,23 @@ Framer Motion (`motion/react`) needs React and a package install, so its pattern
 - **Left out on purpose:**
   - Staggered entrance of cart lines: `app.js` rewrites the whole list on every change, so each line would replay at every quantity tap.
   - Exit animations: these would need JavaScript to hold an element on screen after the till removes it.
+
+## 9. Shop brand (new look only)
+
+- **Chosen design:** option B for the login (split screen, red brand panel on the left), option C for everything else (a red banner with a scalloped awning edge, and a solid red total block). The sale screen follows the shop's reference picture: product tiles with a coloured top rule, a large price at the bottom, and a cart column ending in one large Sell.
+- **Reusable parts**, in `src/ui/static/brand/`:
+  - `tokens.css`: the brand colours, in one place.
+  - `brand.css`: the banner, the logo slot and the login brand panel.
+  - `brand-bar.js`: builds them and reads `brand.json`.
+  - `brand-bar.test.ts`, under `tests/`: tests for the config reader.
+  - Another app can use them by loading the two CSS files, adding `class="brand-theme"`, and calling `mountBrand()`.
+- **Config:** `brand/brand.json` sets `shopName` and `logo`. The logo must be a `.svg` or `.png` inside `brand/`; while it is empty, invalid or missing, a "Your logo" placeholder shows. The logo has a fixed height and keeps its shape.
+- **Loading:** `ui-switch.js` adds the brand files only when the new look is on. With the look off, no brand file is requested (test 32).
+- **Colours:** placeholders `#c8102e` / `#9e0b22` on white until the real codes arrive. Red is used for the brand, the main actions and the total only. Errors use maroon `#6b1d2a` in an outlined box with ⚠, and "Not received" has ✕, so neither depends on colour.
+- **Motion:** product tiles lift 2 px on hover (on devices with a mouse) and press to 97 %. Sell presses to 98 %. The timing approximates a Framer Motion spring (stiffness 400, damping 17) in 160 ms. It is all CSS, because Framer Motion needs React, which the till does not use, and it is turned off under reduced motion.
+- **Not built, because each needs new data or behaviour:**
+  - category chips (products have no category);
+  - Cash/MoMo/Card tiles and F-key shortcuts (payment stays a select per split line);
+  - a sale number and an "Online" badge;
+  - the till name in the banner (no API returns it to the sale screen);
+  - a logo on the printed receipt (printing is unchanged; only the on-screen receipt shows it).

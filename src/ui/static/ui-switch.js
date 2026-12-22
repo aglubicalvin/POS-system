@@ -4,13 +4,28 @@
  *   ?ui=old  turns it off again, and keeps it off.
  * The choice is the browser setting localStorage['till-ui'] ('new' or 'old').
  * The new look is app-new.css, whose rules all apply only under
- * <html data-ui="new">. Nothing here touches the till's data or behaviour.
+ * <html data-ui="new">; with it on, the brand files in brand/ load as well.
+ * Nothing here touches the till's data or behaviour.
  */
 (function () {
   try {
     var asked = new URLSearchParams(location.search).get('ui');
     if (asked === 'new' || asked === 'old') localStorage.setItem('till-ui', asked);
-    if (localStorage.getItem('till-ui') === 'new') document.documentElement.setAttribute('data-ui', 'new');
+    if (localStorage.getItem('till-ui') === 'new') {
+      document.documentElement.setAttribute('data-ui', 'new');
+      // The shop's brand (banner, logo slot, colours) belongs to the new look only.
+      var head = document.head;
+      ['brand/tokens.css', 'brand/brand.css'].forEach(function (href) {
+        var link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = href;
+        head.appendChild(link);
+      });
+      var script = document.createElement('script');
+      script.type = 'module';
+      script.src = 'brand/brand-bar.js';
+      head.appendChild(script);
+    }
   } catch (error) {
     // Storage blocked: stay on the old look.
   }
