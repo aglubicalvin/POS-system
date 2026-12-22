@@ -24,9 +24,10 @@
 -- included, as a manager's check is at the till.
 --
 -- Contracts that already exist keep their figures, with a rate and interest of 0,
--- and what they were paid before is listed with the rest. Their one payroll
--- deduction for the whole balance is closed: 0012 makes one per month. The two
--- functions the phone app used refuse from now on: they know no interest.
+-- and what they were paid before is listed with the rest. Open payroll deductions
+-- on their sales are closed, the one for the whole balance above all: 0012 makes one
+-- per month. The two functions the phone app used refuse from now on: they know no
+-- interest.
 --
 -- Apply order: after 0010. Rollback: 0011_hire_purchase_rules.rollback.sql.
 
@@ -131,15 +132,6 @@ insert into public.hire_purchase_allocations (payment_id, hp_payment_id, amount)
 select p.payment_id, i.hp_payment_id, p.amount
   from public.hire_purchase_payments i
   join public.payments p on p.idempotency_key = 'hp-installment:' || i.hp_payment_id::text;
-
--- Each payment used to lower a contract's one deduction for its whole balance. Nothing
--- does any more, so it is closed, before someone counts it as money a second time.
-alter table public.payroll_deductions
-  add column replaced_status text; -- what it was, for the rollback
-update public.payroll_deductions d
-   set replaced_status = d.status, status = 'cancelled', updated_at = now()
-  from public.hire_purchase_contracts c
- where c.sale_id = d.sale_id and d.status in ('pending', 'processed');
 
 -- Admins read them. Nobody signed in writes them: only the functions below do.
 alter table public.hp_settings               enable row level security;
@@ -260,6 +252,27 @@ begin
     gen_random_uuid()::text, 'office', v_seq, v_at, p_actor, p_action, p_entity_type, p_entity_id, p_details, v_prev,
     public.office_audit_hash(v_seq, v_at, p_actor, p_action, p_entity_type, p_entity_id, p_details, v_prev)
   );
+end;
+$$;
+
+-- Each payment used to lower the payroll deductions on a contract's sale. Nothing does
+-- any more, so the open ones are closed, before someone counts them as money a second
+-- time. The log says what each one was: the rollback reads it there, because no page
+-- can write in it.
+do $$
+declare
+  v record;
+begin
+  for v in
+    select d.deduction_id, d.status from public.payroll_deductions d
+     where d.status in ('pending', 'processed')
+       and exists (select 1 from public.hire_purchase_contracts c where c.sale_id = d.sale_id)
+     order by d.deduction_id
+  loop
+    update public.payroll_deductions set status = 'cancelled', updated_at = now() where deduction_id = v.deduction_id;
+    perform public.office_audit('payroll.status_changed', 'payroll_deduction', v.deduction_id::text,
+      jsonb_build_object('from', v.status, 'to', 'cancelled', 'reason', 'migration 0011: one per month replaces it'), null);
+  end loop;
 end;
 $$;
 

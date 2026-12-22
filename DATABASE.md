@@ -128,7 +128,7 @@ erDiagram
 | `0008_authorize_admin_policies` | retargets 15 admin policies to `authenticated` | yes |
 | `0009_phase47_faults` | faults, approval_queues, supervisor role, block triggers | yes |
 | `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, direct writes only to `customers`, `payroll_deductions`, `faults` and `approval_queues`, new tables start closed | yes (the public key stays out) |
-| `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, late status, waiving, activity log, stock; older contracts' single payroll deduction is closed; the phone app's two old functions refuse | yes, until the first contract, payment or waiver made under it |
+| `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, late status, waiving, activity log, stock; open payroll deductions of older contracts are closed; the phone app's two old functions refuse | yes, until the first contract, payment or waiver made under it |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in

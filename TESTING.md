@@ -52,7 +52,7 @@ the E2E script).
 | `CleanReplayMigrationTest` (18) | every migration in order, rollbacks, who can reach which table and function |
 | `ToolchainSmokeTest` | build sanity |
 
-Run: `cd server && ./gradlew test` (11 classes, 0 failures on the last full run).
+Run: `cd server && ./gradlew test` (21 classes, 0 failures on the last full run).
 
 ## 6. End-to-end tests
 

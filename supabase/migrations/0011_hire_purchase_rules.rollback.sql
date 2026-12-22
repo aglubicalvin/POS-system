@@ -6,9 +6,10 @@
 -- made with the new rules: the old tables have nowhere to keep them. Restore a
 -- backup or fix forward then.
 --
--- Older contracts get their payroll deduction back as it was. Those that went two
--- months late under 0011 are active again, because the old functions take no payment
--- on a defaulted one. The monthly rate is lost. The activity log keeps its rows.
+-- Older contracts get the payroll deductions that 0011 closed back as they were. Those
+-- that went two months late under 0011 are active again, because the old functions take
+-- no payment on a defaulted one. The activity log keeps its rows and gets one for each
+-- of these. The monthly rate is lost.
 -- Instalments someone had marked 'overdue' by hand before 0011 stay 'pending'.
 
 do $$
@@ -21,14 +22,40 @@ begin
 end;
 $$;
 
-update public.hire_purchase_contracts c
-   set status = 'active', updated_at = now()
- where c.status = 'defaulted'
-   and exists (select 1 from public.audit_log a
-                where a.device_id = 'office' and a.action = 'hp.status_changed' and a.entity_id = c.contract_id::text);
-update public.payroll_deductions
-   set status = replaced_status, updated_at = now() where replaced_status is not null;
-alter table public.payroll_deductions drop column replaced_status;
+do $$
+declare
+  v record;
+begin
+  for v in
+    select c.contract_id from public.hire_purchase_contracts c
+     where c.status = 'defaulted'
+       and exists (select 1 from public.audit_log a
+                    where a.device_id = 'office' and a.action = 'hp.status_changed' and a.entity_id = c.contract_id::text)
+     order by c.contract_id
+  loop
+    update public.hire_purchase_contracts set status = 'active', updated_at = now() where contract_id = v.contract_id;
+    perform public.office_audit('hp.status_changed', 'hire_purchase_contract', v.contract_id::text,
+      jsonb_build_object('from', 'defaulted', 'to', 'active', 'reason', 'migration 0011 rolled back'), null);
+  end loop;
+
+  -- Closed by 0011 and by nobody since: the last line about it says so, and what it was.
+  for v in
+    select d.deduction_id, last_line.details ->> 'from' as was
+      from public.payroll_deductions d
+      cross join lateral (
+        select a.details from public.audit_log a
+         where a.device_id = 'office' and a.action = 'payroll.status_changed' and a.entity_id = d.deduction_id::text
+         order by a.seq desc limit 1
+      ) last_line
+     where d.status = 'cancelled' and last_line.details ->> 'to' = 'cancelled'
+     order by d.deduction_id
+  loop
+    update public.payroll_deductions set status = v.was, updated_at = now() where deduction_id = v.deduction_id;
+    perform public.office_audit('payroll.status_changed', 'payroll_deduction', v.deduction_id::text,
+      jsonb_build_object('from', 'cancelled', 'to', v.was, 'reason', 'migration 0011 rolled back'), null);
+  end loop;
+end;
+$$;
 
 drop view public.hire_purchase_overview;
 
