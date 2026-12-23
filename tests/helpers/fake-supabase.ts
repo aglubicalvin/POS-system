@@ -1,0 +1,97 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { SyncEvent } from '../../src/sync/client.ts';
+import { ShopClient, type OfficeCopy, type OfficePriceChange, type OfficeStockChange, type RecordAnswer } from '../../src/sync/shop-client.ts';
+
+/**
+ * A stand-in for the shop's Supabase project: the two functions of migration 0014 behind a
+ * real HTTP port. It keeps every record once, by its ID, and can fail the way a network or
+ * a server does. What the real functions do with a record is tested in `TillSyncTest`.
+ */
+export const PUBLIC_KEY = 'sb_publishable_test';
+export const SHOP_KEY = 'shop_only-for-tests';
+
+type Failure = number | 'answer lost';
+
+export class FakeSupabase {
+  /** What is saved, in the order it arrived. */
+  readonly saved: SyncEvent[] = [];
+  /** The body of every call, as it came over the wire. */
+  readonly bodies: string[] = [];
+  /** Makes one record wait or be refused. */
+  judge: (event: SyncEvent, saved: SyncEvent[]) => Omit<RecordAnswer, 'eventId'> | undefined = () => undefined;
+  /** Makes a whole call fail: with an HTTP status and nothing saved, or saved but unanswered. */
+  fail: (events: SyncEvent[]) => Failure | undefined = () => undefined;
+  shopKey = SHOP_KEY;
+  clockAheadMs = 0;
+  stock: OfficeStockChange[] = [];
+  prices: OfficePriceChange[] = [];
+  copy: OfficeCopy = { contracts: [], payroll: [], customers: [], private: [] };
+  pulls: Array<{ since: string | null; copyId: string | null }> = [];
+  #server: Server | undefined;
+  #port = 0;
+
+  /** Listens on the same port every time, so a till finds it again. */
+  async start(): Promise<void> {
+    this.#server = createServer((req, res) => {
+      const parts: Buffer[] = [];
+      req.on('data', (part: Buffer) => parts.push(part));
+      req.on('end', () => {
+        const text = Buffer.concat(parts).toString('utf8');
+        this.bodies.push(text);
+        const [status, answer] = this.#answer(req.url ?? '', req.headers.apikey, JSON.parse(text));
+        if (status === 0) return res.destroy();
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+      });
+    });
+    await new Promise<void>((done) => this.#server!.listen(this.#port, '127.0.0.1', done));
+    this.#port = (this.#server.address() as AddressInfo).port;
+  }
+
+  async stop(): Promise<void> {
+    const server = this.#server;
+    this.#server = undefined;
+    server?.closeAllConnections();
+    if (server) await new Promise((done) => server.close(done));
+  }
+
+  get url(): string {
+    return `http://127.0.0.1:${this.#port}`;
+  }
+
+  client(timeoutMs = 5_000): ShopClient {
+    return new ShopClient({ url: this.url, publicKey: PUBLIC_KEY, shopKey: SHOP_KEY }, timeoutMs);
+  }
+
+  /** The records of one kind that are saved. */
+  savedOf(eventType: string): SyncEvent[] {
+    return this.saved.filter((event) => event.eventType === eventType);
+  }
+
+  #answer(url: string, publicKey: unknown, call: Record<string, unknown>): [number, unknown] {
+    if (publicKey !== PUBLIC_KEY) return [401, { message: 'Invalid API key' }];
+    if (call.p_secret !== this.shopKey) {
+      return [401, { code: 'PT401', message: 'this shop is not connected: an admin can make a new key in the office pages' }];
+    }
+    const at = new Date(Date.now() - this.clockAheadMs).toISOString();
+    if (url === '/rest/v1/rpc/till_pull') {
+      const [since, copyId] = [call.p_since as string | null, call.p_copy_id as string | null];
+      this.pulls.push({ since, copyId });
+      const isNew = (change: { at: string }) => since !== null && Date.parse(change.at) >= Date.parse(since);
+      const id = JSON.stringify(this.copy);
+      return [200, { at, stock: this.stock.filter(isNew), prices: this.prices.filter(isNew), copyId: id, copy: id === copyId ? null : this.copy }];
+    }
+    if (url !== '/rest/v1/rpc/till_push') return [404, { message: `no function ${url}` }];
+
+    const events = call.p_events as SyncEvent[];
+    const failure = this.fail(events);
+    if (typeof failure === 'number') return [failure, { message: 'something is wrong here' }];
+    const results = events.map((event): RecordAnswer => {
+      if (this.saved.some((saved) => saved.eventId === event.eventId)) return { eventId: event.eventId, status: 'duplicate' };
+      const verdict = this.judge(event, this.saved);
+      if (!verdict) this.saved.push(event);
+      return { eventId: event.eventId, status: 'applied', ...verdict };
+    });
+    return failure === 'answer lost' ? [0, null] : [200, { at, results }];
+  }
+}

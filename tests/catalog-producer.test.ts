@@ -44,7 +44,7 @@ describe('catalog and user event producers', () => {
     expect(event.aggregate_id).toBe(row.product_id);
     expect(event.status).toBe('pending');
     const payload = JSON.parse(event.payload as string);
-    expect(payload).toEqual(row);
+    expect(payload).toEqual({ ...row, price_set_at: row.updated_at });
     // the payload is the same shape the pull relay sends: full row
     expect(Object.keys(payload)).toContain('unit_price');
   });

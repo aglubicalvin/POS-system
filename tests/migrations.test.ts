@@ -86,3 +86,57 @@ describe('migration 0001: payments accept bank_transfer', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'payments_before%'").all()).toEqual([]);
   });
 });
+
+/**
+ * Migration 0010 prepares a till for sending everything to Supabase. A payment that was
+ * waiting to be sent said only what changed, and Supabase has never seen the payment.
+ */
+describe('migration 0010: a till that never sent anything can start', () => {
+  const files: string[] = [];
+  afterEach(() => {
+    for (const file of files.splice(0)) {
+      for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
+    }
+  });
+
+  it('completes the payments that wait, leaves what was sent alone, and does it once', () => {
+    mkdirSync(DIR, { recursive: true });
+    const file = resolve(DIR, `before-sync-${process.pid}-${Date.now()}.db`);
+    files.push(file);
+    const old = openDb(file);
+    old.exec("DROP TABLE IF EXISTS sync_rows; DROP TABLE IF EXISTS sync_state; DELETE FROM schema_migrations WHERE version = '0010'");
+    old.exec(`INSERT INTO users (user_id, full_name, role, created_at, updated_at)
+              VALUES ('u-1', 'Old Cashier', 'cashier', '2026-12-01T08:00:00.000Z', '2026-12-01T08:00:00.000Z')`);
+    old.exec(`INSERT INTO sales (sale_id, device_id, receipt_number, cashier_id, subtotal, total, created_at)
+              VALUES ('sale-1', 'dev-1', 'R-1', 'u-1', 1000, 1000, '2026-12-01T09:00:00.000Z')`);
+    const said = (id: string) => ({ paymentId: id, saleId: 'sale-1', status: 'confirmed', providerRef: `REF-${id}` });
+    for (const [id, method, seq, status] of [['p-waits', 'card', 1, 'pending'], ['p-sent', 'cash', 2, 'acked']] as const) {
+      insertPayment(old, id, method);
+      old.prepare(
+        `INSERT INTO outbox (event_id, device_id, seq, event_type, aggregate_type, aggregate_id, payload, idempotency_key, status, created_at)
+         VALUES (?, 'dev-1', ?, 'payment.updated', 'payment', ?, ?, ?, ?, '2026-12-01T09:00:00.000Z')`,
+      ).run(`event-${id}`, seq, id, JSON.stringify(said(id)), `key-${id}`, status);
+    }
+    old.close();
+
+    const payload = (db: DatabaseSync, id: string) =>
+      JSON.parse((db.prepare('SELECT payload FROM outbox WHERE aggregate_id = ?').get(id) as { payload: string }).payload);
+    const complete = {
+      ...said('p-waits'), method: 'card', amount: 500, idempotencyKey: 'key-p-waits', createdAt: '2026-12-01T09:00:00.000Z',
+    };
+    const tables = (db: DatabaseSync) =>
+      db.prepare("SELECT name, sql FROM sqlite_master WHERE name IN ('sync_rows', 'sync_state') ORDER BY name").all();
+    for (const time of ['the first time', 'opened again']) {
+      const db = openDb(file);
+      try {
+        expect(payload(db, 'p-waits'), time).toEqual(complete);
+        expect(payload(db, 'p-sent'), time).toEqual(said('p-sent'));
+        expect(tables(db), time).toHaveLength(2);
+        expect(tables(db), time).toEqual(tables(openDb(':memory:')));
+        expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migrations WHERE version = '0010'").get(), time).toEqual({ n: 1 });
+      } finally {
+        db.close();
+      }
+    }
+  });
+});
