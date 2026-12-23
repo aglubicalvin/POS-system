@@ -64,15 +64,15 @@ and correspond to `docs/roadmap.md`.
   verified over the raw body; unset secret ⇒ 503.
 - `Reports` serves daily sales, stock, review queue and discrepancies.
 - Admin writes are RPCs: price (+audit), category, media, reconciliation,
-  hire-purchase rate/contract/payment/waiver, approval-queue processing.
+  hire-purchase rate/contract/payment/reversal/waiver, approval-queue processing.
 
 ## 6. Database changes and migrations
 
 | Feature | Objects |
 | --- | --- |
 | F6 | `profiles`, `is_admin()`, 0008 policy retarget |
-| F7 | `customers`, `customer_private_details`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_month_overview`, `customer_purchase_summary` |
-| F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_witnesses`, `hp_settings`, `hire_purchase_overview` |
+| F7 | `customers`, `customer_private_details`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections`, `payroll_month_overview`, `customer_purchase_summary` |
+| F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hire_purchase_witnesses`, `hp_settings`, `hire_purchase_overview` |
 | F9 | reconcile RPC (0007) |
 | F10 | `faults`, `approval_queues`, `is_supervisor()`, `payments.blocked` (0009) |
 | F11 | `dashboard_sales_daily`, `low_stock_overview`, `admin_product_catalog`, `admin_inventory_overview` |
@@ -107,7 +107,7 @@ screen list.
 | F1/F2/F3 | `POST /sync`, `GET /sync/pull` |
 | F5 | `POST /devices`, till PIN check (local) |
 | F6 | Supabase Auth + PostgREST reads |
-| F7/F8 | `admin_set_hp_rate`, `admin_quote_hire_purchase`, `admin_create_hire_purchase_contract`, `admin_record_hp_payment`, `admin_waive_hp_installment`, `admin_preview_payroll_report`, `admin_import_payroll_report`, `admin_resolve_payroll_line`, `admin_mark_payroll_paid`, `admin_correct_payroll_transfer`, `admin_discard_payroll_report`, `office_note_payroll_line`, table reads |
+| F7/F8 | `admin_set_hp_rate`, `admin_quote_hire_purchase`, `admin_create_hire_purchase_contract`, `admin_record_hp_payment`, `admin_reverse_hp_payment`, `admin_waive_hp_installment`, `admin_preview_payroll_report`, `admin_import_payroll_report`, `admin_resolve_payroll_line`, `admin_mark_payroll_paid`, `admin_correct_payroll_transfer`, `admin_discard_payroll_report`, `office_note_payroll_line`, table reads |
 | F9 | `admin_reconcile_mobile_money_payment` |
 | F10 | `faults` table writes (supervisor), `process_approval_queues` |
 | F11 | `GET /reports/*`, dashboard views |

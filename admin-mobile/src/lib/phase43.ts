@@ -1,5 +1,6 @@
 import { getSupabaseClient } from './supabase';
 import { formatPeso } from './summary';
+import { single, type Embedded } from './hire-purchase-payments';
 
 export type PaymentChannel = 'cash' | 'ghana_card' | 'payroll_deduction' | 'momo';
 export interface Customer {
@@ -12,7 +13,10 @@ export interface Customer {
   payment_method_preference: PaymentChannel;
   is_active: boolean;
 }
-/** One customer's month in `payroll_month_overview`: `due` is what its instalments still owe. */
+/**
+ * One customer's month in `payroll_month_overview`: `due` is what its instalments still owe,
+ * `received_amount` what came off the salary for it.
+ */
 export interface PayrollMonth {
   deduction_id: string;
   staff_number: string | null;
@@ -20,7 +24,7 @@ export interface PayrollMonth {
   amount: number;
   due: number;
   received_amount: number;
-  state: 'expected' | 'review' | 'matched' | 'part_received' | 'received' | 'nothing_due' | 'missing';
+  state: 'expected' | 'review' | 'matched' | 'part_paid' | 'paid' | 'nothing_due' | 'missing';
 }
 export interface Purchase {
   sale_id: string;
@@ -55,6 +59,8 @@ export interface HirePurchaseContract {
 }
 export interface Installment {
   hp_payment_id: string;
+  /** 0 is a deposit that was reversed, and is owed again. */
+  installment_no: number;
   amount: number;
   paid_amount: number;
   waived_amount: number;
@@ -105,8 +111,8 @@ const PAYROLL_STATES: Record<PayrollMonth['state'], string> = {
   expected: 'no report yet',
   review: 'waiting for a decision',
   matched: 'in the report, money not recorded yet',
-  part_received: 'partly received',
-  received: 'received',
+  part_paid: 'part paid',
+  paid: 'paid',
   nothing_due: 'nothing due',
   missing: 'not in the report',
 };
@@ -132,20 +138,20 @@ export async function listPurchases(search = ''): Promise<Purchase[]> {
 }
 
 export async function listHirePurchasePayments(contractId: string): Promise<Installment[]> {
-  const { data, error } = await client().from('hire_purchase_payments').select('hp_payment_id,amount,paid_amount,waived_amount,due_date,status').eq('contract_id', contractId).order('due_date');
+  const { data, error } = await client().from('hire_purchase_payments').select('hp_payment_id,installment_no,amount,paid_amount,waived_amount,due_date,status').eq('contract_id', contractId).order('due_date');
   if (error) throw new Error(`installments query failed: ${error.message}`);
   return (data ?? []) as Installment[];
 }
 
 /** One installment as the schedule shows it. It can be paid in parts, and what is waived was never paid. */
-export function installmentLine(row: Pick<Installment, 'amount' | 'paid_amount' | 'waived_amount' | 'due_date' | 'status'>): string {
+export function installmentLine(row: Pick<Installment, 'installment_no' | 'amount' | 'paid_amount' | 'waived_amount' | 'due_date' | 'status'>): string {
   const amount = Number(row.amount);
   const paid = Number(row.paid_amount);
   const waived = Number(row.waived_amount);
   let state = row.status;
   if (waived > 0) state = `${formatPeso(paid)} paid, ${formatPeso(waived)} waived`;
   else if (paid > 0 && paid < amount) state = `${formatPeso(paid)} paid, ${formatPeso(amount - paid)} to go`;
-  return `${row.due_date} · ${formatPeso(amount)} · ${state}`;
+  return `${row.due_date} · ${row.installment_no === 0 ? 'deposit ' : ''}${formatPeso(amount)} · ${state}`;
 }
 
 export async function listHirePurchase(): Promise<HirePurchaseContract[]> {
@@ -222,9 +228,26 @@ export async function updatePaymentReconciliation(paymentId: string, providerRef
   return result as PaymentReconciliationResult;
 }
 
-export async function listMobileMoneyPayments(): Promise<Array<{ payment_id: string; sale_id: string; amount: number; status: string; provider: string | null; provider_ref: string | null; reconciled_at: string | null; created_at: string }>> {
-  const { data, error } = await client().from('payments').select('payment_id,sale_id,amount,status,provider,provider_ref,reconciled_at,created_at')
+export interface MobileMoneyPayment {
+  payment_id: string;
+  sale_id: string;
+  amount: number;
+  status: string;
+  provider: string | null;
+  provider_ref: string | null;
+  reconciled_at: string | null;
+  created_at: string;
+  /** Why a hire purchase payment was taken back, or null. A reversed payment counts nowhere. */
+  reversed: string | null;
+}
+
+export async function listMobileMoneyPayments(): Promise<MobileMoneyPayment[]> {
+  const { data, error } = await client().from('payments')
+    .select('payment_id,sale_id,amount,status,provider,provider_ref,reconciled_at,created_at,hire_purchase_receipts(hire_purchase_reversals(reason))')
     .eq('method', 'mobile_money').order('created_at', { ascending: false }).limit(500);
   if (error) throw new Error(`MoMo status query failed: ${error.message}`);
-  return (data ?? []) as Array<{ payment_id: string; sale_id: string; amount: number; status: string; provider: string | null; provider_ref: string | null; reconciled_at: string | null; created_at: string }>;
+  type Row = Omit<MobileMoneyPayment, 'reversed'> & { hire_purchase_receipts: Embedded<{ hire_purchase_reversals: Embedded<{ reason: string }> }> };
+  return ((data ?? []) as unknown as Row[]).map(({ hire_purchase_receipts, ...payment }) => ({
+    ...payment, reversed: single(single(hire_purchase_receipts)?.hire_purchase_reversals)?.reason ?? null,
+  }));
 }
