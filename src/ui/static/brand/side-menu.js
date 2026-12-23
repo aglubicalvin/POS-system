@@ -24,7 +24,7 @@ const ALL = ['cashier', 'manager', 'admin'];
 const MANAGERS = ['manager', 'admin'];
 const ADMINS = ['admin'];
 
-const ICONS = {
+export const ICONS = {
   sell: '<path d="M3 4h2l2.4 11h11l2-8H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
   find: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/>',
   customers: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3 3 0 0 1 0 6M21 20c0-2.6-1.6-4.8-4-5.6"/>',

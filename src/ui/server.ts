@@ -29,6 +29,7 @@ import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
 import { loadBrand, type LoadedBrand } from '../brand/loader.ts';
+import { serveOffice, type OfficeDatabase } from './office-page.ts';
 import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
@@ -130,6 +131,8 @@ export interface TillUiOptions {
   brand?: string;
   /** Where the brand packs are. Default: src/ui/static/brands. */
   brandsDir?: string;
+  /** The database behind the office pages (/office). Absent while the till is not connected. */
+  office?: OfficeDatabase;
 }
 
 export interface TillUiHandle {
@@ -190,6 +193,7 @@ interface RouteContext {
   backups: BackupService | undefined;
   printing: PrintService | undefined;
   brand: LoadedBrand;
+  office: OfficeDatabase | undefined;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -219,6 +223,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     backups: options.backups,
     printing: options.printing,
     brand: loadBrand({ packsDir: options.brandsDir ?? join(STATIC_DIR, 'brands'), id: options.brand }),
+    office: options.office,
   };
 
   const server = createServer((req, res) => {
@@ -263,6 +268,8 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   if (method === 'GET' && (url === '/brand/brand.json' || url === '/brand/tokens.css' || url.startsWith('/brand-pack/'))) {
     return serveBrand(context.brand, res, url);
   }
+
+  if (method === 'GET' && serveOffice(context.office, url, res)) return;
 
   if (method === 'GET' && !url.startsWith('/api/')) {
     // Brand packs are served only through /brand-pack/ (the active pack's logos).

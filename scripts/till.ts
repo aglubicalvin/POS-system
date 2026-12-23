@@ -44,6 +44,7 @@ const till = await startTillUi(db, {
   port: config.port,
   ...(config.deviceId ? { deviceId: config.deviceId } : {}),
   ...(config.brand ? { brand: config.brand } : {}),
+  ...(config.sync ? { office: { url: config.sync.url, publicKey: config.sync.publicKey } } : {}),
 });
 
 console.log(
