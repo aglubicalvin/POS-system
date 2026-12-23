@@ -2,7 +2,7 @@
 
 PostgreSQL 18 (Supabase). Canonical DDL: `server/src/main/resources/db/schema.sql`
 (recorded as migration `0000 baseline_schema`). Admin extensions live in
-`supabase/migrations/0001`–`0013`. The till uses a parallel SQLite dialect in
+`supabase/migrations/0001`–`0014`. The till uses a parallel SQLite dialect in
 `src/db/schema.ts`; the two are kept field-identical by `tests/schema.test.ts`.
 
 Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views,
@@ -12,7 +12,7 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
 measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
 `0012` adds 3 tables, 1 view, 10 policies, 15 functions and 2 triggers;
-`0013` adds 2 tables, 14 functions and 1 trigger.
+`0013` adds 2 tables, 14 functions and 1 trigger; `0014` adds 1 table and 19 functions.
 
 ## 1. Table structures
 
@@ -41,7 +41,7 @@ measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
 | `pending_events` | (`device_id`,`seq`) | Buffered gap events |
 | `rejected_events` | (`device_id`,`seq`) | Permanently invalid payloads |
 
-### Admin extensions (17)
+### Admin extensions (18)
 
 | Table | Key | Purpose |
 | --- | --- | --- |
@@ -51,6 +51,7 @@ measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
 | `customers` | `customer_id` uuid | Staff number, company, phone, payment preference |
 | `customer_private_details` | `customer_id` | Ghana card number, district or station; reached only through functions that log it |
 | `hire_purchase_witnesses` | `witness_id` | One per contract: name, phone, Ghana card, address, when the paper form was signed; reached the same way |
+| `shop_keys` | `key_id` | Till servers that may send records: name, a hash of the secret, when it last called; reached only through functions |
 | `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came in, status |
 | `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |
 | `payroll_report_lines` | `line_id` | Staff number, name and amount as reported; matched, for review, set aside or paid |
@@ -145,6 +146,7 @@ erDiagram
 | `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, late status, waiving, activity log, stock; open payroll deductions of older contracts are closed; the phone app's two old functions refuse | yes, until the first contract, payment or waiver made under it |
 | `0012_payroll_deductions` | one deduction per customer per month from the instalments, the employer's report, review list, payroll money, read access for managers; the phone app no longer writes `payroll_deductions` | yes, until the first report is imported |
 | `0013_private_details` | Ghana card, district or station and witnesses in tables nobody opens directly, masked lists, every view and change logged, also changes to a customer | yes, while no private detail is saved |
+| `0014_till_sync` | the two functions of the till servers and the shop's secret; the dashboard leaves out voided sales and takes a refund's profit back | yes; the tills' records stay |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in

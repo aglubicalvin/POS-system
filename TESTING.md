@@ -49,11 +49,12 @@ Counts change with every pull request, so they are in its description, not here.
 | `MoneyTest` | integer arithmetic, rounding |
 | `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
 | `HirePurchaseRulesTest` (22) | interest, schedules, payments, waiving, late payment, who may do what |
+| `TillSyncTest` (16) | what the tills send: once each, in any order, two tills at once, one bad record, totals, stock, who may call |
 | `PrivateDetailsTest` (12) | Ghana cards, districts and witnesses: who sees them, masks, the activity log |
 | `PayrollRulesTest` (31) | monthly rows, the employer's report, the review list, payroll money, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (24) | every migration in order, rollbacks, who can reach which table and function |
+| `CleanReplayMigrationTest` (25) | every migration in order, rollbacks, who can reach which table and function |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.
@@ -141,6 +142,9 @@ public table and 0 auth users after the run).
 | Faults | deny without reason | error, state unchanged |
 | Hire purchase | part payment | oldest installment first; balance down by exactly that amount |
 | Hire purchase | same request sent twice | one contract, one payment |
+| Till sync | the same batch twice | `duplicate`, nothing changes |
+| Till sync | one bad record between good ones | the good ones are saved, the bad one gets its reason |
+| Till sync | a cancelled shop secret | `401`, nothing saved |
 | Private details | an admin opens the table directly | permission denied |
 | Private details | a manager opens one customer | full values, and a line in the activity log |
 | Payroll | same report imported twice | nothing changes |

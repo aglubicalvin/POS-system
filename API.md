@@ -92,7 +92,8 @@ terminal state.
 ## 2. Admin API (PostgREST)
 
 Every read is RLS-gated. The public key alone reaches no table or view: requests
-without a sign-in are **refused** (`0010`).
+without a sign-in are **refused** (`0010`). It can run two functions, `till_push` and
+`till_pull`, and both ask for the shop's secret first (`0014`).
 
 | Table/view | Method | Who |
 | --- | --- | --- |
@@ -154,6 +155,9 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake; manager or admin |
 | `office_private_details_masked` | `(uuid = null) → jsonb` | The same details masked, for lists; manager or admin |
 | `office_hp_list` | `() → jsonb` | Every contract with the paper form's columns, district or station in full; manager or admin; each call goes in the activity log |
+| `admin_create_shop_key` | `(text) → text` | Connect a shop's till server. The answer is its secret, shown this once: the database keeps only a hash |
+| `admin_cancel_shop_key` | `(uuid)` | Disconnect it, from the next call on |
+| `admin_shop_keys` | `() → jsonb` | The shops that are or were connected and when they last called, without the secrets |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
 
 ```json
@@ -181,6 +185,33 @@ first answer; the same ID with other figures is refused.
 // 200 → { "already": 0, "matched": 1, "matched_amount": 32500, "review": 0, "report_id": "…" }
 // the same report again → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
 ```
+
+### What a till server calls (`0014`)
+
+With the public key and the shop's secret, and no sign-in. A wrong or cancelled secret is a `401`.
+
+| Function | Signature | Effect |
+| --- | --- | --- |
+| `till_push` | `(text, jsonb) → jsonb` | Save up to 200 records from the tills, in the order they happened. Each gets its own answer, so a bad one doesn't stop the rest |
+| `till_pull` | `(text, timestamptz, text = null) → jsonb` | Stock and prices that the office changed since then, and the copy of hire purchase, payroll and customers that managers may see on a till, with private details masked |
+
+```json
+// POST /rest/v1/rpc/till_push
+{ "p_secret": "shop_…",
+  "p_events": [{ "eventId": "…", "deviceId": "…", "seq": 12, "eventType": "sale.created",
+                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z" }] }
+// 200 → { "at": "…", "results": [{ "eventId": "…", "status": "applied", "serverTotal": 10050, … }] }
+```
+
+| `status` | Meaning | What the till does |
+| --- | --- | --- |
+| `applied` | saved | done |
+| `duplicate` | it was saved before; nothing changed | done |
+| `waiting` | something it belongs to isn't there yet, `reason` says what | sends it again |
+| `refused` | it can't be saved like this, `reason` says why | shows it to the manager |
+
+The server works out every sale again. If its total differs, the sale is saved as the till
+made it and marked for review.
 
 Validation summary: amounts are positive bigints; references are matched exactly;
 fault denials require `denial_reason`; fault transitions are guarded by trigger;

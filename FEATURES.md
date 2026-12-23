@@ -104,7 +104,7 @@ screen list.
 
 | Feature | Endpoints |
 | --- | --- |
-| F1/F2/F3 | `POST /sync`, `GET /sync/pull` |
+| F1/F2/F3 | `till_push`, `till_pull` (the rollout's way); `POST /sync`, `GET /sync/pull` on the Kotlin server |
 | F5 | `POST /devices`, till PIN check (local) |
 | F6 | Supabase Auth + PostgREST reads |
 | F7/F8 | `admin_set_hp_rate`, `admin_quote_hire_purchase`, `admin_create_hire_purchase_contract`, `admin_record_hp_payment`, `admin_waive_hp_installment`, `admin_preview_payroll_report`, `admin_import_payroll_report`, `admin_resolve_payroll_line`, `admin_mark_payroll_paid`, `admin_correct_payroll_transfer`, `admin_discard_payroll_report`, `office_note_payroll_line`, table reads |

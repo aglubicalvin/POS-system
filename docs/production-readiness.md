@@ -50,6 +50,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Changed by `0011` | 33 tables, all with RLS; 24 policies (23 `TO authenticated`); 31 functions |
 | Changed by `0012` | 36 tables, all with RLS; 7 views; 34 policies (33 `TO authenticated`); 46 functions |
 | Changed by `0013` | 38 tables, all with RLS; 60 functions |
+| Changed by `0014` | 39 tables, all with RLS; 79 functions, 2 of them for the public key |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
