@@ -158,7 +158,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `office_read_private_details` | `(uuid) → jsonb` | One customer's Ghana card, district or station and witnesses, in full; manager or admin; each call goes in the activity log |
 | `office_save_private_details` | `(uuid, text, text)` | Save the Ghana card and the district or station; `null` leaves a field, an empty text removes it; manager or admin |
 | `office_save_witness` | `(uuid, uuid, uuid, text, text, text, text, date)` | A witness, before or after the contract is made; manager or admin |
-| `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake; manager or admin |
+| `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake, for good; manager or admin |
 | `office_private_details_masked` | `(uuid = null) → jsonb` | The same details masked, for lists; manager or admin |
 | `office_hp_list` | `() → jsonb` | Every contract with the paper form's columns, district or station in full; manager or admin; each call goes in the activity log |
 | `admin_create_shop_key` | `(text) → text` | Connect a shop's till server. The answer is its secret, shown this once: the database keeps only a hash |

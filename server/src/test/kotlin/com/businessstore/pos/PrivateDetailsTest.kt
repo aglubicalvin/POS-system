@@ -235,12 +235,35 @@ class PrivateDetailsTest {
         witness(esi, contract = wrong, name = "Abena")
         assertEquals(
             listOf(listOf("Abena", wrong.toString()), listOf("Kwame Mensah", right.toString())),
-            office.rows("SELECT full_name, contract_id FROM hire_purchase_witnesses ORDER BY full_name"),
+            office.rows("SELECT full_name, contract_id FROM hire_purchase_witnesses WHERE full_name IS NOT NULL ORDER BY full_name"),
         )
         assertEquals(
             listOf(listOf(manager.toString(), id.toString(), """{"contract_id": "$wrong", "customer_id": "$esi"}""")),
             office.rows("SELECT actor_id, entity_id, details FROM audit_log WHERE action = 'hp.witness_removed'"),
         )
+    }
+
+    @Test
+    fun `a removed witness stays removed, also when the same save arrives again`() {
+        val wrong = contract(esi)
+        val id = UUID.randomUUID()
+        val save = arrayOf<Any?>(id, esi, wrong, "Kwame Mensah", "0244987654", CARD, "GA-1", "2026-12-01")
+        office.rows(manager, WITNESS, *save)
+        office.rows(manager, REMOVE, id)
+        office.refused(manager, "this witness was removed", WITNESS, *save)
+
+        // Nothing about them is left, in the table or in what a page gets.
+        assertEquals(
+            "0",
+            office.value(
+                "SELECT num_nonnulls(contract_id, full_name, phone, ghana_card, address, form_signed_on, form_checked_by, form_checked_at) " +
+                    "FROM hire_purchase_witnesses WHERE witness_id = ?", id,
+            ),
+        )
+        assertEquals("[]", office.value(manager, "SELECT public.office_read_private_details(?)->>'witnesses'", esi))
+        assertEquals("[]", office.value(manager, "SELECT public.office_private_details_masked(?)", esi))
+        witness(esi, contract = wrong, name = "Abena") // the contract is free again
+        office.refused(manager, "witness not found", REMOVE, UUID.randomUUID())
     }
 
     // ------------------------------------------------------------------
