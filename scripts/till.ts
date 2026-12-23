@@ -4,7 +4,7 @@
  *   npm run till
  *
  * It reads till.config.json (written by `npm run till:setup`; another file
- * with TILL_CONFIG). Any of TILL_DB, TILL_DEVICE_ID, TILL_HOST, TILL_PORT and
+ * with TILL_CONFIG). Any of TILL_DB, TILL_DEVICE_ID, TILL_HOST, TILL_PORT, TILL_BRAND and
  * TILL_BACKUP_DIR, when set, override the file. With a backup folder set it
  * backs up once a day (checked hourly) and keeps 30 days. With host 127.0.0.1 only this
  * PC can use it; with 0.0.0.0 the shop's other tills can too, once an admin
@@ -43,6 +43,7 @@ const till = await startTillUi(db, {
   host: config.host,
   port: config.port,
   ...(config.deviceId ? { deviceId: config.deviceId } : {}),
+  ...(config.brand ? { brand: config.brand } : {}),
 });
 
 console.log(

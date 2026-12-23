@@ -83,3 +83,23 @@ describe('till.config.json connection to Supabase', () => {
     expect(message).not.toContain('0123');
   });
 });
+
+/** The brand pack a till shows: one setting, read at start-up (a restart switches it). */
+describe('till.config.json brand', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'till-config-brand-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const load = (file: Record<string, unknown>, env: Record<string, string> = {}) => {
+    writeFileSync(join(dir, 'till.config.json'), JSON.stringify(file));
+    return loadTillConfig({ TILL_CONFIG: join(dir, 'till.config.json'), ...env }, dir);
+  };
+
+  it('reads "brand" from the file, and TILL_BRAND over it', () => {
+    expect(load({ brand: 'kofi-hardware' }).brand).toBe('kofi-hardware');
+    expect(load({ brand: 'kofi-hardware' }, { TILL_BRAND: 'other-shop' }).brand).toBe('other-shop');
+  });
+
+  it('leaves brand unset when neither says (the till then shows the neutral pack)', () => {
+    expect(load({}).brand).toBeUndefined();
+    expect(load({ brand: '' }, { TILL_BRAND: '  ' }).brand).toBeUndefined();
+  });
+});

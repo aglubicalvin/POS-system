@@ -1,0 +1,230 @@
+/*
+ * Neutral values and sizes shared by every brand. The brand's own colours
+ * (--brand, --brand-strong, --brand-tint, --brand-on, --brand-surface, --ink)
+ * come from /brand/tokens.css, which the till makes from the active brand pack.
+ */
+:root[data-ui='new'],
+.brand-theme {
+  --brand-page: #f6f7f9;
+  --ink-2: #4a4f57;
+  --line: #d5d7db;
+  --soft: #f6f7f9;
+  --brand-bar-height: 64px;
+  --brand-line: 3px;
+  --menu-open: 270px;
+  --menu-folded: 76px;
+}
+
+/*
+ * Reusable brand components: the banner (title bar), the logo slot and the
+ * login brand panel. Colours come from /brand/tokens.css; brand-bar.js builds them.
+ * Banner layout reference, idea only, no code copied: YouTube's top bar
+ * (menu button, logo, search in the middle, account at the right).
+ */
+
+.brand-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--brand-bar-height);
+  padding: 0 16px 0 8px;
+  box-sizing: border-box;
+  background: var(--brand-surface);
+  border-bottom: var(--brand-line) solid var(--brand);
+  color: var(--ink);
+}
+
+.brand-menu-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.brand-menu-button:hover {
+  background: var(--soft);
+}
+
+.brand-menu-button svg {
+  width: 24px;
+  height: 24px;
+}
+
+.brand-home {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The logo slot: fixed height; the image keeps its shape and never overflows. */
+.brand-logo,
+.brand-logo-placeholder {
+  flex: none;
+  height: 48px;
+  box-sizing: border-box;
+}
+
+.brand-logo {
+  width: auto;
+  max-width: 220px;
+  object-fit: contain;
+}
+
+.brand-logo-placeholder {
+  display: inline-grid;
+  place-items: center;
+  min-width: 88px;
+  padding: 0 10px;
+  border: 2px dashed var(--brand);
+  border-radius: 8px;
+  background: var(--brand-surface);
+  color: var(--brand-strong);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.brand-shop-name {
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--brand-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* With a logo, the name is in the logo already. */
+.brand-bar .brand-logo + .brand-shop-name {
+  display: none;
+}
+
+.brand-bar-middle {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.brand-bar-right {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--brand-on);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.brand-avatar:empty {
+  display: none;
+}
+
+/* Login brand panel (the red half of the split login), the logo on a white
+   card so the red logo stays visible. Layout idea only, no code copied:
+   21st.dev "Sign In Split Screen" (no licence published) and the
+   logo-over-title heading of 21st.dev "Login Card" by Mohammad Shehadeh,
+   MIT licence (github.com/MohammadShehadeh/hirael). */
+.brand-login {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: 32px;
+  background: var(--brand);
+  color: var(--brand-on);
+  text-align: center;
+}
+
+.brand-login-card {
+  display: grid;
+  place-items: center;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: var(--brand-surface);
+}
+
+.brand-login .brand-logo,
+.brand-login .brand-logo-placeholder {
+  height: 96px;
+}
+
+.brand-login .brand-logo {
+  max-width: 360px;
+}
+
+.brand-login .brand-logo-placeholder {
+  min-width: 220px;
+  font-size: 15px;
+}
+
+.brand-login .brand-shop-name {
+  font-size: 2rem;
+  color: var(--brand-on);
+  white-space: normal;
+}
+
+.brand-login-tagline {
+  margin: 0;
+  max-width: 28rem;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* Logo at the head of the on-screen receipt. */
+.brand-receipt {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.brand-receipt .brand-logo,
+.brand-receipt .brand-logo-placeholder {
+  height: 48px;
+}
+
+/* Folded menu: the square mark sits in the banner's logo slot. */
+.brand-bar .brand-logo.brand-logo-mark {
+  max-width: 48px;
+}
+
+.brand-receipt-name,
+.brand-receipt-contact,
+.brand-receipt-header {
+  display: block;
+  text-align: center;
+}
+
+.brand-receipt-contact,
+.brand-receipt-header,
+.brand-receipt-footer {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.brand-receipt-footer {
+  text-align: center;
+}
