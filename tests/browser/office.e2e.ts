@@ -1,4 +1,4 @@
-import { expect, heading, KOFI, open, receipt, shop, test } from './office-fixture.ts';
+import { expect, heading, KOFI, open, receipt, shop, signIn, test } from './office-fixture.ts';
 import { test as base } from './fixture.ts';
 
 /** The office pages in a real browser: hire purchase, the rate and the shop keys. */
@@ -122,6 +122,45 @@ test('mobile money counts only once it was seen, and a lost answer never records
   expect(second).toEqual(first);
 });
 
+test('an entry whose answer got lost is not forgotten when its page goes', async ({ page, till, office }) => {
+  shop(office);
+  await page.clock.install();
+  await open(page, till, office, 'admin', `#contract/${KOFI}`);
+  const note = 'It isn\'t known whether your last entry was saved. Look for it before you enter it again.';
+  const status = page.getByRole('status');
+  async function loseAnswer() {
+    office.loseAnswerOf.push('admin_record_hp_payment');
+    await page.getByLabel('Amount in GHS').fill('325');
+    await page.getByRole('button', { name: 'Record the payment' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Record the payment' }).click();
+    await expect(page.getByRole('button', { name: 'Ask again' })).toBeVisible();
+  }
+  await loseAnswer();
+  await page.getByRole('link', { name: '← All contracts' }).click();
+  await expect(status).toHaveText(note);
+  await page.getByRole('link', { name: 'Kofi Boateng' }).click();
+  await expect(heading(page, 'Kofi Boateng: TV 32 inch')).toBeVisible();
+  await expect(status).toHaveText('');
+
+  await loseAnswer();
+  await page.clock.fastForward('16:00');
+  await expect(page.locator('#login-error')).toHaveText(`You were signed out after 15 minutes without use. ${note}`);
+  await signIn(page, office);
+  await expect(heading(page, 'Kofi Boateng: TV 32 inch')).toBeVisible();
+  await expect(status).toHaveText(note);
+
+  // The same when somebody goes back from a dialog.
+  office.rows.hire_purchase_receipts = [receipt('p1')];
+  await page.reload();
+  office.loseAnswerOf.push('admin_waive_hp_installment');
+  await page.getByRole('button', { name: 'Waive instalment 2' }).click();
+  await page.getByRole('dialog').getByLabel('Why').fill('Item was returned');
+  await page.getByRole('dialog').getByRole('button', { name: 'Waive it' }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Ask again' })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Go back' }).click();
+  await expect(status).toHaveText(note);
+});
+
 test('money that never came is reversed once, with a reason, and stays in the list', async ({ page, till, office }) => {
   shop(office);
   const wrong = { method: 'mobile_money', provider_ref: 'MM-1' };
@@ -215,8 +254,8 @@ test('an admin sets the rate, and sees a new shop key once', async ({ page, till
   shop(office);
   const keys: object[] = [];
   office.functions.admin_shop_keys = () => keys;
-  office.functions.admin_create_shop_key = ({ p_shop_name }) => {
-    keys.push({ key_id: 'k-1', shop_name: p_shop_name, created_at: '2026-12-23T08:00:00Z', created_by: 'Ama', last_used_at: null, cancelled_at: null, cancelled_by: null });
+  office.functions.admin_create_shop_key = ({ p_request_id, p_shop_name }) => {
+    keys.splice(0, 1, { key_id: p_request_id, shop_name: p_shop_name, created_at: '2026-12-23T08:00:00Z', created_by: 'Ama', last_used_at: null, cancelled_at: null, cancelled_by: null });
     return 'shop_only-for-tests';
   };
   await open(page, till, office, 'admin', '#settings');
@@ -228,8 +267,13 @@ test('an admin sets the rate, and sees a new shop key once', async ({ page, till
   expect(office.callsOf('admin_set_hp_rate')).toEqual([{ p_monthly_rate_bp: 325 }]);
 
   await page.getByLabel('Name of the shop').fill('Main shop');
+  office.loseAnswerOf.push('admin_create_shop_key');
   await page.getByRole('button', { name: 'Make a key' }).click();
+  await page.getByRole('button', { name: 'Ask again' }).click();
   await expect(page.getByRole('dialog')).toContainText('shop_only-for-tests');
+  const [first, second, ...more] = office.callsOf('admin_create_shop_key');
+  expect(first).toEqual({ p_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), p_shop_name: 'Main shop' });
+  expect([second, more]).toEqual([first, []]);
   await page.getByRole('button', { name: 'I have it' }).click();
   await expect(page.locator('tbody tr')).toContainText('Main shop');
   expect(await page.content()).not.toContain('shop_only-for-tests');
