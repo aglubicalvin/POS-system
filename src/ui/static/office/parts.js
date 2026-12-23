@@ -218,7 +218,9 @@ export function saveForm({ fields, button, read, check, save, saved, refused }) 
       box.disabled = true;
       press.textContent = 'Saving…';
       press.disabled = true;
-      saved(await request.run(details), details);
+      const answer = await request.run(details);
+      form.removeAttribute('data-unsure'); // before the next page asks
+      saved(answer, details);
     } catch (error) {
       problem.textContent = request.unsure
         ? `${error.message} It isn't known yet whether this was saved. Press "Ask again" to find out: nothing is saved twice.`

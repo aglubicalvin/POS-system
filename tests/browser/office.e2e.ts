@@ -115,7 +115,8 @@ test('mobile money counts only once it was seen, and a lost answer never records
   await expect(page.getByText('It isn\'t known yet whether this was saved.')).toBeVisible();
   await expect(page.getByLabel('Amount in GHS')).toBeDisabled();
   await page.getByRole('button', { name: 'Ask again' }).click();
-  await expect(page.getByText('GHS 325.00 from Kofi Boateng is recorded.')).toBeVisible();
+  // The whole message: once the answer is here, nothing is unsure any more.
+  await expect(page.getByRole('status')).toHaveText('GHS 325.00 from Kofi Boateng is recorded.');
   const [first, second, ...more] = office.callsOf('admin_record_hp_payment');
   expect(more).toEqual([]);
   expect(first).toMatchObject({ p_contract_id: KOFI, p_amount: 32_500, p_method: 'mobile_money', p_reference: 'MM-1' });
@@ -190,7 +191,7 @@ test('money that never came is reversed once, with a reason, and stays in the li
   await dialog.getByLabel('Why').fill('Never reached the wallet');
   await dialog.getByRole('button', { name: 'Reverse it' }).click();
   await dialog.getByRole('button', { name: 'Ask again' }).click();
-  await expect(page.getByText('GHS 325.00 is reversed.')).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('GHS 325.00 is reversed.');
   await expect(received.getByRole('row').nth(1)).toContainText('Reversed, not counted: Never reached the wallet');
   const [first, second, ...more] = office.callsOf('admin_reverse_hp_payment');
   expect(more).toEqual([]);
