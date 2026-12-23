@@ -45,6 +45,17 @@ PowerShell, right-click, *Run as administrator*) on the till server PC.
    `http://192.168.1.20:8787`. On each other till PC, open that address and an
    admin pairs it with their PIN.
 
+5. Send the shop's records to Supabase. An admin makes a shop key in the office pages, then:
+
+   ```powershell
+   cd C:\BusinessStore\pos
+   $env:TILL_CONFIG = 'C:\ProgramData\BusinessStore\till.config.json'
+   npm run till:connect
+   Restart-Service BusinessStoreTill
+   ```
+
+   It saves the answers only if Supabase accepts them. See *Connect the till* in `SETUP.md`.
+
 No `npm install` is needed: the till uses only what is built into Node.js.
 
 ### What the installer sets up, and why

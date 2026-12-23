@@ -59,6 +59,7 @@ npm run typecheck
 npm run demo             # domain walkthrough
 # cashier UI, see "Running the till" below
 npm run till:setup       # once: shop, this till, first admin
+npm run till:connect     # once: send the shop's records to Supabase
 npm run till
 
 # server (needs PostgreSQL)
@@ -113,6 +114,7 @@ shifts; staff log in there with their own PIN.
 | `deviceId` | `TILL_DEVICE_ID` | The till on the server PC itself. It only applies to that PC's own browser (loopback); every other PC must be paired. |
 | `host` | `TILL_HOST` | `127.0.0.1`: this PC only (default). `0.0.0.0`: the shop network too. |
 | `port` | `TILL_PORT` | Default `8787`. |
+| `sync` | `TILL_SYNC_URL`, `TILL_SYNC_PUBLIC_KEY`, `TILL_SYNC_SHOP_KEY` | Where the shop's records go. Written by `npm run till:connect`; without it nothing leaves the PC. See `SETUP.md` §7. |
 
 `TILL_CONFIG` points at another config file. A variable that is set and not
 empty overrides the file.
@@ -358,8 +360,9 @@ in `MCP.md`.
 
 ## Example workflows
 
-- **Offline sale → sync:** sell without network → outbox pending → `POST /sync`
-  when online → other tills pull the sale on next `/sync/pull`.
+- **Offline sale → sync:** sell without internet → the sale waits in the outbox →
+  the till server sends it with `till_push` once it is online → Supabase answers for
+  each record. Sent twice, it is still saved once.
 - **Catalog change:** admin edits price → RPC writes row + audit → tills pull the
   upserted product.
 - **MoMo reconciliation:** admin pastes provider reference + amount → RPC matches

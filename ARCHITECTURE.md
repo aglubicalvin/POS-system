@@ -44,10 +44,14 @@ service key.
 ```
 cashier tap → domain.checkout() → SQLite transaction
    (sale, sale_items, payment, stock_movement, stock_on_hand, outbox event)
-→ outbox pending → POST /sync (device bearer token) when online
-→ EventApplier: claim event id → apply in one transaction → ack
-→ GET /sync/pull on other tills (per-source cursors)
+→ outbox pending → till server: till_push (public key + shop key) when online
+→ Supabase: claim event id → apply → one answer per record → ack
+→ till_pull: stock and prices the office changed, and the managers' read-only copy
 ```
+
+`src/sync/shop-sync.ts` runs this for the outbox of every till in the shop. The Kotlin
+server's `POST /sync` and `GET /sync/pull` do the same between tills with databases of
+their own, which this rollout doesn't have.
 
 **Admin read.** Supabase JS → PostgREST → RLS policies → `is_admin()` →
 rows. Views are `security_invoker` so they inherit exactly those policies.
@@ -71,7 +75,7 @@ sanctioned writer of that flag), denial clears it.
 ├── src/                     # till: domain, db, sync, ui, scripts entry
 │   ├── domain/              # money, checkout, stock, inventory, sales, users, …
 │   ├── db/                  # SQLite schema + connection/migrations
-│   ├── sync/                # outbox, ordering, apply, client, pull
+│   ├── sync/                # shop-sync (Supabase), ordering, apply, client, pull
 │   └── ui/static/           # index.html, app.css, app.js
 ├── server/                  # Kotlin/Ktor
 │   ├── src/main/kotlin/com/businessstore/pos/{api,db,domain,payments,reports,security,sync}

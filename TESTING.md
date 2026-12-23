@@ -35,6 +35,11 @@ Counts change with every pull request, so they are in its description, not here.
 
 - Root: money, checkout, inventory, stock,
   sync, ordering, catalog producer, receipts, UI, schema parity, MoMo till flow.
+- Sending to Supabase (`tests/shop-sync.test.ts`): offline and back, the same batch twice,
+  an answer that got lost, one bad record, two tills, what the office changed.
+- `contract/shop-records.json` is a whole day as the till sends it, made by
+  `npm run contract:emit-shop`. `TillSyncTest` puts it through the real `till_push` and
+  compares the books.
 - `admin-mobile`: summary formatting, product management, auth gate
   (pure modules; screens are not rendered in tests).
 

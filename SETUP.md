@@ -287,6 +287,28 @@ commits its own schema changes. There is no automatic retry in any outcome.
 - CORS is not configured; the till is served by the server itself.
 - No API gateway: register devices with `POST /devices`, store the token securely.
 
+### Connect the till
+
+Once per shop, on the till server PC, after migration `0014`. From then on the sales,
+payments, refunds, stock, products, staff and customers of every till reach Supabase:
+
+1. An admin makes a **shop key** in the office pages. It is shown this once.
+2. `npm run till:connect` asks for the project's address, its publishable key and the shop
+   key, and tries them. Only if Supabase accepts them does it save them in
+   `till.config.json`.
+3. Restart the till server. Its log says where the records go.
+
+What is new is sent every 20 seconds. Without internet the tills go on selling, and the
+till server tries again, at least every 5 minutes, until everything has arrived. Each
+record has an ID, so one that is sent twice is saved once.
+
+- A secret (`sb_secret_…`) or `service_role` key never belongs on a till PC. The till
+  refuses to start with one.
+- The shop key can send records and fetch what managers see on the till, nothing else.
+  `till.config.json` holds it, so keep that file for administrators and the till's service.
+- If the PC is stolen or sold, an admin cancels its key. It stops working at once.
+- To stop sending, take `sync` out of `till.config.json` and restart the till server.
+
 ## 8. AI agents and MCP
 
 No agents or MCP servers are used at runtime or required for setup. Conventions
