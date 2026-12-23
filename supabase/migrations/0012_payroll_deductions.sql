@@ -118,6 +118,9 @@ create trigger payroll_schedule_instalment before insert on public.hire_purchase
 create table public.payroll_reports (
   report_id       uuid primary key default gen_random_uuid(),
   request_id      uuid not null unique,
+  -- What the request sent and what it was told, for when it is sent again.
+  request_hash    text not null,
+  answer          jsonb not null,
   deduction_month text not null check (deduction_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
   file_name       text,
   imported_by     uuid not null references public.profiles (id),
@@ -513,25 +516,37 @@ create function public.admin_import_payroll_report(
 ) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
+  v_hash      text := md5(p_month || p_lines::text);
+  v_first     public.payroll_reports%rowtype;
   v_report_id uuid;
   v_answer    jsonb;
 begin
   if not public.is_admin() then raise exception 'only an admin may import a payroll report' using errcode = '42501'; end if;
   if p_request_id is null then raise exception 'this request has no ID'; end if;
   perform public.payroll_lock();
-  -- A request sent twice finds all its lines already there.
-  if exists (select 1 from public.payroll_reports r where r.request_id = p_request_id)
-     and exists (select 1 from public.payroll_check_lines(p_month, p_lines) c where not c.already) then
-    raise exception 'this request already imported a different report';
+  -- The same request again gets its first answer, whatever was imported since.
+  select * into v_first from public.payroll_reports r where r.request_id = p_request_id;
+  if found then
+    if v_first.request_hash is distinct from v_hash then raise exception 'this request already imported a different report'; end if;
+    if v_first.discarded_at is not null then raise exception 'this report was discarded since'; end if;
+    return v_first.answer || jsonb_build_object('report_id', v_first.report_id);
   end if;
 
   -- One statement, so the check can't see the report it is about to save.
   with checked as materialized (
     select * from public.payroll_check_lines(p_month, p_lines)
+  ), counted as (
+    select jsonb_build_object(
+             'already',        count(*) filter (where c.already),
+             'matched',        count(*) filter (where not c.already and c.state = 'matched'),
+             'matched_amount', coalesce(sum(c.amount) filter (where not c.already and c.state = 'matched'), 0),
+             'review',         count(*) filter (where not c.already and c.state = 'review')) as answer,
+           bool_or(not c.already) as has_new
+      from checked c
   ), report as (
-    insert into public.payroll_reports (request_id, deduction_month, file_name, imported_by)
-    select p_request_id, p_month, nullif(trim(p_file_name), ''), auth.uid()
-     where exists (select 1 from checked where not already)
+    insert into public.payroll_reports (request_id, request_hash, answer, deduction_month, file_name, imported_by)
+    select p_request_id, v_hash, n.answer, p_month, nullif(trim(p_file_name), ''), auth.uid()
+      from counted n where n.has_new
     returning report_id
   ), saved as (
     insert into public.payroll_report_lines (
@@ -540,13 +555,7 @@ begin
     select r.report_id, c.staff_number, c.full_name, c.amount, c.customer_id, c.deduction_id, c.state, c.reason
       from checked c cross join report r where not c.already
   )
-  select (select r.report_id from report r), jsonb_build_object(
-           'already',        count(*) filter (where c.already),
-           'matched',        count(*) filter (where not c.already and c.state = 'matched'),
-           'matched_amount', coalesce(sum(c.amount) filter (where not c.already and c.state = 'matched'), 0),
-           'review',         count(*) filter (where not c.already and c.state = 'review'))
-    into v_report_id, v_answer
-    from checked c;
+  select (select r.report_id from report r), n.answer into v_report_id, v_answer from counted n;
 
   if v_report_id is not null then
     perform public.payroll_refresh_deduction(d.deduction_id)

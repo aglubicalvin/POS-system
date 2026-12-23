@@ -185,7 +185,8 @@ first answer; the same ID with other figures is refused.
 { "p_request_id": "…", "p_month": "2027-01", "p_file_name": "january.csv",
   "p_lines": [{ "staff_number": "00123", "full_name": "ESI ADDO", "amount": 32500 }] }
 // 200 → { "already": 0, "matched": 1, "matched_amount": 32500, "review": 0, "report_id": "…" }
-// the same report again → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
+// the same request again → the same answer
+// the same report in a new request → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
 ```
 
 Validation summary: amounts are positive bigints; references are matched exactly;
