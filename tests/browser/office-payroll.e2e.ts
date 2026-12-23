@@ -32,6 +32,7 @@ function december(office: FakeOffice) {
       line('S-9', 'second', { state: 'review', reason: 'no customer has this staff number', customer_id: null, deduction_id: null, customers: null }),
       line('S-4', 'wrong', { state: 'set_aside' }),
     ],
+    payroll_take_backs: [],
     payroll_receipts: [{ request_id: 'receipt-1', received_on: '2026-12-30', reference: 'BT-1', total: 32_500, transfer_total: 100_000, recorded_at: '2026-12-30T11:00:00Z' }],
     customers: [
       { customer_id: 'customer-S-2', full_name: 'Kofi Boateng', staff_number: 'S-2', company: 'Ghana Water', phone: '0240000000', is_active: true },
@@ -272,6 +273,7 @@ test('money is recorded only for ticked lines, once it was seen in the bank', as
   await record.click();
   await expect(page.getByRole('dialog')).toContainText('Record GHS 325.00 from 1 line?');
   await expect(page.getByRole('dialog')).toContainText('Transfer bt-1 of GHS 1,000.00, received on 31 Dec 2026.');
+  await expect(page.getByRole('dialog')).toContainText('A wrong line can be taken back later, with a reason.');
   expect(office.callsOf('admin_mark_payroll_paid')).toEqual([]);
   await page.getByRole('dialog').getByRole('button', { name: 'Record this money' }).dblclick();
   await expect(page.getByText('GHS 325.00 from payroll is recorded. GHS 350.00 of transfer bt-1 is left.')).toBeVisible();
@@ -308,4 +310,48 @@ test('a wrong transfer amount and a wrong file can be put right, with a reason',
     correction,
     { name: 'admin_discard_payroll_report', args: { p_report_id: 'second', p_reason: 'Wrong month' } },
   ]);
+});
+
+test('money that was recorded by mistake is taken back once, with a reason', async ({ page, till, office }) => {
+  december(office);
+  office.loseAnswerOf.push('admin_take_back_payroll_line');
+  await open(page, till, office, 'admin', '#payroll');
+  await page.getByRole('button', { name: 'Take back: S-1' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Take back GHS 325.00 of staff number S-1?');
+  await expect(dialog).toContainText('What it paid is owed again, and the line waits for a decision.');
+  const takeBack = dialog.getByRole('button', { name: 'Take it back' });
+  await takeBack.click();
+  await expect(dialog).toContainText('Say why the money is taken back.');
+  await dialog.getByLabel('Why').fill('Not in the bank yet');
+  await takeBack.click();
+  // The answer got lost: the same request goes again.
+  await dialog.getByRole('button', { name: 'Ask again' }).click();
+  await expect(page.getByText('GHS 325.00 of staff number S-1 is taken back.')).toBeVisible();
+  const [first, again, ...more] = office.callsOf('admin_take_back_payroll_line');
+  expect(more).toEqual([]);
+  expect(first).toEqual({ p_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), p_line_id: 'line-S-1-first', p_reason: 'Not in the bank yet' });
+  expect(again).toEqual(first);
+});
+
+test('what was taken back is free again on its transfer, which can still be corrected', async ({ page, till, office }) => {
+  december(office);
+  // The line that receipt-1 had paid waits for a decision again.
+  office.rows.payroll_report_lines![0] = line('S-1', 'first', { state: 'review', reason: 'its money was taken back: Wrong month' });
+  office.rows.payroll_take_backs = [{ request_id: 'take-1', line_id: 'line-S-1-first', receipt_id: 'receipt-1', amount: 32_500, reason: 'Wrong month', taken_back_at: '2026-12-30T12:00:00Z' }];
+  await open(page, till, office, 'admin', '#payroll');
+  await expect(page.getByRole('region', { name: 'Needs a decision' })).toContainText('its money was taken back: Wrong month');
+  const transfer = page.getByRole('region', { name: 'Bank transfers' }).locator('tbody tr');
+  await expect(transfer).toContainText(['BT-130 Dec 2026GHS 0.00GHS 1,000.00Correct']);
+  await page.getByLabel('Bank\'s transaction number').fill('BT-1');
+  await page.getByLabel('Whole transfer in GHS').focus();
+  await expect(page.getByText('GHS 675.00 of the transfer is on no payroll list yet.')).toBeVisible();
+  await expect(page.getByText('Payroll lists used')).toHaveCount(0);
+});
+
+test('a manager sees the received lines, but can\'t take one back', async ({ page, till, office }) => {
+  december(office);
+  await open(page, till, office, 'manager', '#payroll');
+  await expect(page.getByRole('region', { name: 'Received or set aside' })).toContainText('Received');
+  await expect(page.getByRole('button', { name: /^Take back/ })).toHaveCount(0);
 });

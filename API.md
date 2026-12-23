@@ -99,7 +99,7 @@ without a sign-in are **refused** (`0010`). It can run two functions, `till_push
 | --- | --- | --- |
 | `profiles` | SELECT | own row (any authenticated); all rows (admin) |
 | `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
-| `customers`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections` | SELECT | manager or admin (`is_manager()`) |
+| `customers`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections`, `payroll_take_backs` | SELECT | manager or admin (`is_manager()`) |
 | `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
 | the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
@@ -144,7 +144,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_quote_hire_purchase` | `(text, bigint, bigint, integer, date) → jsonb` | Price, tax, interest, total, financed and the schedule; saves nothing |
 | `admin_create_hire_purchase_contract` | `(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint) → uuid` | Contract, schedule, sale, deposit and stock together; refused if the total isn't the one the admin saw |
 | `admin_record_hp_payment` | `(uuid, uuid, bigint, text, text, date) → jsonb` | Money that came in; pays the oldest installment first, in part if need be. Anything but cash needs its transaction number |
-| `admin_reverse_hp_payment` | `(uuid, text, text) → jsonb` | Take back a payment or deposit that never came or was typed in wrongly; needs a reason. The payment stays as it was, and what it had paid is owed again. Refuses money that came off a salary |
+| `admin_reverse_hp_payment` | `(uuid, text, text) → jsonb` | Take back a payment or deposit that never came or was typed in wrongly; needs a reason. The payment stays as it was, and what it had paid is owed again. Refuses money that came off a salary: take back its payroll line |
 | `admin_waive_hp_installment` | `(uuid, uuid, text)` | Let the customer off what is still unpaid of one installment; needs a reason |
 | `hp_refresh_status` | `(uuid = null)` | Bring one contract's status, or everyone's, in line with the calendar |
 | `admin_create_hire_purchase_contract` (7 arguments), `admin_pay_hire_purchase_installment` | the phone app's old two | Refuse since `0011`: they know no interest |
@@ -152,6 +152,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_import_payroll_report` | `(uuid, text, text, jsonb) → jsonb` | Save a month's report: exact lines match, the rest go to the review list. Moves no money |
 | `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; each decision needs its own reason. What it replaces comes back to the review list once it no longer counts |
 | `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left, or if its whole amount is not the one from before |
+| `admin_take_back_payroll_line` | `(uuid, uuid, text)` | A line was recorded as received by mistake: reverse every payment it made, with a reason. The payments stay as they were, what they had paid is owed again, that part of the bank transfer is free, and the line waits for a decision |
 | `admin_correct_payroll_transfer` | `(uuid, text, bigint, bigint, text)` | The whole amount of a bank transfer was typed wrong: correct it from that amount to the right one, with a reason. Never below what is recorded, and refused if somebody corrected it meanwhile |
 | `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
 | `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |

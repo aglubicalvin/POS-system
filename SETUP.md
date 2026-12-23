@@ -184,7 +184,7 @@ guarantee and reports `database_identity=confirmed_by_tls_and_expected_target`
 when the session does not expose a project suffix. The project identity is
 ultimately the operator's `POS_EXPECTED_TARGET` assertion, backed by verified TLS.
 
-To apply migrations `0001`-`0014` afterwards (deliberate, separate step):
+To apply migrations `0001`-`0015` afterwards (deliberate, separate step):
 
 ```bash
 supabase projects list
@@ -193,7 +193,8 @@ for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregatio
          0006_phase43_workflows 0007_mobile_money_reconciliation \
          0008_authorize_admin_policies 0009_phase47_faults \
          0010_lock_open_tables 0011_hire_purchase_rules \
-         0012_payroll_deductions 0013_private_details 0014_till_sync; do
+         0012_payroll_deductions 0013_private_details 0014_till_sync \
+         0015_payroll_take_back; do
   supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql"
 done
 ```
@@ -207,8 +208,8 @@ CHECK_URL=jdbc:postgresql://<host>:5432/postgres CHECK_USER=… CHECK_PASS=… \
 PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
-Expected: 41 tables, all with row level security, 7 views, 37 policies,
-87 functions, 9 triggers.
+Expected: 42 tables, all with row level security, 7 views, 38 policies,
+88 functions, 9 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of
