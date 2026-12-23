@@ -139,7 +139,19 @@ jobs:
   # The till's browser tests (tests/browser/*.e2e.ts): each test starts its own
   # till over a throwaway in-memory SQLite store and drives headless Chromium.
   # No secrets, no network services, no payment providers.
+  # The whole suite runs once per till look. Each entry's "check" is its name on
+  # the pull request, and the branch rules require checks by that name: renaming
+  # one blocks merging until the rules are updated too.
   browser:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: browser
+            ui: ''
+          - check: browser-new-look
+            ui: new
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -159,6 +171,8 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Till browser tests
+        env:
+          TILL_UI: ${{ matrix.ui }}
         run: npm run test:browser
 
       # Traces, screenshots and each test's till-server.log, for a failure that
@@ -167,7 +181,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-test-results
+          name: ${{ matrix.check }}-test-results
           path: test-results/
           retention-days: 7
           if-no-files-found: ignore

@@ -318,6 +318,237 @@ class HirePurchaseRulesTest {
     }
 
     // ------------------------------------------------------------------
+    // Reversing
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `money that isn't cash needs its transaction number, as a deposit and as a payment`() {
+        val tv = office.product(300_000)
+        val id = contract(tv, total = 390_000)
+        for (method in listOf("mobile_money", "card", "bank_transfer")) {
+            for (reference in listOf(null, "", "  ")) {
+                refusedContract("enter the transaction number", tv, deposit = 1_000, method = method, reference = reference, total = 390_000)
+                refusedPayment("enter the transaction number", id, 100, method = method, reference = reference)
+            }
+        }
+        assertEquals("0", office.value("SELECT count(*) FROM payments"))
+    }
+
+    @Test
+    fun `a reversed payment counts nowhere, and the payment itself stays as it was`() {
+        val id = contract(office.product(300_000), total = 390_000)
+        pay(id, 32_500)
+        val wrong = pay(id, 50_000, method = "mobile_money", reference = "MM-1").getValue("payment_id")!!
+        fun original() = office.row(
+            "SELECT p::text, r::text FROM payments p JOIN hire_purchase_receipts r USING (payment_id) WHERE p.payment_id = ?", wrong,
+        )
+        val before = original()
+
+        val answer = reverse(wrong, " Never reached the wallet ")
+        assertEquals(
+            mapOf("payment_id" to wrong, "amount" to "50000", "remaining_balance" to "357500", "status" to "active"), answer,
+        )
+        assertEquals(before, original(), "the payment, and who recorded it, stay as they were")
+        assertEquals(
+            listOf(wrong, "50000", "false", "Never reached the wallet", admin.toString()),
+            office.row("SELECT payment_id, amount, was_deposit, reason, reversed_by FROM hire_purchase_reversals"),
+        )
+        assertEquals(listOf("32500/32500 paid", "0/32500 pending", "0/32500 pending"), instalments(id).take(3))
+        assertBooksAgree(id, received = 32_500, waived = 0, balance = 357_500, reversed = 50_000)
+        assertEquals(
+            listOf(admin.toString(), wrong, "50000", "mobile_money", "MM-1", "false", "Never reached the wallet", "357500"),
+            office.row(
+                """
+                SELECT actor_id, details->>'payment_id', details->>'amount', details->>'method', details->>'reference',
+                       details->>'deposit', details->>'reason', details->>'balance'
+                  FROM audit_log WHERE action = 'hp.payment_reversed' AND entity_id = ?
+                """.trimIndent(),
+                id.toString(),
+            ),
+        )
+        // Nor does anybody match it with the provider's statement afterwards.
+        office.refused(admin, "this payment was reversed", "SELECT public.admin_reconcile_mobile_money_payment(?, 'MM-1', 50000)", wrong)
+    }
+
+    @Test
+    fun `the payments that came later move up, so no hole is left`() {
+        val id = contract(office.product(300_000), months = 3, total = 322_500)
+        val (first, second, third) = listOf(107_500L, 107_500L, 7_500L).map { pay(id, it).getValue("payment_id")!! }
+        reverse(first, "Typed in twice")
+        assertEquals(listOf("107500/107500 paid", "7500/107500 pending", "0/107500 pending"), instalments(id))
+        assertEquals(
+            listOf(listOf("1", second, "107500"), listOf("2", third, "7500")),
+            office.rows(
+                """
+                SELECT i.installment_no, a.payment_id, a.amount FROM hire_purchase_allocations a
+                  JOIN hire_purchase_payments i USING (hp_payment_id) ORDER BY i.installment_no
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(
+            "true",
+            office.value(
+                "SELECT i.paid_at = r.recorded_at FROM hire_purchase_payments i, hire_purchase_receipts r WHERE i.installment_no = 1 AND r.payment_id = ?",
+                second,
+            ),
+            "paid when the money that pays it came",
+        )
+        assertBooksAgree(id, received = 115_000, waived = 0, balance = 207_500, reversed = 107_500)
+    }
+
+    @Test
+    fun `a paid-off contract is owed again, and as late as its dates say`() {
+        val id = contract(office.product(300_000), months = 3, total = 322_500)
+        val all = pay(id, 322_500).getValue("payment_id")!!
+        assertEquals("completed", saved("status", id))
+        oldestDue(id, "(public.shop_today() - interval '1 month')::date")
+        assertEquals("active", reverse(all, "The money was for someone else")["status"])
+        assertEquals("warning", office.value(admin, "SELECT display_status FROM hire_purchase_overview WHERE contract_id = ?", id))
+
+        val again = pay(id, 322_500).getValue("payment_id")!!
+        oldestDue(id, "(public.shop_today() - interval '2 months')::date")
+        assertEquals("defaulted", reverse(again, "The money was for someone else")["status"])
+        assertBooksAgree(id, received = 0, waived = 0, balance = 322_500, reversed = 645_000)
+        assertEquals(
+            listOf("active completed", "completed active", "active completed", "completed active", "active defaulted"),
+            office.rows("SELECT details->>'from' || ' ' || (details->>'to') FROM audit_log WHERE action = 'hp.status_changed' ORDER BY seq")
+                .map { it.single() },
+        )
+    }
+
+    @Test
+    fun `a reversed deposit is owed from the day the contract started`() {
+        val id = contract(
+            office.product(300_000, taxBp = 2_000), deposit = 50_000, method = "mobile_money", reference = "MM-9", total = 450_000,
+        )
+        val deposit = office.value("SELECT payment_id FROM hire_purchase_receipts WHERE contract_id = ?", id)!!
+        fun shownAsReversed() = office.value(admin, "SELECT deposit_reversed FROM hire_purchase_overview WHERE contract_id = ?", id)
+        assertEquals("false", shownAsReversed())
+        pay(id, 33_333)
+        reverse(deposit, "The wallet shows nothing")
+
+        // It was due first, so the monthly payment now pays it first.
+        assertEquals(listOf("33333/50000 pending", "0/33333 pending", "0/33333 pending"), instalments(id).take(3))
+        assertEquals(
+            listOf("0", "true"),
+            office.row(
+                """
+                SELECT i.installment_no, i.due_date = c.start_date FROM hire_purchase_payments i
+                  JOIN hire_purchase_contracts c USING (contract_id) ORDER BY i.due_date LIMIT 1
+                """.trimIndent(),
+            ),
+        )
+        assertBooksAgree(id, received = 33_333, waived = 0, balance = 416_667, reversedDeposit = 50_000)
+        assertEquals("true", shownAsReversed())
+        assertEquals("true", office.value("SELECT details->>'deposit' FROM audit_log WHERE action = 'hp.payment_reversed'"))
+
+        // Entered again with its number, as the money it turned out to be.
+        pay(id, 50_000, method = "mobile_money", reference = "MM-9")
+        assertEquals(listOf("50000/50000 paid", "33333/33333 paid", "0/33333 pending"), instalments(id).take(3))
+        assertBooksAgree(id, received = 83_333, waived = 0, balance = 366_667, reversedDeposit = 50_000)
+    }
+
+    @Test
+    fun `a payment is reversed once, and a request sent twice does nothing more`() {
+        val kofi = office.person("Kofi Admin", "admin")
+        val id = contract(office.product(300_000), total = 390_000)
+        val paying = UUID.randomUUID()
+        val one = pay(id, 100, request = paying).getValue("payment_id")!!
+        val other = pay(id, 200).getValue("payment_id")!!
+        val request = UUID.randomUUID()
+        val answer = reverse(one, "Typed wrong", request)
+        assertEquals(answer, reverse(one, "Typed wrong", request))
+        refusedReversal("this payment is already reversed", one, "Typed wrong")
+        refusedReversal("this request already reversed another payment", other, "Typed wrong", request)
+        // The request that recorded it comes again: it must not look as if the money counted.
+        refusedPayment("this payment was reversed", id, 100, request = paying)
+        assertBooksAgree(id, received = 200, waived = 0, balance = 389_800, reversed = 100)
+
+        val both = together({ reverse(other, "Typed wrong") }, { reverse(other, "Typed wrong", by = kofi) })
+        assertEquals(1, both.count { it is SQLException }, "both reversed it: $both")
+        assertBooksAgree(id, received = 0, waived = 0, balance = 390_000, reversed = 300)
+        assertEquals("2", office.value("SELECT count(*) FROM audit_log WHERE action = 'hp.payment_reversed'"))
+    }
+
+    @Test
+    fun `a reversed transaction number can be entered again, and then counts once`() {
+        val tv = office.product(300_000)
+        val (wrong, right) = List(2) { contract(tv, total = 390_000) }
+        for (method in listOf("mobile_money", "card", "bank_transfer")) {
+            reverse(pay(wrong, 100, method = method, reference = "T-1").getValue("payment_id")!!, "Wrong customer")
+            pay(right, 100, method = method, reference = " t-1 ")
+            refusedPayment("transaction number T-1 is already on another payment", wrong, 100, method = method, reference = "T-1")
+        }
+        assertBooksAgree(wrong, received = 0, waived = 0, balance = 390_000, reversed = 300)
+        assertBooksAgree(right, received = 300, waived = 0, balance = 389_700)
+    }
+
+    @Test
+    fun `what was waived stays waived, and what the reversed payment had paid is owed again`() {
+        val id = contract(office.product(300_000), months = 3, total = 322_500)
+        val paid = pay(id, 107_500 + 500).getValue("payment_id")!!
+        office.rows(admin, WAIVE, UUID.randomUUID(), instalment(id, 2), "Goods returned damaged")
+        reverse(paid, "Typed wrong")
+        assertEquals(listOf("0/107500 pending", "0/107500 pending", "0/107500 pending"), instalments(id))
+        assertBooksAgree(id, received = 0, waived = 107_000, balance = 215_500, reversed = 108_000)
+
+        val again = pay(id, 107_500 + 500).getValue("payment_id")!!
+        assertEquals(listOf("107500/107500 paid", "500/107500 waived", "0/107500 pending"), instalments(id))
+        reverse(again, "Typed wrong")
+        office.rows(admin, WAIVE, UUID.randomUUID(), instalment(id, 2), "All of it after all")
+        assertEquals(listOf("0/107500 pending", "0/107500 waived", "0/107500 pending"), instalments(id))
+        assertBooksAgree(id, received = 0, waived = 107_500, balance = 215_000, reversed = 216_000)
+    }
+
+    @Test
+    fun `what an older contract says was paid stays paid, also without a payment behind it`() {
+        val id = contract(office.product(300_000), months = 3, total = 322_500)
+        // Until migration 0010 an admin could mark an instalment as paid by hand.
+        office.run("UPDATE hire_purchase_payments SET paid_amount = amount, status = 'paid' WHERE hp_payment_id = ?", instalment(id, 1))
+        office.run("UPDATE hire_purchase_contracts SET remaining_balance = remaining_balance - 107500 WHERE contract_id = ?", id)
+        reverse(pay(id, 107_500 + 500).getValue("payment_id")!!, "Never reached the wallet")
+        assertEquals(listOf("107500/107500 paid", "0/107500 pending", "0/107500 pending"), instalments(id))
+        assertEquals("215000", saved("remaining_balance", id))
+        pay(id, 100)
+        assertEquals("214900", saved("remaining_balance", id), "its books agree, so money can be recorded again")
+    }
+
+    @Test
+    fun `a payment that was matched with the statement can be reversed, but never matched again`() {
+        val payment = pay(contract(office.product(300_000), total = 390_000), 50_000, method = "mobile_money", reference = "MM-1")
+            .getValue("payment_id")!!
+        val match = "SELECT matched FROM public.admin_reconcile_mobile_money_payment(?, 'MM-1', 50000)"
+        office.signedIn(admin) { matching ->
+            matching.autoCommit = false
+            try {
+                matching.prepareStatement(match).use { it.setString(1, payment); it.executeQuery().close() }
+                office.refused(
+                    admin, "lock timeout", "SELECT set_config('lock_timeout', '300ms', true), public.admin_reverse_hp_payment(?, ?, 'At once')",
+                    UUID.randomUUID(), payment,
+                )
+                matching.commit()
+            } finally {
+                matching.autoCommit = true
+            }
+        }
+        // The money did come, but for somebody else's contract.
+        reverse(payment, "It was for another customer")
+        assertEquals("true", office.value("SELECT details->>'matched' FROM audit_log WHERE action = 'hp.payment_reversed'"))
+        office.refused(admin, "this payment was reversed", match, payment)
+    }
+
+    @Test
+    fun `a reversal that can't be right is refused and changes nothing`() {
+        val id = contract(office.product(300_000), total = 390_000)
+        val payment = pay(id, 100).getValue("payment_id")!!
+        refusedReversal("say why the payment is reversed", payment, "  ")
+        refusedReversal("this is not a hire purchase payment", UUID.randomUUID().toString(), "Unknown")
+        office.run("UPDATE hire_purchase_contracts SET status = 'cancelled' WHERE contract_id = ?", id)
+        refusedReversal("this contract is cancelled", payment, "Typed wrong")
+        assertBooksAgree(id, received = 100, waived = 0, balance = 389_900)
+    }
+
+    // ------------------------------------------------------------------
     // Late payment
     // ------------------------------------------------------------------
 
@@ -341,21 +572,13 @@ class HirePurchaseRulesTest {
     @Test
     fun `the oldest unpaid instalment decides, and paying it brings the contract back`() {
         val id = contract(office.product(300_000), months = 3, total = 322_500)
-        fun oldestDue(date: String) {
-            office.run(
-                "UPDATE hire_purchase_payments SET due_date = ($date + make_interval(months => installment_no - 1))::date " +
-                    "WHERE contract_id = ?",
-                id,
-            )
-            office.rows(admin, "SELECT public.hp_refresh_status()")
-        }
         fun shown() = office.rows(admin, "SELECT status, display_status FROM hire_purchase_overview WHERE contract_id = ?", id).single()
 
-        oldestDue("(public.shop_today() - interval '1 month')::date + 1")
+        oldestDue(id, "(public.shop_today() - interval '1 month')::date + 1")
         assertEquals(listOf("active", "active"), shown())
-        oldestDue("(public.shop_today() - interval '1 month')::date")
+        oldestDue(id, "(public.shop_today() - interval '1 month')::date")
         assertEquals(listOf("active", "warning"), shown())
-        oldestDue("(public.shop_today() - interval '2 months')::date")
+        oldestDue(id, "(public.shop_today() - interval '2 months')::date")
         assertEquals(listOf("defaulted", "defaulted"), shown())
 
         // Part of it isn't enough; the rest is.
@@ -367,6 +590,24 @@ class HirePurchaseRulesTest {
             listOf(listOf("active", "defaulted", null), listOf("defaulted", "active", null)),
             office.rows("SELECT details->>'from', details->>'to', actor_id FROM audit_log WHERE action = 'hp.status_changed' ORDER BY seq"),
             "each change is logged once, and the calendar made it, not a person",
+        )
+    }
+
+    @Test
+    fun `a contract somebody closed opens again only when its money is reversed`() {
+        val id = contract(office.product(300_000), months = 3, total = 322_500)
+        val payment = pay(id, 100).getValue("payment_id")!!
+        office.run("UPDATE hire_purchase_contracts SET status = 'completed' WHERE contract_id = ?", id)
+        office.rows(admin, "SELECT public.hp_refresh_status()")
+        office.rows(admin, "SELECT public.hp_refresh_status(?)", id)
+        office.rows(admin, WAIVE, UUID.randomUUID(), instalment(id, 3), "Closed by agreement")
+        assertEquals("completed", saved("status", id))
+        assertEquals("0", office.value("SELECT count(*) FROM audit_log WHERE action = 'hp.status_changed'"))
+
+        assertEquals("active", reverse(payment, "Never reached the wallet")["status"])
+        assertEquals(
+            listOf("completed", "active", admin.toString()),
+            office.row("SELECT details->>'from', details->>'to', actor_id FROM audit_log WHERE action = 'hp.status_changed'"),
         )
     }
 
@@ -405,6 +646,7 @@ class HirePurchaseRulesTest {
     fun `only an admin can do any of this, and nobody around the functions`() {
         val tv = office.product(300_000)
         val id = contract(tv, total = 390_000)
+        val payment = pay(id, 100).getValue("payment_id")
         val calls = listOf(
             "SELECT public.admin_set_hp_rate(100)",
             "SELECT public.admin_quote_hire_purchase('$tv', 1, 0, 12, public.shop_today())",
@@ -412,6 +654,7 @@ class HirePurchaseRulesTest {
                 "gen_random_uuid(), '$esi', '$tv', 1, NULL, 0, NULL, NULL, 12, public.shop_today(), 390000)",
             "SELECT public.admin_record_hp_payment(gen_random_uuid(), '$id', 100, 'cash', NULL, public.shop_today())",
             "SELECT public.admin_waive_hp_installment(gen_random_uuid(), '${instalment(id, 1)}', 'Because')",
+            "SELECT public.admin_reverse_hp_payment(gen_random_uuid(), '$payment', 'Because')",
             "SELECT public.hp_refresh_status()",
         )
         val manager = office.person("Mansa", "manager")
@@ -423,7 +666,7 @@ class HirePurchaseRulesTest {
         // A manager may look since 0012 (see PayrollRulesTest). The others see nothing.
         for (person in notAdmins - manager) {
             assertEquals(emptyList(), office.rows(person, "SELECT contract_id FROM hire_purchase_overview"))
-            for (table in listOf("hp_settings", "hire_purchase_receipts", "hire_purchase_allocations")) {
+            for (table in listOf("hp_settings", "hire_purchase_receipts", "hire_purchase_allocations", "hire_purchase_reversals")) {
                 assertEquals(emptyList(), office.rows(person, "SELECT * FROM $table"), table)
             }
         }
@@ -433,10 +676,11 @@ class HirePurchaseRulesTest {
         }
         for (table in listOf(
             "hp_settings", "hire_purchase_contracts", "hire_purchase_payments", "hire_purchase_receipts", "hire_purchase_allocations",
+            "hire_purchase_reversals",
         )) {
             office.refused(admin, "permission denied for table", "DELETE FROM $table RETURNING 1")
         }
-        assertBooksAgree(id, received = 0, waived = 0, balance = 390_000)
+        assertBooksAgree(id, received = 100, waived = 0, balance = 389_900)
     }
 
     @Test
@@ -519,6 +763,23 @@ class HirePurchaseRulesTest {
         office.refused(admin, reason, paySql(on), request, contract, amount, method, reference)
     }
 
+    private fun reverse(
+        payment: String, reason: String, request: UUID = UUID.randomUUID(), by: UUID = admin,
+    ): Map<String, String?> = office.rows(by, REVERSE, request, payment, reason).associate { it[0]!! to it[1] }
+
+    private fun refusedReversal(reason: String, payment: String, why: String, request: UUID = UUID.randomUUID()) {
+        office.refused(admin, reason, REVERSE, request, payment, why)
+    }
+
+    /** Moves the whole schedule, so that its first instalment was due on [date], and lets the calendar do its work. */
+    private fun oldestDue(contract: UUID, date: String) {
+        office.run(
+            "UPDATE hire_purchase_payments SET due_date = ($date + make_interval(months => installment_no - 1))::date WHERE contract_id = ?",
+            contract,
+        )
+        office.rows(admin, "SELECT public.hp_refresh_status()")
+    }
+
     private fun saved(column: String, contract: UUID) =
         office.value("SELECT $column FROM hire_purchase_contracts WHERE contract_id = ?", contract)
 
@@ -554,9 +815,12 @@ class HirePurchaseRulesTest {
 
     /**
      * Money received is the confirmed payments, and nothing else. The payments, the
-     * instalments, the split between them and the balance must all say the same.
+     * instalments, the split between them and the balance must all say the same. A
+     * reversed payment is still among the payments, and in no other figure.
      */
-    private fun assertBooksAgree(contract: UUID, received: Long, waived: Long, balance: Long) {
+    private fun assertBooksAgree(
+        contract: UUID, received: Long, waived: Long, balance: Long, reversed: Long = 0, reversedDeposit: Long = 0,
+    ) {
         val books = office.row(
             """
             SELECT (SELECT coalesce(sum(p.amount), 0) FROM payments p JOIN hire_purchase_receipts r USING (payment_id)
@@ -572,7 +836,10 @@ class HirePurchaseRulesTest {
             """.trimIndent(),
             contract,
         ).map { it!!.toLong() }
-        assertEquals(listOf(received, received, received, waived, balance, balance, received + waived + balance), books)
+        assertEquals(
+            listOf(received + reversed, received, received, waived, balance, balance, received + waived + balance - reversedDeposit),
+            books,
+        )
     }
 
     private fun assertNothingSold() {
@@ -583,5 +850,6 @@ class HirePurchaseRulesTest {
 
     private companion object {
         const val WAIVE = "SELECT public.admin_waive_hp_installment(?, ?, ?)"
+        const val REVERSE = "SELECT * FROM jsonb_each_text(public.admin_reverse_hp_payment(?, ?, ?))"
     }
 }
