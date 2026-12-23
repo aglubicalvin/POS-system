@@ -35,16 +35,19 @@ create table public.hire_purchase_witnesses (
   witness_id      uuid primary key, -- made by the page, so sending twice makes one
   customer_id     uuid not null references public.customers (customer_id),
   contract_id     uuid unique references public.hire_purchase_contracts (contract_id), -- null until there is one
-  full_name       text not null check (length(full_name) between 1 and 120),
+  full_name       text check (length(full_name) between 1 and 120),
   phone           text check (length(phone) between 1 and 40),
   ghana_card      text check (ghana_card ~ '^[A-Z]{3}-[0-9]{9}-[0-9]$'),
   address         text check (length(address) between 1 and 200),
   form_signed_on  date,
   form_checked_by text,
   form_checked_at timestamptz,
+  removed_at      timestamptz, -- then only the ID is left, so the same save can't bring them back
   updated_by      text not null,
   updated_at      timestamptz not null default now(),
-  check ((form_signed_on is null) = (form_checked_by is null) and (form_signed_on is null) = (form_checked_at is null))
+  check ((form_signed_on is null) = (form_checked_by is null) and (form_signed_on is null) = (form_checked_at is null)),
+  check (case when removed_at is null then full_name is not null
+              else num_nonnulls(contract_id, full_name, phone, ghana_card, address, form_signed_on) = 0 end)
 );
 create index hire_purchase_witnesses_customer_idx on public.hire_purchase_witnesses (customer_id);
 
@@ -141,6 +144,7 @@ begin
   if not found then raise exception 'customer not found'; end if;
   select * into v_old from public.hire_purchase_witnesses x where x.witness_id = p_witness_id;
   if v_old.customer_id <> p_customer_id then raise exception 'this witness belongs to another customer'; end if;
+  if v_old.removed_at is not null then raise exception 'this witness was removed: add a new one if they are needed after all'; end if;
   w := v_old;
 
   if p_contract_id is distinct from v_old.contract_id and p_contract_id is not null then
@@ -218,7 +222,7 @@ language sql stable set search_path = '' as $$
               'ghana_card', public.mask_private('card', x.ghana_card), 'has_address', x.address is not null,
               'form_signed_on', x.form_signed_on, 'form_checked_by', public.person_name(x.form_checked_by)
             ) order by x.updated_at, x.witness_id), '[]') as list
-       from public.hire_purchase_witnesses x where x.customer_id = c.customer_id
+       from public.hire_purchase_witnesses x where x.customer_id = c.customer_id and x.removed_at is null
    ) w
    where (p_customer_id is null or c.customer_id = p_customer_id)
      and (d.customer_id is not null or w.list <> '[]');
@@ -255,7 +259,7 @@ begin
                       'phone', w.phone, 'ghana_card', w.ghana_card, 'address', w.address,
                       'form_signed_on', w.form_signed_on, 'form_checked_by', public.person_name(w.form_checked_by),
                       'form_checked_at', w.form_checked_at) order by w.updated_at, w.witness_id), '[]')
-               from public.hire_purchase_witnesses w where w.customer_id = c.customer_id))
+               from public.hire_purchase_witnesses w where w.customer_id = c.customer_id and w.removed_at is null))
     into v_details
     from public.customers c left join public.customer_private_details d on d.customer_id = c.customer_id
    where c.customer_id = p_customer_id;
@@ -303,9 +307,16 @@ begin
     raise exception 'only a manager or an admin may remove a witness' using errcode = '42501';
   end if;
   select w.customer_id into v_customer_id from public.hire_purchase_witnesses w where w.witness_id = p_witness_id;
+  if not found then raise exception 'witness not found'; end if;
   perform 1 from public.customers c where c.customer_id = v_customer_id for no key update;
-  delete from public.hire_purchase_witnesses w where w.witness_id = p_witness_id returning w.contract_id into v_contract_id;
+  select w.contract_id into v_contract_id
+    from public.hire_purchase_witnesses w where w.witness_id = p_witness_id and w.removed_at is null;
   if not found then return; end if; -- pressed twice
+  update public.hire_purchase_witnesses w
+     set contract_id = null, full_name = null, phone = null, ghana_card = null, address = null,
+         form_signed_on = null, form_checked_by = null, form_checked_at = null,
+         removed_at = now(), updated_by = auth.uid()::text, updated_at = now()
+   where w.witness_id = p_witness_id;
   perform public.office_audit('hp.witness_removed', 'hire_purchase_witness', p_witness_id::text,
     jsonb_build_object('customer_id', v_customer_id, 'contract_id', v_contract_id));
 end;

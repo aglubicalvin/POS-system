@@ -111,7 +111,7 @@ create table public.hire_purchase_receipts (
   request_id  uuid not null unique,
   received_on date not null,
   recorded_by uuid references public.profiles (id), -- null for money from before this migration
-  recorded_at timestamptz not null default now()
+  recorded_at timestamptz not null default clock_timestamp() -- not now(), which is before it waited for the contract
 );
 create index hire_purchase_receipts_contract_idx on public.hire_purchase_receipts (contract_id, received_on);
 
@@ -707,7 +707,7 @@ $$;
 -- again, and the payments that still count are put on the instalments anew: a hole in the
 -- schedule would make a customer late who isn't. A deposit is not in the schedule, so it
 -- becomes instalment 0, owed from the day the contract started. Whoever calls this has
--- checked that this payment may be reversed, and holds the contract.
+-- checked who asks and why, holds the contract, and knows that this payment still counts.
 create function public.hp_reverse_payment(p_request_id uuid, p_payment_id text, p_reason text) returns void
 language plpgsql set search_path = '' as $$
 declare
@@ -723,7 +723,6 @@ begin
     from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
    where r.payment_id = p_payment_id;
   v_contract := public.hp_lock_contract(v.contract_id);
-  if public.hp_is_reversed(p_payment_id) then raise exception 'this payment is already reversed'; end if;
   if v_contract.status = 'cancelled' then raise exception 'this contract is cancelled'; end if;
   -- It can be on the provider's statement and still be on the wrong contract, so the log says
   -- so. Nobody matches it at the same moment, and afterwards nobody can.
@@ -732,8 +731,8 @@ begin
   insert into public.hire_purchase_reversals (payment_id, request_id, amount, was_deposit, reason, reversed_by)
   values (p_payment_id, p_request_id, v.amount, v.is_deposit, p_reason, auth.uid());
   if v.is_deposit then
-    insert into public.hire_purchase_payments (contract_id, installment_no, due_date, amount, status)
-    values (v.contract_id, 0, v_contract.start_date, v.amount, 'pending');
+    insert into public.hire_purchase_payments (contract_id, installment_no, due_date, amount, status, created_at)
+    values (v.contract_id, 0, v_contract.start_date, v.amount, 'pending', clock_timestamp());
   end if;
   update public.hire_purchase_contracts c
      set remaining_balance = c.remaining_balance + v.amount, updated_at = now()
@@ -805,6 +804,7 @@ begin
     end if;
     return public.hp_payment_answer(p_payment_id) - 'paid';
   end if;
+  if public.hp_is_reversed(p_payment_id) then raise exception 'this payment is already reversed'; end if;
   -- The phone app used to record an instalment when it had come off the salary.
   if v.method = 'payroll_deduction' or v.provider = 'payroll' then
     raise exception 'this money came off the salary, so it can''t be reversed here';
