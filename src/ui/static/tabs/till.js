@@ -1,15 +1,20 @@
 import { api, askApproval } from '../app.js';
 
+/** With these the till server refuses an entry. It looks first whether it has it already. */
+const REFUSED = [400, 403, 409];
+
 /**
  * Asks the till server something, or sends it something to save. Without an answer it may
- * have been saved or not: the error says `unsure`, and the form then asks again.
+ * have been saved or not: the error says `unsure`, and the form then asks again until the
+ * server has `answered`.
  */
 export async function ask(path, body) {
   try {
     return await api(path, body && { method: 'POST', body: JSON.stringify(body) });
   } catch (error) {
     if (error.status === undefined) throw Object.assign(new Error('The till server does not answer.'), { unsure: true });
-    throw Object.assign(error, { unsure: error.status >= 500 });
+    const answered = REFUSED.includes(error.status) && error.body?.code !== 'device_not_paired';
+    throw Object.assign(error, { unsure: error.status >= 500, answered });
   }
 }
 

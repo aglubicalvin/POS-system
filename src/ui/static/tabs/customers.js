@@ -92,7 +92,7 @@ function customerForm(app, customer, approved) {
           if (error.body?.code !== 'approval_required') throw error;
           // The manager's approval counts for a quarter of an hour.
           approvalId = await managerApproval('The approval has run out. A manager has to approve this again.');
-          if (!approvalId) throw new Error('Not saved: a manager has to approve this.');
+          if (!approvalId) throw Object.assign(new Error('Not saved: a manager has to approve this.'), { answered: true });
           return send();
         }
       },
