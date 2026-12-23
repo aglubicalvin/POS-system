@@ -361,7 +361,7 @@ describe('what the office changed', () => {
     it('says what its own clock shows, so that a wrong one can be corrected', async () => {
       sell(0);
       await till.syncNow();
-      const times = supabase.saved.map((event) => Date.now() - Date.parse(String((event as { sentAt?: string }).sentAt)));
+      const times = supabase.saved.map((event) => Date.now() - Date.parse(event.sentAt));
       expect(times.length).toBeGreaterThan(5);
       expect(times.every((ago) => ago >= 0 && ago < 60_000)).toBe(true);
     });

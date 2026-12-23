@@ -1,7 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { SyncEvent } from '../../src/sync/client.ts';
-import { ShopClient, type OfficeCopy, type OfficeStockChange, type RecordAnswer } from '../../src/sync/shop-client.ts';
+import { ShopClient, type OfficeCopy, type OfficeStockChange, type RecordAnswer, type ShopRecord } from '../../src/sync/shop-client.ts';
 
 /**
  * A stand-in for the shop's Supabase project: the two functions of migration 0014 behind a
@@ -13,29 +12,22 @@ export const SHOP_KEY = 'shop_only-for-tests';
 
 type Failure = number | 'answer lost';
 
-/** The price that counts in the office, for every item whose price it ever changed. */
-export interface OfficePrice {
-  productId: string;
-  price: number;
-  changeId: string;
-}
-
 export class FakeSupabase {
   /** What is saved, in the order it arrived. */
-  readonly saved: SyncEvent[] = [];
+  readonly saved: ShopRecord[] = [];
   /** The body of every call, as it came over the wire. */
   readonly bodies: string[] = [];
   /** Makes one record wait or be refused. */
-  judge: (event: SyncEvent, saved: SyncEvent[]) => Omit<RecordAnswer, 'eventId'> | undefined = () => undefined;
+  judge: (event: ShopRecord, saved: ShopRecord[]) => Omit<RecordAnswer, 'eventId'> | undefined = () => undefined;
   /**
    * Makes a whole call fail: with an HTTP status and nothing saved, or saved but unanswered.
    * A call that asks for the office's changes comes here without records.
    */
-  fail: (events: SyncEvent[]) => Failure | undefined = () => undefined;
+  fail: (events: ShopRecord[]) => Failure | undefined = () => undefined;
   shopKey = SHOP_KEY;
   clockAheadMs = 0;
   stock: OfficeStockChange[] = [];
-  copy: OfficeCopy & { prices: OfficePrice[] } = { contracts: [], payroll: [], customers: [], private: [], prices: [] };
+  copy: OfficeCopy = { contracts: [], payroll: [], customers: [], private: [], prices: [] };
   pulls: Array<{ since: string | null; copyId: string | null }> = [];
   #server: Server | undefined;
   #port = 0;
@@ -73,7 +65,7 @@ export class FakeSupabase {
   }
 
   /** The records of one kind that are saved. */
-  savedOf(eventType: string): SyncEvent[] {
+  savedOf(eventType: string): ShopRecord[] {
     return this.saved.filter((event) => event.eventType === eventType);
   }
 
@@ -90,11 +82,11 @@ export class FakeSupabase {
       this.pulls.push({ since, copyId });
       const isNew = (change: { at: string }) => since !== null && Date.parse(change.at) >= Date.parse(since);
       const id = JSON.stringify(this.copy);
-      return [200, { at, stock: this.stock.filter(isNew), prices: [], copyId: id, copy: id === copyId ? null : this.copy }];
+      return [200, { at, stock: this.stock.filter(isNew), copyId: id, copy: id === copyId ? null : this.copy }];
     }
     if (url !== '/rest/v1/rpc/till_push') return [404, { message: `no function ${url}` }];
 
-    const events = call.p_events as SyncEvent[];
+    const events = call.p_events as ShopRecord[];
     const failure = this.fail(events);
     if (typeof failure === 'number') return [failure, { message: 'something is wrong here' }];
     const results = events.map((event): RecordAnswer => {
