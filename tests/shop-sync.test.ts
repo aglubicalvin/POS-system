@@ -167,6 +167,26 @@ describe('sending the shop\'s records', () => {
     expect(till.status()).toMatchObject({ toSend: 7, refused: 7, problem: null });
   });
 
+  it('records that fail again and again hold up neither new ones nor one that failed only once', async () => {
+    const till = sync();
+    await till.syncNow();
+    await supabase.stop();
+    for (let i = 0; i < 7; i += 1) createUser(db, { fullName: `Helper ${i}`, role: 'cashier' });
+    await till.syncNow(); // queues them, and finds no internet
+    const sale = sell(0);
+    await supabase.start();
+    supabase.fail = (events) => (events.some((event) => event.eventType === 'user.upserted') ? 500 : undefined);
+    let refused = 0;
+    supabase.judge = (event) => (event.eventType === 'sale.created' && (refused += 1) === 1 ? { status: 'refused', reason: 'not now' } : undefined);
+    for (let round = 0; round < 4; round += 1) {
+      await till.syncNow();
+      // Until the next round the ten minutes before another try are over.
+      run(db, "UPDATE outbox SET sent_at = strftime('%Y-%m-%dT%H:%M:%fZ', sent_at, '-1 hour') WHERE status = 'failed'");
+    }
+    expect(arrived('sale.created')).toEqual([sale]);
+    expect(till.status()).toMatchObject({ toSend: 7, problem: null });
+  });
+
   it.each([['from the start', 0], ['halfway', 1]])('when Supabase itself is in trouble %s, no record gets the blame', async (_, before) => {
     const sales = Array.from({ length: 40 }, () => sell(0));
     let calls = 0;
@@ -328,43 +348,76 @@ describe('what the office changed', () => {
       ]);
     });
 
-    it('a price the till set stays until the office has seen it, and then the one that counts there', async () => {
-      counts(175);
+    it('a price set on the till stays, until the office changes it once more', async () => {
+      counts(175, 'office-1');
       await till.syncNow();
       supabase.judge = (event) => (event.aggregateId === water ? { status: 'refused', reason: 'not now' } : undefined);
       // As the products screen does it: straight in the table.
-      run(db, 'UPDATE products SET unit_price = 180, updated_at = ? WHERE product_id = ?', inOneHour(), water);
+      run(db, 'UPDATE products SET unit_price = 180 WHERE product_id = ?', water);
       await till.syncNow();
-      expect(price(), 'the office does not know it yet').toBe(180);
+      expect(price(), 'set after the till had the one from the office').toBe(180);
+      counts(170, 'office-2');
+      await till.syncNow();
+      expect(price(), 'a refused record does not keep the office out').toBe(170);
 
-      // The office gets it, and finds its own is the later one.
+      // The record says which change of the office the till had then, so the office can tell.
       supabase.judge = () => undefined;
       await till.retry();
-      expect(sent().at(-1)).toMatchObject({ unit_price: 180, price_set_at: expect.any(String) });
-      expect(price()).toBe(175);
+      expect(sent().at(-1)).toMatchObject({ unit_price: 180, price_after: 'office-1' });
+      expect(price()).toBe(170);
     });
 
-    it('a new name says nothing about when the price was set', async () => {
+    it('a record names the last change of the office, also one that left the price as it was', async () => {
       const deviceId = shop.tills[0]!.deviceId;
-      const [first] = sent();
-      updateProduct(db, { deviceId, productId: water, name: 'Still water' });
+      expect(sent()[0]).toMatchObject({ unit_price: 150, price_after: null });
+      counts(150, 'office-1');
       await till.syncNow();
-      expect(sent().at(-1)).toMatchObject({ name: 'Still water', price_set_at: first!.price_set_at });
+      for (const change of [{ name: 'Still water' }, { unitPrice: 160 }]) {
+        updateProduct(db, { deviceId, productId: water, ...change });
+        await till.syncNow();
+      }
+      expect(sent().slice(1)).toMatchObject([
+        { name: 'Still water', unit_price: 150, price_after: 'office-1' }, { unit_price: 160, price_after: 'office-1' },
+      ]);
+    });
+  });
 
-      counts(175);
+  describe('a product is sent as it stands, so an older record of it never arrives after a newer one', () => {
+    const named = (name: string) => updateProduct(db, { deviceId: shop.tills[0]!.deviceId, productId: shop.products.water.product_id, name });
+    const names = () => supabase.savedOf('product.upserted').map((event) => event.payload.name).filter((name) => /^(Old|New) name$/.test(name));
+
+    it('one that was refused is not tried again once there is a newer one', async () => {
+      supabase.judge = (event) => (event.payload.name === 'Old name' ? { status: 'refused', reason: 'not this one' } : undefined);
+      const till = sync();
+      named('Old name');
       await till.syncNow();
-      updateProduct(db, { deviceId, productId: water, name: 'Water' });
-      await till.syncNow();
-      expect(sent().at(-1), 'the office set this price').toMatchObject({ name: 'Water', unit_price: 175, price_set_at: null });
+      expect(till.problems()).toHaveLength(1);
+      named('New name');
+      supabase.judge = () => undefined;
+      await till.retry();
+      expect(names()).toEqual(['New name']);
+      expect(till.problems()).toEqual([]);
     });
 
-    it('says what its own clock shows, so that a wrong one can be corrected', async () => {
-      sell(0);
+    it.each(['refused', 'lost'] as const)('one that is on its way while somebody edits the product, and is %s', async (how) => {
+      let first = true;
+      const editNow = (name: unknown) => {
+        if (name !== 'Old name' || !first) return false;
+        first = false;
+        named('New name');
+        return true;
+      };
+      if (how === 'refused') supabase.judge = (event) => (editNow(event.payload.name) ? { status: 'refused', reason: 'not this one' } : undefined);
+      else supabase.fail = (events) => (events.length === 1 && editNow(events[0]!.payload.name) ? 500 : undefined);
+      const till = sync();
       await till.syncNow();
-      const times = supabase.saved.map((event) => Date.now() - Date.parse(event.sentAt));
-      expect(times.length).toBeGreaterThan(5);
-      expect(times.every((ago) => ago >= 0 && ago < 60_000)).toBe(true);
+      named('Old name');
+      await till.syncNow();
+      await till.retry();
+      expect(names()).toEqual(['New name']);
+      expect(till.problems()).toEqual([]);
     });
+
   });
 
   it('the copy for managers is only in memory, and comes again only when it changed', async () => {
