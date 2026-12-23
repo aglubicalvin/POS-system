@@ -410,7 +410,7 @@ class HirePurchaseRulesTest {
         assertEquals("defaulted", reverse(again, "The money was for someone else")["status"])
         assertBooksAgree(id, received = 0, waived = 0, balance = 322_500, reversed = 645_000)
         assertEquals(
-            listOf("active completed", "completed active", "active completed", "completed defaulted"),
+            listOf("active completed", "completed active", "active completed", "completed active", "active defaulted"),
             office.rows("SELECT details->>'from' || ' ' || (details->>'to') FROM audit_log WHERE action = 'hp.status_changed' ORDER BY seq")
                 .map { it.single() },
         )
@@ -501,6 +501,43 @@ class HirePurchaseRulesTest {
     }
 
     @Test
+    fun `what an older contract says was paid stays paid, also without a payment behind it`() {
+        val id = contract(office.product(300_000), months = 3, total = 322_500)
+        // Until migration 0010 an admin could mark an instalment as paid by hand.
+        office.run("UPDATE hire_purchase_payments SET paid_amount = amount, status = 'paid' WHERE hp_payment_id = ?", instalment(id, 1))
+        office.run("UPDATE hire_purchase_contracts SET remaining_balance = remaining_balance - 107500 WHERE contract_id = ?", id)
+        reverse(pay(id, 107_500 + 500).getValue("payment_id")!!, "Never reached the wallet")
+        assertEquals(listOf("107500/107500 paid", "0/107500 pending", "0/107500 pending"), instalments(id))
+        assertEquals("215000", saved("remaining_balance", id))
+        pay(id, 100)
+        assertEquals("214900", saved("remaining_balance", id), "its books agree, so money can be recorded again")
+    }
+
+    @Test
+    fun `a payment that was matched with the statement can be reversed, but never matched again`() {
+        val payment = pay(contract(office.product(300_000), total = 390_000), 50_000, method = "mobile_money", reference = "MM-1")
+            .getValue("payment_id")!!
+        val match = "SELECT matched FROM public.admin_reconcile_mobile_money_payment(?, 'MM-1', 50000)"
+        office.signedIn(admin) { matching ->
+            matching.autoCommit = false
+            try {
+                matching.prepareStatement(match).use { it.setString(1, payment); it.executeQuery().close() }
+                office.refused(
+                    admin, "lock timeout", "SELECT set_config('lock_timeout', '300ms', true), public.admin_reverse_hp_payment(?, ?, 'At once')",
+                    UUID.randomUUID(), payment,
+                )
+                matching.commit()
+            } finally {
+                matching.autoCommit = true
+            }
+        }
+        // The money did come, but for somebody else's contract.
+        reverse(payment, "It was for another customer")
+        assertEquals("true", office.value("SELECT details->>'matched' FROM audit_log WHERE action = 'hp.payment_reversed'"))
+        office.refused(admin, "this payment was reversed", match, payment)
+    }
+
+    @Test
     fun `a reversal that can't be right is refused and changes nothing`() {
         val id = contract(office.product(300_000), total = 390_000)
         val payment = pay(id, 100).getValue("payment_id")!!
@@ -557,12 +594,21 @@ class HirePurchaseRulesTest {
     }
 
     @Test
-    fun `a contract somebody closed stays closed when all are brought up to date`() {
+    fun `a contract somebody closed opens again only when its money is reversed`() {
         val id = contract(office.product(300_000), months = 3, total = 322_500)
+        val payment = pay(id, 100).getValue("payment_id")!!
         office.run("UPDATE hire_purchase_contracts SET status = 'completed' WHERE contract_id = ?", id)
         office.rows(admin, "SELECT public.hp_refresh_status()")
-        assertEquals("completed", saved("status", id), "only recording or reversing its own money opens it again")
+        office.rows(admin, "SELECT public.hp_refresh_status(?)", id)
+        office.rows(admin, WAIVE, UUID.randomUUID(), instalment(id, 3), "Closed by agreement")
+        assertEquals("completed", saved("status", id))
         assertEquals("0", office.value("SELECT count(*) FROM audit_log WHERE action = 'hp.status_changed'"))
+
+        assertEquals("active", reverse(payment, "Never reached the wallet")["status"])
+        assertEquals(
+            listOf("completed", "active", admin.toString()),
+            office.row("SELECT details->>'from', details->>'to', actor_id FROM audit_log WHERE action = 'hp.status_changed'"),
+        )
     }
 
     // ------------------------------------------------------------------
