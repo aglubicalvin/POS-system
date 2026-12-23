@@ -15,7 +15,7 @@ begin
   lock table public.customers in access exclusive mode;
   if exists (select 1 from public.customer_private_details
               where ghana_card is not null or district_station is not null)
-     or exists (select 1 from public.hire_purchase_witnesses) then
+     or exists (select 1 from public.hire_purchase_witnesses where removed_at is null) then
     raise exception 'private details or witnesses would be lost: nothing was undone';
   end if;
 

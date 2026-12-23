@@ -158,10 +158,10 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `office_read_private_details` | `(uuid) → jsonb` | One customer's Ghana card, district or station and witnesses, in full; manager or admin; each call goes in the activity log |
 | `office_save_private_details` | `(uuid, text, text)` | Save the Ghana card and the district or station; `null` leaves a field, an empty text removes it; manager or admin |
 | `office_save_witness` | `(uuid, uuid, uuid, text, text, text, text, date)` | A witness, before or after the contract is made; manager or admin |
-| `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake; manager or admin |
+| `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake, for good; manager or admin |
 | `office_private_details_masked` | `(uuid = null) → jsonb` | The same details masked, for lists; manager or admin |
 | `office_hp_list` | `() → jsonb` | Every contract with the paper form's columns, district or station in full; manager or admin; each call goes in the activity log |
-| `admin_create_shop_key` | `(text) → text` | Connect a shop's till server. The answer is its secret, shown this once: the database keeps only a hash |
+| `admin_create_shop_key` | `(uuid, text) → text` | Connect a shop's till server. The answer is its secret, shown this once: the database keeps only a hash. The same request again gives the same key a new secret, until a till has used it |
 | `admin_cancel_shop_key` | `(uuid)` | Disconnect it, from the next call on |
 | `admin_shop_keys` | `() → jsonb` | The shops that are or were connected and when they last called, without the secrets |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
@@ -189,7 +189,8 @@ first answer; the same ID with other figures is refused.
 { "p_request_id": "…", "p_month": "2027-01", "p_file_name": "january.csv",
   "p_lines": [{ "staff_number": "00123", "full_name": "ESI ADDO", "amount": 32500 }] }
 // 200 → { "already": 0, "matched": 1, "matched_amount": 32500, "review": 0, "report_id": "…" }
-// the same report again → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
+// the same request again → the same answer
+// the same report in a new request → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
 ```
 
 ### What a till server calls (`0014`)
@@ -199,13 +200,14 @@ With the public key and the shop's secret, and no sign-in. A wrong or cancelled 
 | Function | Signature | Effect |
 | --- | --- | --- |
 | `till_push` | `(text, jsonb) → jsonb` | Save up to 200 records from the tills, in the order they happened. Each gets its own answer, so a bad one doesn't stop the rest |
-| `till_pull` | `(text, timestamptz, text = null) → jsonb` | Stock and prices that the office changed since then, and the copy of hire purchase, payroll and customers that managers may see on a till, with private details masked |
+| `till_pull` | `(text, timestamptz, text = null) → jsonb` | Stock that the office changed since then, and the copy of prices, hire purchase, payroll and customers for the tills. Private details are masked. Only the list of contracts has the telephone and the district or station, like the paper form: a till shows that list to managers and admins only |
 
 ```json
 // POST /rest/v1/rpc/till_push
 { "p_secret": "shop_…",
   "p_events": [{ "eventId": "…", "deviceId": "…", "seq": 12, "eventType": "sale.created",
-                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z" }] }
+                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z",
+                 "sentAt": "2026-12-29T09:15:04.000Z" }] }
 // 200 → { "at": "…", "results": [{ "eventId": "…", "status": "applied", "serverTotal": 10050, … }] }
 ```
 
@@ -217,7 +219,12 @@ With the public key and the shop's secret, and no sign-in. A wrong or cancelled 
 | `refused` | it can't be saved like this, `reason` says why | shows it to the manager |
 
 The server works out every sale again. If its total differs, the sale is saved as the till
-made it and marked for review.
+made it and marked for review. So is a sale that brought in more money than it cost, or from
+which more came back than was sold.
+
+A price can be changed on the till and in the office, and the later change counts. `sentAt` is
+the till's clock when it sends, so that a wrong one doesn't decide. The copy lists the price
+that counts for every item the office ever changed, and the till takes it over.
 
 Validation summary: amounts are positive bigints; references are matched exactly;
 fault denials require `denial_reason`; fault transitions are guarded by trigger;

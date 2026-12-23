@@ -88,7 +88,7 @@ describe('catalog and user event producers', () => {
     ).toMatchObject({ unit_price: 900 });
   });
 
-  it('createUser emits user.upserted with hashes and no device binding', () => {
+  it('createUser emits user.upserted without secrets and without a device binding', () => {
     const user = createUser(db, {
       deviceId: store.deviceId,
       fullName: 'Ama Serwaa',
@@ -102,8 +102,8 @@ describe('catalog and user event producers', () => {
     const payload = JSON.parse(rows[0]!.payload as string);
     // Store-global on the wire: the receiving till must not learn this device.
     expect(payload.device_id).toBeNull();
-    // Secrets travel only as hashes.
-    expect(payload.pin_hash).toMatch(/^(scrypt\$|\$argon2)/);
+    // Neither the PIN nor its hash is in there.
+    expect(Object.keys(payload).sort()).toEqual(['created_at', 'device_id', 'full_name', 'is_active', 'role', 'updated_at', 'user_id']);
     expect(JSON.stringify(payload)).not.toContain('9876');
     // The enrolling device keeps the binding locally.
     expect(user.device_id).toBe(store.deviceId);

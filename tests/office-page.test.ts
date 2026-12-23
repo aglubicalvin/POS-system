@@ -36,6 +36,12 @@ describe('the office pages on the till server', () => {
       till!.server.closeAllConnections();
       await till!.close();
     }
+    // Other ways to write the same file. Windows takes capitals for the same name.
+    for (const path of ['/office//index.html', '/office/Index.html']) {
+      expect((await get(path, DATABASE)).status, path).toBe(404);
+      till!.server.closeAllConnections();
+      await till!.close();
+    }
   });
 
   it('gives a browser the address and the public key, and nothing else of the settings', async () => {

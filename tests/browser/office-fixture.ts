@@ -72,9 +72,15 @@ export function receipt(id: string, payment: object = {}, reversal: { amount: nu
   };
 }
 
-export async function open(page: Page, till: Till, office: FakeOffice, role: 'admin' | 'manager' | 'cashier' = 'admin', hash = ''): Promise<void> {
-  const { email, password } = office.person('Ama', role);
+type Role = 'admin' | 'manager' | 'cashier';
+
+export async function open(page: Page, till: Till, office: FakeOffice, role: Role = 'admin', hash = ''): Promise<void> {
   await page.goto(`${till.base}/office${hash}`);
+  await signIn(page, office, role);
+}
+
+export async function signIn(page: Page, office: FakeOffice, role: Role = 'admin'): Promise<void> {
+  const { email, password } = office.person('Ama', role);
   await page.getByLabel('E-mail').fill(email);
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();

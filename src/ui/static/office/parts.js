@@ -121,6 +121,11 @@ export function openDialog(title, ...content) {
   return dialog;
 }
 
+/** For when a form goes away before its lost answer was found out. */
+export const LOST_ENTRY = 'It isn\'t known whether your last entry was saved. Look for it before you enter it again.';
+/** Whether a form in here still waits for its lost answer. */
+export const isUnsure = (page = document) => page.querySelector('form[data-unsure]') !== null;
+
 /**
  * A form in a dialog, for one decision. `saved` gives the sentence to show afterwards.
  * Once something was sent, the page behind it shows what the database says now.
@@ -141,7 +146,7 @@ export function formDialog(app, { title, lines = [], save, saved, ...form }) {
       },
     }),
     el('button', { type: 'button', onclick: () => dialog.close() }, 'Go back'));
-  dialog.addEventListener('close', () => sent && app.reload(note));
+  dialog.addEventListener('close', () => sent && app.reload(isUnsure(dialog) ? LOST_ENTRY : note));
 }
 
 /** Why somebody decided something. The database wants a reason too. */
@@ -221,10 +226,12 @@ export function saveForm({ fields, button, read, check, save, saved, refused }) 
       if (!request.unsure) refused?.();
     } finally {
       busy = false;
+      form.toggleAttribute('data-unsure', request.unsure);
       box.disabled = request.unsure;
       press.disabled = false;
       press.textContent = request.unsure ? 'Ask again' : button;
     }
   }
-  return el('form', { class: 'office-form', novalidate: true, onsubmit: submit }, box, problem, press);
+  const form = el('form', { class: 'office-form', novalidate: true, onsubmit: submit }, box, problem, press);
+  return form;
 }
