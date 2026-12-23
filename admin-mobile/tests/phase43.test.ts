@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   contractCountdown,
+  depositLine,
   installmentLine,
   payrollLine,
   updatePaymentReconciliation,
@@ -25,7 +26,7 @@ describe('contractCountdown', () => {
 });
 
 describe('installmentLine', () => {
-  const row = { due_date: '2027-01-29', amount: 107_500, paid_amount: 0, waived_amount: 0, status: 'pending' };
+  const row = { installment_no: 1, due_date: '2027-01-29', amount: 107_500, paid_amount: 0, waived_amount: 0, status: 'pending' };
 
   it('shows an untouched or fully paid installment with its status', () => {
     expect(installmentLine(row)).toBe('2027-01-29 · GHS 1,075.00 · pending');
@@ -40,6 +41,17 @@ describe('installmentLine', () => {
     expect(installmentLine({ ...row, paid_amount: 500, waived_amount: 107_000, status: 'waived' }))
       .toBe('2027-01-29 · GHS 1,075.00 · GHS 5.00 paid, GHS 1,070.00 waived');
   });
+
+  it('says when a reversed deposit is what is owed', () => {
+    expect(installmentLine({ ...row, installment_no: 0 })).toBe('2027-01-29 · deposit GHS 1,075.00 · pending');
+  });
+});
+
+describe('depositLine', () => {
+  it('never shows a reversed deposit as money that came in', () => {
+    expect(depositLine({ deposit: 50_000, deposit_reversed: false })).toBe('Deposit GHS 500.00');
+    expect(depositLine({ deposit: 50_000, deposit_reversed: true })).toBe('Deposit GHS 500.00 reversed, owed again');
+  });
 });
 
 describe('payrollLine', () => {
@@ -47,8 +59,10 @@ describe('payrollLine', () => {
 
   it('shows what is still due, not what was planned, once some of it came in or was waived', () => {
     expect(payrollLine(row)).toBe('Staff #: S-1 · GHS 325.00 due · no report yet');
-    expect(payrollLine({ ...row, due: 12_500, received_amount: 20_000, state: 'part_received' }))
-      .toBe('Staff #: S-1 · GHS 200.00 received · GHS 125.00 due · partly received');
+    expect(payrollLine({ ...row, due: 12_500, received_amount: 20_000, state: 'part_paid' }))
+      .toBe('Staff #: S-1 · GHS 200.00 received · GHS 125.00 due · part paid');
+    expect(payrollLine({ ...row, due: 0, received_amount: 32_500, state: 'paid' }))
+      .toBe('Staff #: S-1 · GHS 325.00 received · GHS 0.00 due · paid');
     expect(payrollLine({ ...row, due: 0, state: 'nothing_due' })).toBe('Staff #: S-1 · GHS 0.00 due · nothing due');
   });
 

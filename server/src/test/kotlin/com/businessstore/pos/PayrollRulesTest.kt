@@ -201,7 +201,7 @@ class PayrollRulesTest {
         val new = listOf(5_000L, 27_000L).map { line("S-1", it) }.onEach { decide(it, count = true, note = "The corrected report") }
         assertEquals(List(2) { "set_aside" } + List(2) { "matched" }, (old + new).map(::state))
         markPaid(*new.toTypedArray(), total = 32_000)
-        assertEquals(listOf("32500", "500", "32000", "part_received"), month(esi))
+        assertEquals(listOf("32500", "500", "32000", "part_paid"), month(esi))
         assertBooksAgree()
     }
 
@@ -321,7 +321,7 @@ class PayrollRulesTest {
         markPaid(line, total = 32_500, request = request)
         assertEquals(after, everything(), "pressing twice changes nothing")
 
-        assertEquals(listOf("32500", "0", "32500", "received"), month(esi))
+        assertEquals(listOf("32500", "0", "32500", "paid"), month(esi))
         assertEquals("32500", received(esi))
         assertEquals("357500", office.value("SELECT remaining_balance FROM hire_purchase_contracts WHERE contract_id = ?", contract))
         assertEquals(
@@ -342,9 +342,104 @@ class PayrollRulesTest {
         refusedPaid("the list has changed", line("S-1", 20_000), total = 20_000) // nobody looked at it yet
         decide(line("S-1", 20_000), count = true, note = "Only GHS 200 was deducted")
         markPaid(line("S-1", 20_000), total = 20_000)
-        assertEquals(listOf("32500", "12500", "20000", "part_received"), month(esi))
+        assertEquals(listOf("32500", "12500", "20000", "part_paid"), month(esi))
         assertEquals(listOf("20000/32500 pending", "0/32500 pending"), instalments(esi).take(2))
         assertBooksAgree()
+    }
+
+    @Test
+    fun `a month is part paid until the money covers what was due`() {
+        val contract = contract(esi, 390_000, months = 12)
+        report("S-1" to 20_000L)
+        decide(line("S-1", 20_000), count = true, note = "Only GHS 200 was deducted")
+        assertEquals("processed, matched", standing(esi))
+        markPaid(line("S-1", 20_000), total = 20_000)
+        assertEquals("part_paid, part_paid", standing(esi))
+
+        byHand(contract, 12_499)
+        assertEquals("part_paid, part_paid", standing(esi), "one pesewa is still due")
+        val last = byHand(contract, 1)
+        assertEquals("paid, paid", standing(esi))
+        reverse(last)
+        assertEquals("part_paid, part_paid", standing(esi), "that pesewa never came")
+        office.rows(admin, WAIVE, UUID.randomUUID(), contract, "Not worth a letter")
+        assertEquals("paid, paid", standing(esi), "a waived pesewa isn't due any more")
+        assertEquals(listOf("32500", "0", "20000", "paid"), month(esi), "and isn't received")
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `a month that was paid is part paid again once more is due in it`() {
+        contract(esi, 390_000, months = 12)
+        report("S-1" to 32_500L)
+        markPaid(line("S-1", 32_500), total = 32_500)
+        assertEquals("paid, paid", standing(esi))
+        contract(esi, 6_000, months = 2) // its first instalment is due the same month
+        assertEquals("part_paid, part_paid", standing(esi))
+        assertEquals(listOf("35500", "3000", "32500", "part_paid"), month(esi))
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `with one line paid and another one waiting, the month is part paid`() {
+        contract(esi, 390_000, months = 12)
+        report("S-1" to 5_000L, "S-1" to 27_500L)
+        val (first, second) = listOf(5_000L, 27_500L).map { line("S-1", it) }.onEach { decide(it, count = true, note = "Two deductions") }
+        markPaid(first, total = 32_500)
+        assertEquals("part_paid, part_paid", standing(esi))
+        markPaid(second, total = 32_500)
+        assertEquals("paid, paid", standing(esi))
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `money paid by hand lowers what is due, and the month still waits for the report`() {
+        val contract = contract(esi, 390_000, months = 12)
+        byHand(contract, 10_000)
+        assertEquals(listOf("32500", "22500", "0", "expected"), month(esi))
+        assertEquals(listOf("0", "1", "22500", "0"), report("S-1" to 22_500L))
+        markPaid(line("S-1", 22_500), total = 22_500)
+        assertEquals(listOf("32500", "0", "22500", "paid"), month(esi), "together they cover it")
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `reversing money paid by hand leaves payroll money on its own month`() {
+        val contract = contract(esi, 6_000, months = 2)
+        aMonthEarlier(esi) // GHS 30.00 last month and GHS 30.00 this month
+        report("S-1" to 3_000L)
+        markPaid(line("S-1", 3_000), total = 3_000)
+        assertEquals(listOf("0/3000 pending", "3000/3000 paid"), instalments(esi))
+        val payment = byHand(contract, 3_000)
+        assertEquals(listOf("3000/3000 paid", "3000/3000 paid"), instalments(esi))
+        reverse(payment)
+        assertEquals(listOf("0/3000 pending", "3000/3000 paid"), instalments(esi))
+        assertEquals("paid, paid", standing(esi))
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `a reversed deposit is owed, but not in any payroll month`() {
+        val contract = contract(esi, 6_000, months = 2, deposit = 1_000)
+        reverse(office.value("SELECT payment_id FROM hire_purchase_receipts WHERE contract_id = ?", contract)!!)
+        assertEquals(listOf(2_500L, 2_500L), months(esi), "the employer was never asked for it")
+        assertEquals(listOf("2500", "2500", "0", "expected"), month(esi))
+        assertEquals("6000", office.value("SELECT remaining_balance FROM hire_purchase_contracts"))
+        assertEquals(listOf("0", "1", "2500", "0"), report("S-1" to 2_500L), "still exactly what is due")
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `payroll money can't be reversed like money paid by hand`() {
+        contract(esi, 390_000, months = 12)
+        report("S-1" to 32_500L)
+        markPaid(line("S-1", 32_500), total = 32_500)
+        val before = everything()
+        office.refused(
+            admin, "this money came off the salary, so it can't be reversed here",
+            REVERSE, UUID.randomUUID(), office.value("SELECT payment_id FROM hire_purchase_receipts"), "Wrong person",
+        )
+        assertEquals(before, everything())
     }
 
     @Test
@@ -417,7 +512,7 @@ class PayrollRulesTest {
             "add up to GHS 30.00, but the transfer brought in GHS 354.99 and GHS 325.00 of it is already recorded",
             line("123", 3_000), total = 35_499, reference = " bnk-1 ",
         )
-        office.rows(admin, CORRECT, "BNK-1", 35_499L, 40_000L, "Typed wrong")
+        correct(35_499, 40_000)
         markPaid(line("123", 3_000), total = 40_000)
         office.refused(admin, "only GHS 45.00 of this transfer is not recorded yet", BY_TRANSFER, UUID.randomUUID(), contract, 4_501L, "bnk-1")
         office.rows(admin, BY_TRANSFER, UUID.randomUUID(), contract, 4_500L, "bnk-1")
@@ -436,6 +531,23 @@ class PayrollRulesTest {
         decide(line("S-1", 1_000), count = true, note = "Late money")
         refusedPaid("GHS 10.00 of it is already recorded", line("S-1", 1_000), total = 1_999, reference = "BNK-2")
         markPaid(line("S-1", 1_000), total = 2_000, reference = "BNK-2")
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `money taken back is free again on the bank transfer it came from`() {
+        val contract = contract(esi, 390_000, months = 12)
+        report("S-1" to 32_500L)
+        markPaid(line("S-1", 32_500), total = 36_000)
+        val payment = byHand(contract, 3_500, "BNK-1")
+        refusedCorrection("GHS 360.00 of this transfer is already recorded", 35_999, from = 36_000)
+        reverse(payment)
+        byHand(contract, 3_000, "BNK-1") // the same contract again, with the right amount
+        office.refused(
+            admin, "GHS 30.00 of this transfer is already recorded by hand on this contract",
+            BY_TRANSFER, UUID.randomUUID(), contract, 500L, "BNK-1",
+        )
+        correct(36_000, 35_500)
         assertBooksAgree()
     }
 
@@ -465,20 +577,19 @@ class PayrollRulesTest {
         markPaid(line("S-1", 32_500), total = 400_000) // one zero too many
         val before = everything()
         refusedPaid("this transfer was recorded with GHS 4,000.00 before", line("123", 3_000), total = 40_000)
-        fun refusedCorrection(
-            reason: String, total: Long?, why: String? = "Typed wrong", reference: String = "BNK-1", from: Long? = 400_000,
-        ) = office.refused(admin, reason, CORRECT, reference, from, total, why)
+        refusedCorrection("this request has no ID", 40_000, request = null)
         refusedCorrection("say why", 40_000, why = " ")
         refusedCorrection("GHS 325.00 of this transfer is already recorded", 32_499)
         refusedCorrection("GHS 325.00 of this transfer is already recorded", null)
         refusedCorrection("no payroll money has transaction number BNK-2", 40_000, reference = "BNK-2")
         refusedCorrection("this transfer is recorded with GHS 4,000.00 now", 40_000, from = 390_000)
         refusedCorrection("this transfer is recorded with GHS 4,000.00 now", 40_000, from = null)
+        refusedCorrection("GHS 4,000.00 is already the amount of this transfer", 400_000)
         assertEquals(before, everything())
 
-        repeat(2) { office.rows(admin, CORRECT, " bnk-1 ", 400_000L, 40_000L, "Typed wrong") }
-        // Somebody else looked at the bank again. The first request, sent once more, doesn't undo that.
-        office.rows(admin, CORRECT, "BNK-1", 40_000L, 39_000L, "The bank took a fee")
+        correct(400_000, 40_000, reference = " bnk-1 ")
+        // Somebody else looked at the bank again.
+        correct(40_000, 39_000, reason = "The bank took a fee")
         refusedCorrection("this transfer is recorded with GHS 390.00 now", 40_000)
         markPaid(line("123", 3_000), total = 39_000)
         assertEquals(
@@ -497,12 +608,29 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a correction that arrives again never undoes a later one`() {
+        contract(esi, 390_000, months = 12)
+        report("S-1" to 32_500L)
+        markPaid(line("S-1", 32_500), total = 40_000)
+        val request = UUID.randomUUID()
+        correct(40_000, 400_000, request = request)
+        correct(400_000, 40_000, reason = "The bank shows GHS 400.00", by = office.person("Kofi Admin", "admin"))
+        val before = everything()
+        correct(40_000, 400_000, request = request) // the first answer got lost
+        assertEquals(before, everything())
+        for ((from, to) in listOf(40_000L to 500_000L, 41_000L to 400_000L)) {
+            refusedCorrection("this request already corrected a transfer with other figures", to, from = from, request = request)
+        }
+        assertEquals(before, everything())
+    }
+
+    @Test
     fun `money that was recorded is still the answer after the transfer was corrected`() {
         contract(esi, 390_000, months = 12)
         report("S-1" to 32_500L)
         val (line, request) = line("S-1", 32_500) to UUID.randomUUID()
         markPaid(line, total = 400_000, request = request)
-        office.rows(admin, CORRECT, "BNK-1", 400_000L, 40_000L, "One zero too many")
+        correct(400_000, 40_000)
         val before = everything()
         markPaid(line, total = 400_000, request = request) // the first answer got lost
         assertEquals(before, everything())
@@ -520,6 +648,22 @@ class PayrollRulesTest {
         decide(line, count = true, note = "Her old staff number", customer = esi)
         markPaid(line, total = 32_500)
         assertEquals("32500", received(esi))
+    }
+
+    @Test
+    fun `each decision needs a reason of its own`() {
+        contract(esi, 390_000, months = 12)
+        report("X-9" to 32_500L)
+        val line = line("X-9", 32_500)
+        office.rows(manager, NOTE, line, "Is this Esi's old number?")
+        refusedDecision("say why", line, count = true, note = null, customer = esi) // the manager's note is a question, not a reason
+        decide(line, count = false, note = "Not our customer")
+        refusedDecision("say why", line, count = true, note = " ", customer = esi) // nor does the last reason fit the opposite
+        decide(line, count = true, note = "The employer confirmed her old number", customer = esi)
+        assertEquals(
+            listOf("Is this Esi's old number?", "Not our customer", "The employer confirmed her old number"),
+            office.rows("SELECT details->>'note' FROM audit_log WHERE entity_type = 'payroll_report_line' ORDER BY seq").map { it.single() },
+        )
     }
 
     @Test
@@ -576,9 +720,11 @@ class PayrollRulesTest {
             report("S-1" to 100L + round, month = monthsFrom(-1 - round))
             val line = line("S-1", 100L + round)
             decide(line, count = true, note = "Late money")
+            val wrong = byHand(contract, 40_000)
             val answers = together(
                 { markPaid(line, total = 100L + round, reference = "BNK-$round") },
-                { office.rows(admin, BY_HAND, UUID.randomUUID(), contract, 1L) },
+                { byHand(contract, 1) },
+                { reverse(wrong) },
                 { contract(esi, 12_000, months = 12) },
             )
             assertEquals(emptyList(), answers.filterIsInstance<SQLException>().map { it.message })
@@ -623,6 +769,32 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `payroll money takes the months in order, so nobody waits in a circle`() {
+        contract(esi, 6_000, months = 2)
+        aMonthEarlier(esi)
+        report("S-1" to 6_000L)
+        val line = line("S-1", 6_000)
+        decide(line, count = true, note = "Two months were deducted") // this month's, and then last month's
+        val lockMonth = "SELECT 1 FROM payroll_deductions WHERE deduction_month = '%s' FOR UPDATE NOWAIT"
+        // Somebody who makes a contract has last month's row, and needs this month's next.
+        val marked = office.db.read { conn ->
+            fun lock(month: String) = conn.createStatement().use { it.execute(lockMonth.format(month)) }
+            conn.autoCommit = false
+            lock(monthsFrom(-1))
+            val marking = CompletableFuture.supplyAsync { runCatching { markPaid(line, total = 6_000) } }
+            repeat(100) { if (office.value(WAITING_TO_MARK) == "0") Thread.sleep(100) }
+            check(office.value(WAITING_TO_MARK) == "1") { "last month's row is in use, so this should wait" }
+            lock(month)
+            conn.commit()
+            conn.autoCommit = true
+            marking.get()
+        }
+        marked.getOrThrow()
+        assertEquals(listOf("3000/3000 paid", "3000/3000 paid"), instalments(esi))
+        assertBooksAgree()
+    }
+
+    @Test
     fun `one transfer recorded as payroll and by hand at the same moment counts once`() {
         val contract = contract(esi, 390_000, months = 12)
         repeat(8) { round ->
@@ -646,15 +818,18 @@ class PayrollRulesTest {
 
     @Test
     fun `a manager reads hire purchase and payroll, and a cashier sees none of it`() {
-        contract(esi, 390_000, months = 12)
+        val contract = contract(esi, 390_000, months = 12)
         report("S-1" to 32_500L)
         markPaid(line("S-1", 32_500), total = 32_500)
+        correct(32_500, 32_600)
+        reverse(byHand(contract, 1))
         val cashier = office.person("Kwame Cashier", "cashier")
         val left = office.person("Former Manager", "manager", active = false)
         for (table in listOf(
             "customers", "hire_purchase_contracts", "hire_purchase_payments", "hire_purchase_receipts",
-            "hire_purchase_allocations", "hp_settings", "payroll_deductions", "payroll_reports", "payroll_report_lines",
-            "payroll_receipts", "hire_purchase_overview", "payroll_month_overview",
+            "hire_purchase_allocations", "hire_purchase_reversals", "hp_settings", "payroll_deductions", "payroll_reports",
+            "payroll_report_lines", "payroll_receipts", "payroll_transfer_corrections", "hire_purchase_overview",
+            "payroll_month_overview",
         )) {
             fun seenBy(person: UUID) = office.value(person, "SELECT count(*) > 0 FROM public.$table")
             assertEquals(listOf("true", "true", "false", "false"), listOf(admin, manager, cashier, left).map(::seenBy), table)
@@ -676,7 +851,7 @@ class PayrollRulesTest {
                 "SELECT public.admin_resolve_payroll_line('$line', true, 'mine')",
                 "SELECT public.admin_discard_payroll_report(gen_random_uuid(), 'mine')",
                 "SELECT public.admin_mark_payroll_paid(gen_random_uuid(), '{$line}', public.shop_today(), 'B', 20000)",
-                "SELECT public.admin_correct_payroll_transfer('B', 1, 20000, 'mine')",
+                "SELECT public.admin_correct_payroll_transfer(gen_random_uuid(), 'B', 1, 20000, 'mine')",
             )) {
                 office.refused(person, "only an admin", attempt)
                 office.refused(null, "permission denied", attempt, role = "anon")
@@ -688,6 +863,7 @@ class PayrollRulesTest {
             "UPDATE public.payroll_report_lines SET state = 'matched' RETURNING 1",
             "DELETE FROM public.payroll_reports RETURNING 1",
             "INSERT INTO public.payroll_receipts SELECT * FROM public.payroll_receipts RETURNING 1",
+            "DELETE FROM public.payroll_transfer_corrections RETURNING 1",
         )) {
             office.refused(admin, "permission denied", attempt)
         }
@@ -696,7 +872,7 @@ class PayrollRulesTest {
         office.refused(cashier, "only a manager or an admin", NOTE, line, "Mine")
         office.rows(manager, NOTE, line, "Accounts say GHS 200 this month")
         assertEquals("Accounts say GHS 200 this month", office.value("SELECT note FROM payroll_report_lines"))
-        decide(line, count = true, note = null) // the manager's note is the reason
+        decide(line, count = true, note = "The accounts office is right")
         office.refused(manager, "only a line that waits for a decision takes a note", NOTE, line, "Later")
     }
 
@@ -724,14 +900,24 @@ class PayrollRulesTest {
     // Helpers
     // ------------------------------------------------------------------
 
-    /** A contract with no interest, tax or deposit: every month is price / months, and the first is due this month. */
-    private fun contract(customer: UUID, price: Long, months: Int): UUID = UUID.fromString(
+    /** A contract with no interest or tax: every month is (price - deposit) / months, and the first is due this month. */
+    private fun contract(customer: UUID, price: Long, months: Int, deposit: Long = 0): UUID = UUID.fromString(
         office.value(
             admin,
-            "SELECT public.admin_create_hire_purchase_contract(?, ?, ?, 1, NULL, 0, 'cash', NULL, ?, $START, ?)",
-            UUID.randomUUID(), customer, office.product(price), months, price,
+            "SELECT public.admin_create_hire_purchase_contract(?, ?, ?, 1, NULL, ?, 'cash', NULL, ?, $START, ?)",
+            UUID.randomUUID(), customer, office.product(price), deposit, months, price,
         ),
     )
+
+    /** Money paid by hand: cash, or a bank transfer when it has a number. The answer is the payment's ID. */
+    private fun byHand(contract: UUID, amount: Long, reference: String? = null): String = office.value(
+        admin, "SELECT public.admin_record_hp_payment(?, ?, ?, ?, ?, public.shop_today())->>'payment_id'",
+        UUID.randomUUID(), contract, amount, if (reference == null) "cash" else "bank_transfer", reference,
+    )!!
+
+    private fun reverse(payment: String) {
+        office.rows(admin, REVERSE, UUID.randomUUID(), payment, "The money never came")
+    }
 
     /** Moves everything this customer owes one month back, as if a month went by. */
     private fun aMonthEarlier(customer: UUID) {
@@ -800,6 +986,21 @@ class PayrollRulesTest {
         office.refused(admin, reason, paidSql(on), request, lines.joinToString(",", "{", "}"), reference, total)
     }
 
+    /** The bank shows another amount for the whole transfer than the one that was typed. */
+    private fun correct(
+        from: Long, to: Long, reason: String = "Typed wrong", reference: String = "BNK-1", request: UUID = UUID.randomUUID(),
+        by: UUID = admin,
+    ) {
+        office.rows(by, CORRECT, request, reference, from, to, reason)
+    }
+
+    private fun refusedCorrection(
+        reason: String, to: Long?, why: String? = "Typed wrong", reference: String = "BNK-1", from: Long? = 400_000,
+        request: UUID? = UUID.randomUUID(),
+    ) {
+        office.refused(admin, reason, CORRECT, request, reference, from, to, why)
+    }
+
     /** Staff number, amount, state and reason of every line, in the order they came. */
     private fun lines(): List<List<String?>> = office.rows(
         """
@@ -829,6 +1030,16 @@ class PayrollRulesTest {
         customer, month,
     ).single()
 
+    /** How this month stands: the status in the table, and what the list says. */
+    private fun standing(customer: UUID): String = office.rows(
+        admin,
+        """
+        SELECT d.status, o.state FROM payroll_deductions d JOIN payroll_month_overview o USING (deduction_id)
+         WHERE d.customer_id = ? AND d.deduction_month = ?
+        """.trimIndent(),
+        customer, month,
+    ).single().joinToString()
+
     private fun months(customer: UUID): List<Long> = office.rows(
         "SELECT amount FROM payroll_deductions WHERE customer_id = ? ORDER BY deduction_month", customer,
     ).map { it.single()!!.toLong() }
@@ -850,8 +1061,8 @@ class PayrollRulesTest {
     private fun everything(): String? = office.value(
         listOf(
             "sales", "payments", "hire_purchase_contracts", "hire_purchase_payments", "hire_purchase_receipts",
-            "hire_purchase_allocations", "payroll_deductions", "payroll_reports", "payroll_report_lines", "payroll_receipts",
-            "audit_log",
+            "hire_purchase_allocations", "hire_purchase_reversals", "payroll_deductions", "payroll_reports",
+            "payroll_report_lines", "payroll_receipts", "payroll_transfer_corrections", "audit_log",
         ).joinToString(" UNION ALL ", "SELECT md5(string_agg(x, '|' ORDER BY x)) FROM (", ") t") { "SELECT t::text AS x FROM $it t" },
     )
 
@@ -887,14 +1098,30 @@ class PayrollRulesTest {
                 """
                 SELECT count(*) FROM hire_purchase_payments i JOIN hire_purchase_contracts c USING (contract_id)
                   LEFT JOIN payroll_deductions d USING (deduction_id)
-                 WHERE (d.customer_id, d.deduction_month) IS DISTINCT FROM (c.customer_id, to_char(i.due_date, 'YYYY-MM'))
+                 WHERE i.installment_no > 0
+                   AND (d.customer_id, d.deduction_month) IS DISTINCT FROM (c.customer_id, to_char(i.due_date, 'YYYY-MM'))
+                """,
+            "reversed deposits in a payroll month" to
+                "SELECT count(*) FROM hire_purchase_payments WHERE installment_no = 0 AND deduction_id IS NOT NULL",
+            "months that say something else than their money" to
+                """
+                SELECT count(*) FROM payroll_deductions d
+                 CROSS JOIN LATERAL (SELECT coalesce(sum(amount - paid_amount - waived_amount), 0) AS due
+                                       FROM hire_purchase_payments i WHERE i.deduction_id = d.deduction_id) o
+                 WHERE d.from_schedule AND d.status <> CASE
+                   WHEN d.received_amount > 0 AND o.due = 0 THEN 'paid'
+                   WHEN d.received_amount > 0 THEN 'part_paid'
+                   WHEN EXISTS (SELECT 1 FROM payroll_report_lines l WHERE l.deduction_id = d.deduction_id AND l.state = 'matched')
+                     THEN 'processed'
+                   ELSE 'pending' END
                 """,
             "payroll payments the bank receipts don't know" to "SELECT ($payroll) - coalesce(sum(total), 0) FROM payroll_receipts",
             "bank transfers that brought in more than the bank shows" to
                 """
                 SELECT count(*) FROM payroll_receipts r WHERE transfer_total < (
-                  SELECT sum(p.amount) FROM payments p
-                   WHERE p.method IN ('bank_transfer', 'payroll_deduction') AND upper(p.provider_ref) = upper(r.reference))
+                  SELECT sum(p.amount) FROM payments p LEFT JOIN hire_purchase_reversals x USING (payment_id)
+                   WHERE p.method IN ('bank_transfer', 'payroll_deduction') AND upper(p.provider_ref) = upper(r.reference)
+                     AND x.payment_id IS NULL)
                 """,
             "payroll payments the months don't know" to "SELECT ($payroll) - coalesce(sum(received_amount), 0) FROM payroll_deductions",
             "payroll payments the customer list doesn't know" to
@@ -910,7 +1137,13 @@ class PayrollRulesTest {
         const val DISCARD = "SELECT public.admin_discard_payroll_report((SELECT report_id FROM payroll_reports WHERE discarded_at IS NULL), ?)"
         const val DISCARD_OF = "SELECT public.admin_discard_payroll_report((SELECT report_id FROM payroll_report_lines WHERE line_id = ?), ?)"
         const val DECIDE = "SELECT public.admin_resolve_payroll_line(?, ?, ?, ?)"
-        const val CORRECT = "SELECT public.admin_correct_payroll_transfer(?, ?, ?, ?)"
+        const val CORRECT = "SELECT public.admin_correct_payroll_transfer(?, ?, ?, ?, ?)"
+        const val REVERSE = "SELECT public.admin_reverse_hp_payment(?, ?, ?)"
+
+        /** What is left of this contract's oldest open instalment. */
+        const val WAIVE =
+            "SELECT public.admin_waive_hp_installment(?, (SELECT hp_payment_id FROM hire_purchase_payments " +
+                "WHERE contract_id = ? AND status = 'pending' ORDER BY due_date LIMIT 1), ?)"
         const val WAITING_TO_MARK =
             "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%admin_mark_payroll_paid%' AND pid <> pg_backend_pid()"
         const val NOTE = "SELECT public.office_note_payroll_line(?, ?)"

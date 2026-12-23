@@ -207,17 +207,17 @@ CHECK_URL=jdbc:postgresql://<host>:5432/postgres CHECK_USER=… CHECK_PASS=… \
 PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
-Expected: 39 tables, all with row level security, 7 views, 34 policies,
-79 functions, 6 triggers.
+Expected: 41 tables, all with row level security, 7 views, 37 policies,
+85 functions, 9 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of
-its tables, anything the public key, which ships inside the phone app, can still
-reach, or a table that signed-in users can change directly when only a function
-should:
+its tables, a table, view or function that the public key, which ships inside the
+phone app, can still use, or a table that signed-in users can change directly when
+only a function should:
 
 ```sql
-select c.relname as table_name, x.*
+select c.relname as name, x.*
 from pg_class c
 cross join lateral (
   select c.relrowsecurity or coalesce('security_invoker=true' = any (c.reloptions), false) as follows_access_rules,
@@ -233,6 +233,12 @@ where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', '
        or x.signed_in_can_delete
        or (x.signed_in_can_write
            and c.relname not in ('customers', 'faults', 'approval_queues')))
+union all
+select p.oid::regprocedure::text, null, true, null, null, null
+from pg_proc p
+where p.pronamespace = 'public'::regnamespace
+  and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)
+  and has_function_privilege('anon', p.oid, 'EXECUTE')
 order by 1;
 ```
 
