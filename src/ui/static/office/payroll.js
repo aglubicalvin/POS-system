@@ -23,6 +23,28 @@ const STATES = {
 };
 
 const add = (rows, column) => rows.reduce((sum, row) => sum + row[column], 0);
+
+/** Months that nothing is due for, though nothing came off a salary for them: what settled them. */
+async function settledBy(connection, people) {
+  const ids = people.filter((row) => row.state === 'nothing_due').map((row) => row.deduction_id);
+  const instalments = [];
+  // A hundred at a time, so that the address doesn't get too long.
+  for (let from = 0; from < ids.length; from += 100) {
+    instalments.push(...await connection.read('hire_purchase_payments', {
+      select: 'deduction_id,waived_amount,hire_purchase_allocations(amount,hire_purchase_receipts(payroll_line_id))',
+      where: { deduction_id: `in.(${ids.slice(from, from + 100).join(',')})` }, order: 'hp_payment_id',
+    }));
+  }
+  return new Map(ids.map((id) => {
+    const mine = instalments.filter((instalment) => instalment.deduction_id === id);
+    const money = mine.flatMap((instalment) => instalment.hire_purchase_allocations);
+    const byReport = money.filter((part) => part.hire_purchase_receipts.payroll_line_id !== null);
+    const paid = [money.length > byReport.length && 'by hand', byReport.length > 0 && 'from another month\'s deduction'].filter(Boolean).join(' and ');
+    const waived = add(mine, 'waived_amount') > 0;
+    return [id, paid ? `Paid ${paid}${waived ? ', the rest waived' : ''}` : waived ? 'Waived' : STATES.nothing_due];
+  }));
+}
+
 /** As the database compares them: "00 123" is "123". */
 const staffKey = (number) => number.replace(/\s/g, '').toUpperCase().replace(/^0+/, '');
 const isSame = (one, other) => one.trim().toUpperCase() === other.trim().toUpperCase();
@@ -31,7 +53,8 @@ export async function payrollPage(app, asked) {
   const { connection } = app;
   const isAdmin = app.person.role === 'admin';
   const thisMonth = today().slice(0, 7);
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked ?? '') ? asked : thisMonth;
+  const isChosen = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked ?? '');
+  const month = isChosen ? asked : thisMonth;
   const where = { deduction_month: `eq.${month}` };
   const [people, reports, receipts] = await Promise.all([
     connection.read('payroll_month_overview', { where, order: 'full_name,deduction_id' }),
@@ -41,11 +64,12 @@ export async function payrollPage(app, asked) {
   const all = reports.length === 0 ? [] : await connection.read('payroll_report_lines', {
     select: '*,customers(full_name)', where: { report_id: `in.(${reports.map((r) => r.report_id).join(',')})` }, order: 'staff_number,line_id',
   });
+  const settled = await settledBy(connection, people);
   const current = reports.filter((report) => !report.discarded_at);
   const lines = current.flatMap((report) => all.filter((line) => line.report_id === report.report_id)
     .map((line) => ({ ...line, file: report.file_name ?? timeText(report.imported_at) })));
   const of = (...states) => lines.filter((line) => states.includes(line.state));
-  const [review, matched, settled] = [of('review'), of('matched'), of('paid', 'set_aside')];
+  const [review, matched, done] = [of('review'), of('matched'), of('paid', 'set_aside')];
   const transfers = receipts.filter((receipt) => lines.some((line) => line.receipt_id === receipt.request_id));
 
   const chosen = input('month', { value: month, max: thisMonth, onchange: () => chosen.value && app.go(`payroll/${chosen.value}`) });
@@ -73,7 +97,7 @@ export async function payrollPage(app, asked) {
       el('h2', null, 'Matched, money not in yet'),
       isAdmin ? moneyForm(app, month, matched, receipts, buttons([aside])) : table('Matched lines', LINE, matched, ''),
     ],
-    isAdmin && importCard(app, month, people, matched),
+    isAdmin && (isChosen ? importCard(app, month, people, matched) : askMonth(app, thisMonth)),
     el('h2', null, `Due in ${monthText(month)}`),
     el('p', null, 'Received is what came off the salary for this month, also when some of it paid another month.'),
     table('Due this month', [
@@ -83,7 +107,7 @@ export async function payrollPage(app, asked) {
       { title: 'Deduction', number: true, cell: (row) => moneyLong(row.amount) },
       { title: 'Still due', number: true, cell: (row) => moneyLong(row.due) },
       { title: 'Received', number: true, cell: (row) => moneyLong(row.received_amount) },
-      { title: 'State', cell: (row) => STATES[row.state] ?? row.state },
+      { title: 'State', cell: (row) => settled.get(row.deduction_id) ?? STATES[row.state] ?? row.state },
     ], people, 'No instalment is due in this month.'),
     transfers.length > 0 && [
       el('h2', null, 'Bank transfers'),
@@ -95,13 +119,13 @@ export async function payrollPage(app, asked) {
         ...(isAdmin ? [{ title: '', cell: (row) => small('Correct', row.reference, () => correct(app, row)) }] : []),
       ], transfers, ''),
     ],
-    settled.length > 0 && [
+    done.length > 0 && [
       el('h2', null, 'Received or set aside'),
       table('Received or set aside', [
         ...LINE,
         { title: 'State', long: true, cell: (line) => (line.state === 'paid' ? 'Received' : `Set aside: ${line.note ?? line.reason}`) },
         ...(isAdmin ? [{ title: '', cell: (line) => line.state === 'set_aside' && small(count.text, line.staff_number, () => count.act(line)) }] : []),
-      ], settled, ''),
+      ], done, ''),
     ],
     reports.length > 0 && [
       el('h2', null, 'Imported reports'),
@@ -133,6 +157,12 @@ const buttons = (choices) => ({
   cell: (line) => el('div', { class: 'office-buttons' }, choices.map(({ text, act }) => small(text, line.staff_number, () => act(line)))),
 });
 
+/** On the first days of a month everybody has last month's report in hand, so no month is filled in. */
+function askMonth(app, thisMonth) {
+  const month = input('month', { max: thisMonth, onchange: () => month.value && app.go(`payroll/${month.value}`) });
+  return el('section', { class: 'office-card' }, el('h2', null, 'Import the employer\'s report'), field('Month of the report', month));
+}
+
 /** Records the bank transfer that paid these lines, or some of them. */
 function moneyForm(app, month, lines, receipts, more) {
   const ticks = new Map(lines.map((line) => [line, input('checkbox', { checked: true, 'aria-label': `${line.staff_number}: ${moneyLong(line.amount)} came in` })]));
@@ -150,7 +180,7 @@ function moneyForm(app, month, lines, receipts, more) {
     sums.textContent = [
       `${countOf(chosen().length, 'line')}, ${moneyLong(total)}.`,
       used > 0 && `Payroll lists used ${moneyLong(used)} of this transfer before.`,
-      rest > 0 && `${moneyLong(rest)} of the transfer stays for another list.`,
+      rest > 0 && `${moneyLong(rest)} of the transfer is on no payroll list yet.`,
       rest < 0 && `That is ${moneyLong(-rest)} more than is left of the transfer.`,
     ].filter(Boolean).join(' ');
   }

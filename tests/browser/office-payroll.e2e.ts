@@ -115,10 +115,8 @@ test.describe('importing a report', () => {
     return { ...given, already: false, customer: name ?? null, deduction_id: name ? `month-${given.staff_number}` : null, due: name ? 32_500 : 0, state: reason ? 'review' : 'matched', reason };
   });
 
-  /** The first call imports; the same lines again are already there. */
-  const importOnce = (office: FakeOffice) => () => (office.callsOf('admin_import_payroll_report').length === 1
-    ? { already: 0, matched: 1, matched_amount: 32_500, review: 1, report_id: 'new' }
-    : { already: 2, matched: 0, matched_amount: 0, review: 0, report_id: null });
+  /** The same request again gets the same answer. */
+  const imported = () => ({ already: 0, matched: 1, matched_amount: 32_500, review: 1, report_id: 'new' });
 
   test('asks first of which month the report is', async ({ page, till, office }) => {
     december(office);
@@ -135,7 +133,7 @@ test.describe('importing a report', () => {
   test('shows and imports the file that was chosen last', async ({ page, till, office }) => {
     december(office);
     office.functions.admin_preview_payroll_report = check;
-    office.functions.admin_import_payroll_report = importOnce(office);
+    office.functions.admin_import_payroll_report = imported;
     await open(page, till, office, 'admin', '#payroll/2026-12');
     await page.evaluate(() => {
       // The first file takes longer to read than the second.
@@ -164,7 +162,7 @@ test.describe('importing a report', () => {
   test('shows every line and every row it leaves out, and imports it once', async ({ page, till, office }) => {
     december(office);
     office.functions.admin_preview_payroll_report = check;
-    office.functions.admin_import_payroll_report = importOnce(office);
+    office.functions.admin_import_payroll_report = imported;
     office.loseAnswerOf.push('admin_import_payroll_report');
     await open(page, till, office, 'admin', '#payroll/2026-12');
     await page.locator('input[type=file]').setInputFiles(file('GHANA WATER,,\nStaff No,Name,Amount\nS-4,Yaa,325.00\nS-8,Adu,"1,040.00"\n,TOTAL,"1,365.00"\n'));
@@ -181,7 +179,7 @@ test.describe('importing a report', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Import it' }).click();
     await expect(page.getByText('It isn\'t known yet whether this was saved.')).toBeVisible();
     await page.getByRole('button', { name: 'Ask again' }).click();
-    await expect(page.getByRole('status')).toHaveText('december.csv is imported.');
+    await expect(page.getByRole('status')).toHaveText('december.csv is imported. Matches: 1 line. Needs a decision: 1 line.');
     const [first, second, ...more] = office.callsOf('admin_import_payroll_report');
     expect(more).toEqual([]);
     expect(second).toEqual(first);
@@ -194,7 +192,7 @@ test.describe('importing a report', () => {
   test('waits for the columns, and for a file without mistakes', async ({ page, till, office }) => {
     december(office);
     office.functions.admin_preview_payroll_report = check;
-    office.functions.admin_import_payroll_report = importOnce(office);
+    office.functions.admin_import_payroll_report = imported;
     await open(page, till, office, 'admin', '#payroll/2026-12');
     const send = page.getByRole('button', { name: 'Import this report' });
     await send.click();
