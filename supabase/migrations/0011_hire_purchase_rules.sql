@@ -21,7 +21,11 @@
 -- hire_purchase_allocations says which instalments it paid. Waived amounts are
 -- kept apart, so they are never counted as received. An admin records money after
 -- seeing it arrive, so that record is its confirmation, MoMo, card and bank money
--- included, as a manager's check is at the till.
+-- included, as a manager's check is at the till. Those three need their transaction number.
+--
+-- Money that never came, or was typed in wrongly, is taken back with a reversal: a row in
+-- hire_purchase_reversals next to the payment, which stays as it was written. A reversed
+-- payment counts nowhere, so whatever adds up `payments` leaves out what is in there.
 --
 -- Contracts that already exist keep their figures, with a rate and interest of 0,
 -- and what they were paid before is listed with the rest. Open payroll deductions
@@ -119,6 +123,17 @@ create table public.hire_purchase_allocations (
 );
 create index hire_purchase_allocations_installment_idx on public.hire_purchase_allocations (hp_payment_id);
 
+-- One row per payment at most, so nothing is reversed twice.
+create table public.hire_purchase_reversals (
+  payment_id  text primary key references public.hire_purchase_receipts (payment_id),
+  request_id  uuid not null unique,
+  amount      bigint not null check (amount > 0),
+  was_deposit boolean not null,
+  reason      text not null,
+  reversed_by uuid not null references public.profiles (id),
+  reversed_at timestamptz not null default now()
+);
+
 -- What older contracts were paid before. The old functions didn't note by whom.
 insert into public.hire_purchase_receipts (payment_id, contract_id, request_id, received_on, recorded_at)
 select p.payment_id, old.contract_id, gen_random_uuid(), (p.created_at at time zone 'Africa/Accra')::date, p.created_at
@@ -137,15 +152,19 @@ select p.payment_id, i.hp_payment_id, p.amount
 alter table public.hp_settings               enable row level security;
 alter table public.hire_purchase_receipts    enable row level security;
 alter table public.hire_purchase_allocations enable row level security;
+alter table public.hire_purchase_reversals   enable row level security;
 create policy hp_settings_admin_read on public.hp_settings
   for select to authenticated using (public.is_admin());
 create policy hire_purchase_receipts_admin_read on public.hire_purchase_receipts
   for select to authenticated using (public.is_admin());
 create policy hire_purchase_allocations_admin_read on public.hire_purchase_allocations
   for select to authenticated using (public.is_admin());
-grant select on public.hp_settings, public.hire_purchase_receipts, public.hire_purchase_allocations to authenticated;
-grant select, insert, update, delete
-  on public.hp_settings, public.hire_purchase_receipts, public.hire_purchase_allocations to service_role;
+create policy hire_purchase_reversals_admin_read on public.hire_purchase_reversals
+  for select to authenticated using (public.is_admin());
+grant select on public.hp_settings, public.hire_purchase_receipts, public.hire_purchase_allocations,
+  public.hire_purchase_reversals to authenticated;
+grant select, insert, update, delete on public.hp_settings, public.hire_purchase_receipts,
+  public.hire_purchase_allocations, public.hire_purchase_reversals to service_role;
 
 -- ------------------------------------------------------------------
 -- 2. The arithmetic, in one place
@@ -317,8 +336,13 @@ begin
 end;
 $$;
 
+create function public.hp_is_reversed(p_payment_id text) returns boolean
+language sql stable set search_path = '' as $$
+  select exists (select 1 from public.hire_purchase_reversals x where x.payment_id = p_payment_id);
+$$;
+
 -- How money came in. Anything but cash has a transaction number, and one number
--- counts once, as at the till.
+-- counts once, as at the till. The number of a reversed payment is free again.
 create function public.hp_check_reference(p_method text, p_reference text) returns text
 language plpgsql set search_path = '' as $$
 declare
@@ -335,6 +359,7 @@ begin
   if exists (
     select 1 from public.payments p
      where p.method = p_method and upper(trim(p.provider_ref)) = upper(v_reference) and p.status <> 'failed'
+       and not public.hp_is_reversed(p.payment_id)
   ) then
     raise exception 'transaction number % is already on another payment', v_reference;
   end if;
@@ -364,9 +389,11 @@ $$;
 
 -- The only place that changes a contract's status: paid off, two months late, or
 -- active. It writes what the figures and the calendar already say, so the log
--- names nobody. It skips a contract that someone is changing at this moment, because
--- that change ends with this too. An admin may run it; a later migration also runs
--- it for the tills, with nobody signed in.
+-- names nobody. A paid-off contract opens again when a payment on it is reversed, but
+-- not when all contracts are looked at: someone may have closed it by hand. It skips
+-- a contract that someone is changing at this moment, because that change ends with
+-- this too. An admin may run it; a later migration also runs it for the tills, with
+-- nobody signed in.
 create function public.hp_refresh_status(p_contract_id uuid default null) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -387,7 +414,7 @@ begin
                     when public.hp_late_state(o.due_date, public.shop_today()) = 'defaulted' then 'defaulted'
                     else 'active' end as new_status
       ) s
-     where c.status in ('active', 'defaulted')
+     where (c.status in ('active', 'defaulted') or (c.status = 'completed' and p_contract_id is not null))
        and c.status <> s.new_status
        and (p_contract_id is null or c.contract_id = p_contract_id)
      for update of c skip locked
@@ -537,8 +564,9 @@ begin
     values (v_payment_id, v_contract_id, p_request_id, public.shop_today(), auth.uid());
   end if;
 
-  -- The item leaves the shop with the customer. The office's figure can be behind
-  -- the shop's, so going below zero is marked for a check, not refused.
+  -- The item leaves the shop with the customer. A delivery that the shop has not sent yet
+  -- is missing from the office's figure, so going below zero is marked for a check, not
+  -- refused. The till's own figure is not changed here.
   insert into public.stock_on_hand as h (product_id, quantity, updated_at)
   values (p_product_id, -p_quantity, v_now)
   on conflict (product_id) do update set quantity = h.quantity + excluded.quantity, updated_at = excluded.updated_at
@@ -557,9 +585,44 @@ begin
 end;
 $$;
 
--- Writes down money that came in and pays instalments with it: the oldest first,
--- stopping part-way through one if need be. The caller has checked who is asking,
--- locked the contract, and made sure that this much is owed.
+-- Pays instalments with one payment: the oldest first, stopping part-way through one if
+-- need be.
+create function public.hp_allocate(p_payment_id text) returns void
+language plpgsql set search_path = '' as $$
+declare
+  v_contract_id uuid;
+  v_recorded_at timestamptz;
+  v_left        bigint;
+  v_take        bigint;
+  i             record;
+begin
+  select r.contract_id, r.recorded_at, p.amount into v_contract_id, v_recorded_at, v_left
+    from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
+   where r.payment_id = p_payment_id;
+  for i in
+    select x.hp_payment_id, x.amount - x.paid_amount - x.waived_amount as owed, x.waived_amount > 0 as is_waived
+      from public.hire_purchase_payments x
+     where x.contract_id = v_contract_id and x.status = 'pending'
+     order by x.due_date, x.installment_no
+  loop
+    exit when v_left = 0;
+    v_take := least(v_left, i.owed);
+    update public.hire_purchase_payments x
+       set paid_amount = x.paid_amount + v_take,
+           status      = case when v_take < i.owed then 'pending' when i.is_waived then 'waived' else 'paid' end,
+           paid_at     = case when v_take = i.owed then v_recorded_at end,
+           updated_at  = now()
+     where x.hp_payment_id = i.hp_payment_id;
+    insert into public.hire_purchase_allocations (payment_id, hp_payment_id, amount)
+    values (p_payment_id, i.hp_payment_id, v_take);
+    v_left := v_left - v_take;
+  end loop;
+  if v_left > 0 then raise exception 'that is % more than what is owed', public.ghs_text(v_left); end if;
+end;
+$$;
+
+-- Writes down money that came in and pays instalments with it. The caller has checked
+-- who is asking, locked the contract, and made sure that this much is owed.
 create function public.hp_receive(
   p_contract_id uuid, p_request_id uuid, p_amount bigint, p_method text, p_reference text, p_received_on date
 ) returns text
@@ -568,9 +631,6 @@ declare
   v_payment_id text := gen_random_uuid()::text;
   v_sale_id    text;
   v_balance    bigint;
-  v_left       bigint := p_amount;
-  v_take       bigint;
-  i            record;
 begin
   update public.hire_purchase_contracts c
      set remaining_balance = c.remaining_balance - p_amount, updated_at = now()
@@ -585,25 +645,7 @@ begin
   );
   insert into public.hire_purchase_receipts (payment_id, contract_id, request_id, received_on, recorded_by)
   values (v_payment_id, p_contract_id, p_request_id, p_received_on, auth.uid());
-
-  for i in
-    select p.hp_payment_id, p.amount - p.paid_amount - p.waived_amount as owed
-      from public.hire_purchase_payments p
-     where p.contract_id = p_contract_id and p.status = 'pending'
-     order by p.due_date, p.installment_no
-  loop
-    exit when v_left = 0;
-    v_take := least(v_left, i.owed);
-    update public.hire_purchase_payments p
-       set paid_amount = p.paid_amount + v_take,
-           status      = case when v_take = i.owed then 'paid' else 'pending' end,
-           paid_at     = case when v_take = i.owed then now() end,
-           updated_at  = now()
-     where p.hp_payment_id = i.hp_payment_id;
-    insert into public.hire_purchase_allocations (payment_id, hp_payment_id, amount)
-    values (v_payment_id, i.hp_payment_id, v_take);
-    v_left := v_left - v_take;
-  end loop;
+  perform public.hp_allocate(v_payment_id);
 
   perform public.office_audit('hp.payment_recorded', 'hire_purchase_contract', p_contract_id::text, jsonb_build_object(
     'payment_id', v_payment_id, 'amount', p_amount, 'method', p_method, 'reference', p_reference,
@@ -639,6 +681,7 @@ begin
    where r.request_id = p_request_id;
   if found then
     if not v_same then raise exception 'this request already recorded a different payment'; end if;
+    if public.hp_is_reversed(v_payment_id) then raise exception 'this payment was reversed since'; end if;
     return public.hp_payment_answer(v_payment_id);
   end if;
 
@@ -658,6 +701,99 @@ begin
   return public.hp_payment_answer(v_payment_id);
 end;
 $$;
+
+-- Takes back money that never came, or that was typed in wrongly. What it had paid is owed
+-- again, and the payments that still count are put on the instalments anew: a hole in the
+-- schedule would make a customer late who isn't. A deposit is not in the schedule, so it
+-- becomes instalment 0, owed from the day the contract started.
+create function public.admin_reverse_hp_payment(p_request_id uuid, p_payment_id text, p_reason text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_reason   text := trim(p_reason);
+  v          record;
+  v_contract public.hire_purchase_contracts%rowtype;
+  v_old      public.hire_purchase_reversals%rowtype;
+  v_had_paid jsonb;
+  v_other    text;
+begin
+  if not public.is_admin() then
+    raise exception 'only an admin may reverse a hire purchase payment' using errcode = '42501';
+  end if;
+  if p_request_id is null then raise exception 'this request has no ID'; end if;
+  if v_reason is null or length(v_reason) < 3 then raise exception 'say why the payment is reversed'; end if;
+  select r.contract_id, r.received_on, p.amount, p.method, p.provider, p.provider_ref,
+         p.idempotency_key = 'hp-deposit:' || r.contract_id::text as is_deposit
+    into v
+    from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
+   where r.payment_id = p_payment_id;
+  if not found then raise exception 'this is not a hire purchase payment'; end if;
+  v_contract := public.hp_lock_contract(v.contract_id);
+
+  select * into v_old from public.hire_purchase_reversals x where x.request_id = p_request_id;
+  if found then
+    if (v_old.payment_id, v_old.reason) is distinct from (p_payment_id, v_reason) then
+      raise exception 'this request already reversed another payment, or gave another reason';
+    end if;
+    return public.hp_payment_answer(p_payment_id) - 'paid';
+  end if;
+  if public.hp_is_reversed(p_payment_id) then raise exception 'this payment is already reversed'; end if;
+  -- The phone app used to record an instalment when it had come off the salary.
+  if v.method = 'payroll_deduction' or v.provider = 'payroll' then
+    raise exception 'this money came off the salary, so it can''t be reversed here';
+  end if;
+  if v_contract.status = 'cancelled' then raise exception 'this contract is cancelled'; end if;
+
+  insert into public.hire_purchase_reversals (payment_id, request_id, amount, was_deposit, reason, reversed_by)
+  values (p_payment_id, p_request_id, v.amount, v.is_deposit, v_reason, auth.uid());
+  if v.is_deposit then
+    insert into public.hire_purchase_payments (contract_id, installment_no, due_date, amount, status)
+    values (v.contract_id, 0, v_contract.start_date, v.amount, 'pending');
+  end if;
+  update public.hire_purchase_contracts c
+     set remaining_balance = c.remaining_balance + v.amount, updated_at = now()
+   where c.contract_id = v.contract_id;
+
+  select jsonb_agg(jsonb_build_object('instalment_no', i.installment_no, 'amount', a.amount) order by i.installment_no)
+    into v_had_paid
+    from public.hire_purchase_allocations a join public.hire_purchase_payments i on i.hp_payment_id = a.hp_payment_id
+   where a.payment_id = p_payment_id;
+  delete from public.hire_purchase_allocations a
+   using public.hire_purchase_receipts r
+   where r.payment_id = a.payment_id and r.contract_id = v.contract_id;
+  update public.hire_purchase_payments i
+     set paid_amount = 0, paid_at = null, updated_at = now(),
+         status = case when i.waived_amount = i.amount then 'waived' else 'pending' end
+   where i.contract_id = v.contract_id;
+  for v_other in
+    select r.payment_id
+      from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
+     where r.contract_id = v.contract_id and p.idempotency_key <> 'hp-deposit:' || v.contract_id::text
+       and not public.hp_is_reversed(r.payment_id)
+     order by r.recorded_at, r.payment_id
+  loop
+    perform public.hp_allocate(v_other);
+  end loop;
+
+  perform public.office_audit('hp.payment_reversed', 'hire_purchase_contract', v.contract_id::text, jsonb_build_object(
+    'payment_id', p_payment_id, 'amount', v.amount, 'method', v.method, 'reference', v.provider_ref,
+    'received_on', v.received_on, 'deposit', v.is_deposit, 'had_paid', v_had_paid, 'reason', v_reason,
+    'balance', v_contract.remaining_balance + v.amount));
+  perform public.hp_refresh_status(v.contract_id);
+  return public.hp_payment_answer(p_payment_id) - 'paid';
+end;
+$$;
+
+-- Nobody matches a reversed payment with the provider's statement afterwards: the payment
+-- that was entered in its place is the one to look for.
+create function public.hp_refuse_reversed() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if public.hp_is_reversed(new.payment_id) then raise exception 'this payment was reversed'; end if;
+  return new;
+end;
+$$;
+create trigger payments_refuse_reversed before update of reconciled_at on public.payments
+  for each row when (new.reconciled_at is distinct from old.reconciled_at) execute function public.hp_refuse_reversed();
 
 -- Lets the customer off what is still unpaid of one instalment. What was already
 -- paid of it stays paid.
@@ -685,7 +821,7 @@ begin
   if v_owed = 0 then raise exception 'nothing is owed on this instalment any more'; end if;
 
   update public.hire_purchase_payments i
-     set waived_amount = v_owed, waived_reason = v_reason, waived_by = auth.uid(),
+     set waived_amount = i.waived_amount + v_owed, waived_reason = v_reason, waived_by = auth.uid(),
          waived_at = now(), waive_request_id = p_request_id, status = 'waived', updated_at = now()
    where i.hp_payment_id = p_installment_id;
   update public.hire_purchase_contracts c
@@ -697,7 +833,8 @@ begin
 end;
 $$;
 
--- What one payment did, for the page that recorded it.
+-- What one payment did, for the page that recorded it. The balance and the status are
+-- those of this moment, also when a request comes a second time.
 create function public.hp_payment_answer(p_payment_id text) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object(
@@ -776,7 +913,10 @@ select
   c.interest_amount,
   due.due_date as next_due_date,
   due.owed as next_due_amount,
-  late.state as late_state
+  late.state as late_state,
+  -- The deposit above is what was agreed. Reversed, it is owed like an instalment.
+  exists (select 1 from public.hire_purchase_payments i
+           where i.contract_id = c.contract_id and i.installment_no = 0) as deposit_reversed
 from public.hire_purchase_contracts c
 left join public.customers u on u.customer_id = c.customer_id
 left join public.products p on p.product_id = c.product_id
@@ -803,15 +943,19 @@ revoke execute on function
   public.office_audit(text, text, text, jsonb, text),
   public.office_user(),
   public.hp_quote(text, bigint, bigint, integer, date),
+  public.hp_is_reversed(text),
   public.hp_check_reference(text, text),
   public.hp_lock_contract(uuid),
   public.hp_refresh_status(uuid),
   public.hp_payment_answer(text),
+  public.hp_allocate(text),
   public.hp_receive(uuid, uuid, bigint, text, text, date),
+  public.hp_refuse_reversed(),
   public.admin_set_hp_rate(integer),
   public.admin_quote_hire_purchase(text, bigint, bigint, integer, date),
   public.admin_create_hire_purchase_contract(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint),
   public.admin_record_hp_payment(uuid, uuid, bigint, text, text, date),
+  public.admin_reverse_hp_payment(uuid, text, text),
   public.admin_waive_hp_installment(uuid, uuid, text)
 from public, anon, authenticated, service_role;
 
@@ -820,6 +964,7 @@ grant execute on function
   public.admin_quote_hire_purchase(text, bigint, bigint, integer, date),
   public.admin_create_hire_purchase_contract(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint),
   public.admin_record_hp_payment(uuid, uuid, bigint, text, text, date),
+  public.admin_reverse_hp_payment(uuid, text, text),
   public.admin_waive_hp_installment(uuid, uuid, text),
   public.hp_refresh_status(uuid)
 to authenticated;

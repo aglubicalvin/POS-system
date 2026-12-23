@@ -10,8 +10,8 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 68 UNIQUE constraints, 0 sequences, 0 tables without a primary key.**
 `0010` adds one policy (21) and turns on row level security for the 14 tables that
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
-measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
-`0012` adds 3 tables, 1 view, 10 policies, 15 functions and 2 triggers;
+measured on a project). `0011` adds 4 tables, 4 policies, 23 functions and a trigger;
+`0012` adds 4 tables, 1 view, 12 policies, 17 functions and 4 triggers;
 `0013` adds 2 tables, 14 functions and 1 trigger; `0014` adds 1 table and 19 functions.
 
 ## 1. Table structures
@@ -41,7 +41,7 @@ measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
 | `pending_events` | (`device_id`,`seq`) | Buffered gap events |
 | `rejected_events` | (`device_id`,`seq`) | Permanently invalid payloads |
 
-### Admin extensions (18)
+### Admin extensions (20)
 
 | Table | Key | Purpose |
 | --- | --- | --- |
@@ -52,14 +52,16 @@ measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
 | `customer_private_details` | `customer_id` | Ghana card number, district or station; reached only through functions that log it |
 | `hire_purchase_witnesses` | `witness_id` | One per contract: name, phone, Ghana card, address, when the paper form was signed; reached the same way |
 | `shop_keys` | `key_id` | Till servers that may send records: name, a hash of the secret, when it last called; reached only through functions |
-| `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came in, status |
+| `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came off the salary for it, and whether that makes it part paid or paid |
 | `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |
 | `payroll_report_lines` | `line_id` | Staff number, name and amount as reported; matched, for review, set aside or paid |
 | `payroll_receipts` | `request_id` | Money from the employer: day, bank number, what the transfer brought in, what these lines are of it, who recorded it |
+| `payroll_transfer_corrections` | `request_id` | Each time the whole amount of a bank transfer was put right: from, to, why, by whom |
 | `hire_purchase_contracts` | `contract_id` | Product and its name when sold, rate, tax, interest, total, deposit, duration, balance, status |
 | `hire_purchase_payments` | `hp_payment_id` | Installment schedule: due, paid and waived amounts of each |
 | `hire_purchase_receipts` | `payment_id` → `payments` | Money received on a contract: which day, who recorded it, request ID, the payroll line it came from |
 | `hire_purchase_allocations` | (`payment_id`,`hp_payment_id`) | Which installments a payment paid, and how much of each |
+| `hire_purchase_reversals` | `payment_id` → `hire_purchase_receipts` | A payment or deposit that was taken back: how much, why, by whom, when |
 | `hp_settings` | one row | The monthly rate for new contracts |
 | `approval_queues` | `queue_id` | Supervisor queue for escalated faults |
 | `faults` | `fault_id` text | Sale/payment fault with lifecycle + `payment_blocked` |
@@ -109,6 +111,9 @@ erDiagram
 - Hire purchase: the rules for interest, rounding, the schedule and late payment are
   at the top of `0011_hire_purchase_rules.sql`. Only the database works them out;
   pages ask `admin_quote_hire_purchase`.
+- Money received on a contract: its confirmed `payments` without the ones in
+  `hire_purchase_reversals`. A reversed payment is never changed or deleted, so
+  whatever adds up `payments` has to leave those out.
 - Time: `TIMESTAMPTZ` (the dashboard groups by UTC date).
 - Identity: canonical tables use text ids supplied by the device (UUID strings);
   admin tables use `uuid` with `gen_random_uuid()`.
@@ -143,7 +148,7 @@ erDiagram
 | `0008_authorize_admin_policies` | retargets 15 admin policies to `authenticated` | yes |
 | `0009_phase47_faults` | faults, approval_queues, supervisor role, block triggers | yes |
 | `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, direct writes only to `customers`, `payroll_deductions`, `faults` and `approval_queues`, new tables start closed | yes (the public key stays out) |
-| `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, late status, waiving, activity log, stock; open payroll deductions of older contracts are closed; the phone app's two old functions refuse | yes, until the first contract, payment or waiver made under it |
+| `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, reversals, late status, waiving, activity log, stock; open payroll deductions of older contracts are closed; the phone app's two old functions refuse | yes, until the first contract, payment, reversal or waiver made under it |
 | `0012_payroll_deductions` | one deduction per customer per month from the instalments, the employer's report, review list, payroll money, read access for managers; the phone app no longer writes `payroll_deductions` | yes, until the first report is imported |
 | `0013_private_details` | Ghana card, district or station and witnesses in tables nobody opens directly, masked lists, every view and change logged, also changes to a customer | yes, while no private detail is saved |
 | `0014_till_sync` | the two functions of the till servers and the shop's secret; the dashboard leaves out voided sales and takes a refund's profit back | yes; the tills' records stay |

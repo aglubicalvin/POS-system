@@ -4,8 +4,11 @@
 --
 -- It refuses, and changes nothing, once a private detail or a witness has been saved:
 -- there is nowhere else to keep them. The activity log keeps its rows.
+--
+-- All of it is one statement. So whatever runs this file undoes everything or nothing, and
+-- nobody can save a detail between the check at the top and the end.
 
-do $$
+do $rollback$
 begin
   -- Whoever is saving one right now finishes first, so nothing is missed. Every change to
   -- these details starts with a lock on its customer.
@@ -15,8 +18,6 @@ begin
      or exists (select 1 from public.hire_purchase_witnesses) then
     raise exception 'private details or witnesses would be lost: nothing was undone';
   end if;
-end;
-$$;
 
 drop trigger customers_log_change on public.customers;
 drop function public.customers_log_change();
@@ -36,3 +37,5 @@ drop function public.clean_ghana_card(text);
 
 drop table public.hire_purchase_witnesses;
 drop table public.customer_private_details;
+end;
+$rollback$;
