@@ -35,6 +35,7 @@ async function settledBy(connection, people) {
     return [id, paid ? `Paid ${paid}${waived ? ', the rest waived' : ''}` : waived ? 'Waived' : null];
   }));
 }
+
 const isSame = (one, other) => one.trim().toUpperCase() === other.trim().toUpperCase();
 
 export async function payrollPage(app, asked) {
