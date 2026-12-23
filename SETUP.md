@@ -292,11 +292,14 @@ commits its own schema changes. There is no automatic retry in any outcome.
 Once per shop, on the till server PC, after migration `0014`. From then on the sales,
 payments, refunds, stock, products, staff and customers of every till reach Supabase:
 
-1. An admin makes a **shop key** in the office pages. It is shown this once.
-2. `npm run till:connect` asks for the project's address, its publishable key and the shop
-   key, and tries them. Only if Supabase accepts them does it save them in
-   `till.config.json`.
-3. Restart the till server. Its log says where the records go.
+1. `npm run till:connect` asks for the project's address and its publishable key, and tries
+   them. There is no shop key yet: press Enter there. It saves the answers in
+   `till.config.json`, but only if Supabase accepts them.
+2. Restart the till server. Now the office pages know the project.
+3. An admin opens the office pages on the server PC and makes a **shop key** under
+   Settings. It is shown this once.
+4. Run `npm run till:connect` again. Enter keeps the first two answers; give it the shop
+   key. Restart the till server once more. Its log says where the records go.
 
 What is new is sent every 20 seconds. Without internet the tills go on selling, and the
 till server tries again, at least every 5 minutes, until everything has arrived. Each

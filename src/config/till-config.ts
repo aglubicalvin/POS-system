@@ -23,8 +23,11 @@ export interface TillConfig {
   backupKeepDays: number;
   /** Receipt printers, by till name ("TILL-1") or device id. See docs/printing.md. */
   printers?: Record<string, PrinterConfig>;
-  /** Where the shop's records go: its Supabase project. Without it, nothing leaves this PC. */
-  sync?: ShopConnection;
+  /**
+   * The shop's Supabase project. Without it, or without a shop key, nothing leaves this PC.
+   * The office pages, where an admin makes the shop key, need only the address and the public key.
+   */
+  sync?: Omit<ShopConnection, 'shopKey'> & { shopKey?: string };
 }
 
 export class TillConfigError extends Error {
@@ -124,7 +127,7 @@ function readPrinters(raw: unknown): Record<string, PrinterConfig> {
 }
 
 /** All three or none. The values themselves are never part of a message: one is a secret. */
-export function readSync(raw: unknown, env: Env): ShopConnection | undefined {
+export function readSync(raw: unknown, env: Env): TillConfig['sync'] {
   if (raw !== undefined && raw !== null && (typeof raw !== 'object' || Array.isArray(raw))) {
     throw new TillConfigError('sync must be an object like { "url": "https://….supabase.co", "publicKey": "sb_publishable_…", "shopKey": "shop_…" }');
   }
@@ -134,8 +137,8 @@ export function readSync(raw: unknown, env: Env): ShopConnection | undefined {
   const publicKey = value('publicKey', 'TILL_SYNC_PUBLIC_KEY');
   const shopKey = value('shopKey', 'TILL_SYNC_SHOP_KEY');
   if (!url && !publicKey && !shopKey) return undefined;
-  if (!url || !publicKey || !shopKey) {
-    const missing = Object.entries({ url, publicKey, shopKey }).filter(([, v]) => !v).map(([name]) => `sync.${name}`);
+  if (!url || !publicKey) {
+    const missing = Object.entries({ url, publicKey }).filter(([, v]) => !v).map(([name]) => `sync.${name}`);
     throw new TillConfigError(`to send the shop's records to Supabase, till.config.json also needs ${missing.join(' and ')}`);
   }
   if (!/^https:\/\/[^/?#@]+$/.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) {
@@ -144,10 +147,10 @@ export function readSync(raw: unknown, env: Env): ShopConnection | undefined {
   if (opensEverything(publicKey)) {
     throw new TillConfigError('sync.publicKey is a secret key that opens the whole database: take it off this PC and use the publishable key');
   }
-  if (!/^shop_[0-9a-f]{64}$/.test(shopKey)) {
+  if (shopKey && !/^shop_[0-9a-f]{64}$/.test(shopKey)) {
     throw new TillConfigError('sync.shopKey is not complete: an admin can make a new one in the office pages');
   }
-  return { url, publicKey, shopKey };
+  return { url, publicKey, ...(shopKey ? { shopKey } : {}) };
 }
 
 /** The two kinds of service key: `sb_secret_…`, and a token that says service_role. */
