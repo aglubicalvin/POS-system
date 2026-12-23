@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.sql.SQLException
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -166,6 +167,19 @@ class TillSyncTest {
     }
 
     @Test
+    fun `credit is not money that came in, and more money than the sale was is marked`() {
+        push(*morning(), sale("s1", item("fan", 1, 30_000)), sale("s2", item("iron", 1, 10_000)))
+        assertEquals(listOf("refused: this payment does not say how the money came in"), push(payment("p0", "s1", "credit", 30_000)))
+        push(payment("p1", "s1", "cash", 20_000), payment("p2", "s1", "card", 10_000, "providerRef" to "SLIP-1"))
+        push(payment("p3", "s2", "mobile_money", 10_001, "status" to "pending"))
+        fun marks() = office.rows("SELECT sale_id, sync_state FROM sales ORDER BY sale_id")
+        assertEquals(listOf(listOf("s1", "synced"), listOf("s2", "synced")), marks(), "money that hasn't come in marks nothing")
+        assertEquals(listOf("applied"), push(payment("p3", "s2", "mobile_money", 10_001)))
+        assertEquals(listOf(listOf("s1", "synced"), listOf("s2", "disputed")), marks())
+        assertEquals("40001", confirmed(), "it came in, so it counts")
+    }
+
+    @Test
     fun `a number whose payment was reversed in the office can be used at a till`() {
         push(*morning(), sale("s1", item("fan", 1, 30_000)))
         office.rows(admin, "SELECT public.admin_set_hp_rate(0)")
@@ -203,6 +217,32 @@ class TillSyncTest {
         // The money is out of the drawer, so it is saved even when it is too much.
         push(refund("r3", of = "s1", item("fan", 2, 30_000)))
         assertEquals("disputed", office.value("SELECT sync_state FROM sales WHERE sale_id = 'r3'"))
+    }
+
+    @Test
+    fun `a refund takes back the tax that was in it`() {
+        push(*morning(), product("pan", 10_000, "tax_rate_bp" to 1_250, "cost_price" to 6_000), goods("pan" to 5))
+        push(sale("s1", item("pan", 2, 10_000, "discount" to 800, "taxRateBp" to 1_250, "tax" to 2_400, "lineTotal" to 21_600)))
+        assertEquals(listOf("1", "21600", "0", "7200"), dashboard())
+        // The first says how much tax was in it, the second leaves it to the sale.
+        push(refund("r1", "s1", item("pan", 1, 10_000, "discount" to 400, "tax" to 1_200, "lineTotal" to 10_800)))
+        push(refund("r2", "s1", item("pan", 1, 10_000, "discount" to 400, "tax" to null, "lineTotal" to 10_800)))
+        assertEquals(listOf("1", "21600", "21600", "0"), dashboard(), "no sale and no profit is left")
+        assertEquals(
+            List(2) { listOf("9600", "400", "1200", "10800", "synced") },
+            office.rows("SELECT subtotal, discount_total, tax_total, total, sync_state FROM sales WHERE kind = 'refund'"),
+        )
+    }
+
+    @Test
+    fun `goods that come back count in the stock, and more than were sold are marked`() {
+        push(*morning(), sale("s1", item("fan", 2, 30_000)), sale("s2", item("fan", 1, 30_000)))
+        push(refund("r1", "s1", item("fan", 1, 30_000)), refund("r2", "s1", item("fan", 2, 50)), refund("r3", "s2", item("iron", 1, 10_000)))
+        assertEquals("fan 10, iron 6", stock())
+        assertEquals(
+            listOf(listOf("r1", "synced"), listOf("r2", "disputed"), listOf("r3", "disputed")),
+            office.rows("SELECT sale_id, sync_state FROM sales WHERE kind = 'refund' ORDER BY sale_id"),
+        )
     }
 
     @Test
@@ -253,6 +293,12 @@ class TillSyncTest {
             )
             assertEquals("55P03", failure.sqlState)
         }
+        // Supabase does this to a project whose disk is full.
+        val readOnly = office.refused(
+            null, "read-only transaction", "SELECT set_config('transaction_read_only', 'on', true), public.till_push(?, ?::jsonb)",
+            key, JsonArray(listOf(sale)).toString(), role = "anon",
+        )
+        assertEquals("25006", readOnly.sqlState)
         assertEquals("0", office.value("SELECT count(*) FROM sales"))
         assertEquals(listOf("applied"), push(sale))
     }
@@ -267,6 +313,8 @@ class TillSyncTest {
         fun fan() = office.row("SELECT name, unit_price FROM products WHERE product_id = 'fan'")
         office.rows(admin, "SELECT public.admin_update_product_price('fan', 35000, 'office')")
 
+        push(product("fan", 30_000, "name" to "Fan", "updated_at" to soon()))
+        assertEquals(listOf("Fan", "35000"), fan(), "a till that doesn't say when it set the price leaves the office's alone")
         push(product("fan", 30_000, "name" to "Fan 16in", "updated_at" to soon(), "price_set_at" to NINE))
         assertEquals(listOf("Fan 16in", "35000"), fan(), "a new name on the till doesn't bring its old price back")
         push(product("fan", 32_000, "name" to "Old", "updated_at" to "2026-12-20T09:01:00Z"))
@@ -281,6 +329,36 @@ class TillSyncTest {
             listOf("refused: product code IRON is already on another product"),
             push(product("pan", 5_000, "sku" to " IRON ")),
         )
+    }
+
+    @Test
+    fun `a wrong clock on a till doesn't decide which price counts`() {
+        push(*morning())
+        /** The fan as a till sends it whose clock is [hours] ahead, with a price set [minutes] ago. */
+        fun fan(price: Long, hours: Long, minutes: Long): JsonObject {
+            val clock = Instant.now().plus(Duration.ofHours(hours))
+            val set = clock.minus(Duration.ofMinutes(minutes))
+            return JsonObject(product("fan", price, "updated_at" to set, "price_set_at" to set) + ("sentAt" to json(clock)))
+        }
+        fun price() = office.value("SELECT unit_price FROM products WHERE product_id = 'fan'")
+        office.rows(admin, "SELECT public.admin_update_product_price('fan', 35000, 'office')")
+        push(fan(31_000, hours = 1, minutes = 1))
+        assertEquals("35000", price(), "the office's price is the later one")
+        push(fan(33_000, hours = -1, minutes = 0))
+        assertEquals("33000", price(), "the till's price is the later one")
+    }
+
+    @Test
+    fun `a till is told the price that counts, whoever set it last`() {
+        push(*morning())
+        fun prices() = pull().prices()
+        assertEquals(emptyList(), prices(), "the office changed none")
+        repeat(2) { office.rows(admin, "SELECT public.admin_update_product_price('fan', ?, 'office')", 35_000L + it) }
+        assertEquals(listOf("fan 35001"), prices())
+        push(product("fan", 33_000, "updated_at" to soon(), "price_set_at" to soon()))
+        assertEquals(listOf("fan 33000"), prices(), "the till's own price came later")
+        office.rows(admin, "SELECT public.admin_update_product_price('fan', 37000, 'office')")
+        assertEquals(listOf("fan 37000"), prices())
     }
 
     // ------------------------------------------------------------------
@@ -351,7 +429,7 @@ class TillSyncTest {
         office.rows(admin, "SELECT public.office_save_private_details(?, 'GHA1234567890', 'Accra Central')", esi)
 
         val first = pull()
-        assertEquals(listOf(0, 0), listOf("stock", "prices").map { first[it]!!.jsonArray.size }, "a till starts with its own figures")
+        assertEquals(0, first["stock"]!!.jsonArray.size, "a till starts with its own stock")
         assertEquals(emptyList(), Regex("123456789|0244|Accra").findAll(first.toString()).toList(), "masked")
         assertEquals(JsonNull, pull(copyId = first.text("copyId"))["copy"], "the copy it already has isn't sent again")
 
@@ -366,7 +444,7 @@ class TillSyncTest {
             listOf("fan -1"), next["stock"]!!.jsonArray.map { it.jsonObject.run { "${text("productId")} ${text("quantityDelta")}" } },
             "the office's sale, not the till's own",
         )
-        assertEquals(listOf("35000"), next["prices"]!!.jsonArray.map { it.jsonObject.text("price") })
+        assertEquals(listOf("fan 35000"), next.prices())
         val copy = next["copy"]!!.jsonObject
         assertEquals(
             listOf("Esi Customer S-1 Accra Central LG 30000"),
@@ -375,6 +453,10 @@ class TillSyncTest {
             },
         )
         assertTrue(copy["payroll"]!!.jsonArray.isNotEmpty())
+        // That list is the shop's paper form, telephone included. Only managers and admins open it.
+        assertEquals("0244123456", copy["contracts"]!!.jsonArray.single().jsonObject.text("phone"))
+        val forEveryone = "${copy["customers"]} ${copy["private"]}"
+        assertEquals(emptyList(), Regex("123456789|0244|Accra").findAll(forEveryone).toList(), "masked")
 
         // Late contracts come up to date, although nobody in the office looked.
         office.run("UPDATE hire_purchase_payments SET due_date = due_date - 100")
@@ -420,6 +502,21 @@ class TillSyncTest {
         for (role in listOf("anon", "authenticated", "service_role")) {
             office.refused(null, "permission denied", "SELECT count(*) FROM public.shop_keys", role = role)
         }
+    }
+
+    @Test
+    fun `a shop that is connected again after a lost answer still has one key`() {
+        val request = UUID.randomUUID()
+        val (lost, shown) = List(2) { office.value(admin, "SELECT public.admin_create_shop_key(?, 'Second shop')", request)!! }
+        assertEquals("1", office.value("SELECT count(*) FROM shop_keys WHERE shop_name = 'Second shop'"))
+        office.refused(null, "this shop is not connected", "SELECT public.till_push(?, '[]')", lost, role = "anon")
+        assertEquals(emptyList(), push(key = shown))
+        // Once the shop uses its key, an old request can't change it.
+        for (shop in listOf("Second shop", "Third shop")) {
+            office.refused(admin, "this request already made a key", "SELECT public.admin_create_shop_key(?, ?)", request, shop)
+        }
+        assertEquals(emptyList(), push(key = shown))
+        assertEquals("1", office.value("SELECT count(*) FROM audit_log WHERE action = 'shop.connected' AND details->>'shop' = 'Second shop'"))
     }
 
     @Test
@@ -476,6 +573,10 @@ class TillSyncTest {
     private fun pull(since: String? = null, copyId: String? = null): JsonObject = Json.parseToJsonElement(
         office.asPublic("SELECT public.till_pull(?, ?::timestamptz, ?)::text", key, since, copyId).single().single()!!,
     ).jsonObject
+
+    /** What the copy says about prices: those the office has changed, as they are now. */
+    private fun JsonObject.prices(): List<String> =
+        this["copy"]!!.jsonObject["prices"]!!.jsonArray.map { it.jsonObject.run { "${text("productId")} ${text("price")}" } }
 
     private fun JsonObject.text(name: String): String? = this[name]?.takeIf { it != JsonNull }?.jsonPrimitive?.content
 
