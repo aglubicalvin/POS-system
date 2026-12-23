@@ -18,7 +18,8 @@ const newLook = (page: Page) =>
 
 const menu = (page: Page) => page.locator('nav.till-menu');
 const tab = (page: Page, name: string) => menu(page).getByRole('button', { name, exact: true });
-const labels = (page: Page) => menu(page).locator('.till-tab .till-tab-label:visible').allTextContents();
+/** The line at the foot says when the till last synced: it looks like a tab, but isn't one. */
+const labels = (page: Page) => menu(page).locator('.till-tab:not(.till-sync) .till-tab-label:visible').allTextContents();
 
 test('34. the menu button folds the menu to an icon strip with the top section only, and opens it again', async ({ page, till }) => {
   await newLook(page);
@@ -94,6 +95,7 @@ for (const [role, name, pin] of [
     await expect(tab(page, 'Sell')).toHaveAttribute('aria-current', 'page');
     expect(await labels(page)).toEqual([...ROLE_TABS[role]]);
     await expect(menu(page).locator('.till-menu-who')).toContainText(name);
+    await expect(menu(page).locator('.till-sync')).toHaveText('Not connected to the office');
   });
 }
 

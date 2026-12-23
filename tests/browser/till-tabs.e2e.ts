@@ -94,7 +94,7 @@ test('a manager reads the payroll deductions of each month', async ({ page, till
   await expect(rows(page, 'Due this month').filter({ hasText: 'Yaa' })).toContainText('Part paid');
   await expect(rows(page, 'Due this month').filter({ hasText: 'Kweku' })).toContainText('Needs a decision');
   await expect(content(page)).toContainText('GHS 450.00');
-  await content(page).getByLabel('Month').selectOption({ label: 'Jan 2026' });
+  await content(page).getByRole('combobox', { name: 'Month' }).selectOption({ label: 'Jan 2026' });
   await expect(rows(page, 'Due this month')).toHaveCount(2);
   await expect(rows(page, 'Due this month').filter({ hasText: 'Kweku' }).locator('td').last()).toHaveText('Paid');
   await expect(rows(page, 'Due this month').filter({ hasText: 'Yaa' }).locator('td').last()).toHaveText('Nothing due: already paid or waived');
