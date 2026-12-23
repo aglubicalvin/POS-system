@@ -62,6 +62,7 @@ drop function public.payroll_check_lines(text, jsonb);
 drop function public.payroll_refresh_deduction(uuid);
 drop function public.payroll_refresh_months(uuid[]);
 drop function public.payroll_lock();
+drop function public.payroll_booking_id(uuid, uuid);
 drop function public.staff_key(text);
 
 -- As 0011 made them.
