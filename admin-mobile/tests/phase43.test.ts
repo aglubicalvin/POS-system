@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   contractCountdown,
   installmentLine,
-  recordPayrollDeduction,
   updatePaymentReconciliation,
 } from '../src/lib/phase43';
 
@@ -39,16 +38,6 @@ describe('installmentLine', () => {
   it('keeps what was waived apart from what was paid', () => {
     expect(installmentLine({ ...row, paid_amount: 500, waived_amount: 107_000, status: 'waived' }))
       .toBe('2027-01-29 · GHS 1,075.00 · GHS 5.00 paid, GHS 1,070.00 waived');
-  });
-});
-
-describe('recordPayrollDeduction validation', () => {
-  it('rejects non-positive amounts before any network call', async () => {
-    await expect(recordPayrollDeduction({ customer_id: 'c1', sale_id: null, amount: 0, deduction_month: '2026-03', notes: null })).rejects.toThrow('Deduction must be a positive amount in pesewas.');
-  });
-
-  it('rejects a malformed deduction month before any network call', async () => {
-    await expect(recordPayrollDeduction({ customer_id: 'c1', sale_id: null, amount: 100, deduction_month: 'March 2026', notes: null })).rejects.toThrow('Choose a valid deduction month (YYYY-MM).');
   });
 });
 

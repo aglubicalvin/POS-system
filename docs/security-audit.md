@@ -9,14 +9,14 @@ not look at 14 older tables that had no row level security. Migration `0010` clo
 them; see `docs/production-readiness.md` §4, "Found later". Where the tables below say
 `anon` "reads zero rows", it is refused outright once `0010` is applied. Migration `0011`
 replaced the hire-purchase functions: `HirePurchaseRulesTest` now holds the evidence for
-"Hire-purchase integrity".
+"Hire-purchase integrity". Migration `0012` replaced the payroll form.
 
 ## Threat areas and where they are enforced
 
 | Area | Decision | Enforced by |
 | --- | --- | --- |
-| Customer data | `customers` is admin-only (RLS `for all` on `is_admin()`); the admin app has no read path for a non-admin and anon sees nothing | migration `0005` policies; `Phase43WorkflowTest > RLS hides protected rows…`, `> anonymous clients cannot reach the admin surface` |
-| Payroll amounts | `payroll_deductions` admin-only; month/status indexes; a client cannot create deductions outside the RPC path | migration `0005` policies + `0006` indexes; same RLS tests; `admin` mobile writes go through authenticated RPCs only |
+| Customer data | `customers` is written by admins only and read by managers and admins (since `0012`); the admin app has no read path for a non-admin and anon sees nothing | migration `0005` and `0012` policies; `Phase43WorkflowTest > RLS hides protected rows…`, `> anonymous clients cannot reach the admin surface` |
+| Payroll amounts | managers and admins read; nobody writes the tables directly; money counts only through `admin_mark_payroll_paid`, once per line | migration `0012`; `PayrollRulesTest` |
 | Hire-purchase integrity | contract + sale + full installment plan are written inside ONE security-definer RPC; deposit payment, deductions and schedule are consistent; paying an installment is locked (`for update`) and idempotent by idempotency key | `0006` functions; `Phase43WorkflowTest > hire purchase writes one consistent sale…`, `> paying installments reduces the balance once and never twice`, `> an installment larger than the remaining balance is refused`, `> a refused contract leaves no partial records` |
 | MoMo initiation | only the server (device-token API + provider webhook) creates/moves MoMo payments; the admin mobile app cannot confirm payments, only reconcile them | Kotlin `Routes.kt` routing; `MobileMoneyApiTest` (6 tests) |
 | MoMo webhook | HMAC signature over the exact raw body with a constant-time compare; disabled (HTTP 503) without a configured secret; replay is a no-op; forged signature, wrong amount or unknown id cannot move anything | `MobileMoneyApiTest > a signed callback confirms once and a replay is a no-op`, `> a forged signature or a wrong amount cannot change the payment`, `> the webhook stays disabled without a configured secret` |

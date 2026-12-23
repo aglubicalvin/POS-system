@@ -97,14 +97,16 @@ without a sign-in are **refused** (`0010`).
 | Table/view | Method | Who |
 | --- | --- | --- |
 | `profiles` | SELECT | own row (any authenticated); all rows (admin) |
-| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hp_settings`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
-| the six views | SELECT | admin only; `security_invoker` |
+| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
+| `customers`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hp_settings`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts` | SELECT | manager or admin (`is_manager()`) |
+| `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
+| the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers`, `payroll_deductions` | POST, PATCH | admin (the phone app's forms) |
+| `customers` | POST, PATCH | admin (the phone app's form) |
 | `faults` | POST, PATCH | supervisor; a fault sent for approval adds its `approval_queues` row |
 
 Since `0010` nothing else can be written directly, not even by an admin. Prices,
-payments, contracts and instalments change only through the functions below, which
+payments, contracts, instalments and payroll change only through the functions below, which
 check the change and keep the balances in step.
 
 Example:
@@ -124,6 +126,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | --- | --- | --- |
 | `is_admin()` | `() → boolean` | `role='admin' AND is_active` |
 | `is_supervisor()` | `() → boolean` | admin **and** `is_supervisor` |
+| `is_manager()` | `() → boolean` | manager or admin, active |
 | `admin_update_product_price` | `(text, bigint, text)` | Update price + write price audit |
 | `admin_set_product_category` | `(text, text)` | Trim, upsert category |
 | `admin_update_product_media` | `(text, text, text, text)` | description/image/thumbnail |
@@ -135,6 +138,12 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_waive_hp_installment` | `(uuid, uuid, text)` | Let the customer off what is still unpaid of one installment; needs a reason |
 | `hp_refresh_status` | `(uuid = null)` | Bring one contract's status, or everyone's, in line with the calendar |
 | `admin_create_hire_purchase_contract` (7 arguments), `admin_pay_hire_purchase_installment` | the phone app's old two | Refuse since `0011`: they know no interest |
+| `admin_preview_payroll_report` | `(text, jsonb) → jsonb` | What each line of the employer's report would be; saves nothing |
+| `admin_import_payroll_report` | `(uuid, text, text, jsonb) → jsonb` | Save a month's report: exact lines match, the rest go to the review list. Moves no money |
+| `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; needs a reason |
+| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received; refused if they don't add up to the given sum |
+| `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
+| `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
 
 ```json
@@ -144,8 +153,8 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 // mismatch → error, row unchanged
 ```
 
-The hire-purchase functions that save something take a request ID made by the page
-(`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
+Functions that make a contract, import a report or record money take a request ID made
+by the page (`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
 first answer; the same ID with other figures is refused.
 
 ```json
@@ -153,6 +162,14 @@ first answer; the same ID with other figures is refused.
 { "p_product_id": "tv", "p_quantity": 1, "p_deposit": 0, "p_months": 12, "p_start_date": "2026-12-29" }
 // 200 → { "price": 300000, "tax": 0, "interest": 90000, "total": 390000, "financed": 390000,
 //         "schedule": [{ "installment_no": 1, "due_date": "2027-01-29", "amount": 32500 }, …], … }
+```
+
+```json
+// POST /rest/v1/rpc/admin_import_payroll_report   (amounts in pesewas)
+{ "p_request_id": "…", "p_month": "2027-01", "p_file_name": "january.csv",
+  "p_lines": [{ "staff_number": "00123", "full_name": "ESI ADDO", "amount": 32500 }] }
+// 200 → { "already": 0, "matched": 1, "matched_amount": 32500, "review": 0, "report_id": "…" }
+// the same report again → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
 ```
 
 Validation summary: amounts are positive bigints; references are matched exactly;

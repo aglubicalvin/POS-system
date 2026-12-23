@@ -17,6 +17,7 @@ export interface PayrollDeduction {
   customer_id: string;
   sale_id: string | null;
   amount: number;
+  received_amount: number;
   deduction_month: string;
   status: 'pending' | 'processed' | 'paid' | 'cancelled';
   notes: string | null;
@@ -95,22 +96,10 @@ export async function saveCustomer(input: Omit<Customer, 'customer_id'>, custome
 
 export async function listPayroll(month: string): Promise<PayrollDeduction[]> {
   const { data, error } = await client().from('payroll_deductions')
-    .select('deduction_id,customer_id,sale_id,amount,deduction_month,status,notes,customers(staff_number,full_name,company)')
+    .select('deduction_id,customer_id,sale_id,amount,received_amount,deduction_month,status,notes,customers(staff_number,full_name,company)')
     .eq('deduction_month', month).order('created_at', { ascending: false }).limit(1000);
   if (error) throw new Error(`payroll report failed: ${error.message}`);
   return (data ?? []) as unknown as PayrollDeduction[];
-}
-
-export async function recordPayrollDeduction(input: Pick<PayrollDeduction, 'customer_id' | 'sale_id' | 'amount' | 'deduction_month' | 'notes'>): Promise<void> {
-  if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new Error('Deduction must be a positive amount in pesewas.');
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.deduction_month)) throw new Error('Choose a valid deduction month (YYYY-MM).');
-  const { error } = await client().from('payroll_deductions').insert({ ...input, status: 'pending' });
-  if (error) throw new Error(`deduction save failed: ${error.message}`);
-}
-
-export async function setPayrollStatus(id: string, status: PayrollDeduction['status']): Promise<void> {
-  const { error } = await client().from('payroll_deductions').update({ status, updated_at: new Date().toISOString(), ...(status === 'processed' || status === 'paid' ? { processed_at: new Date().toISOString() } : {}) }).eq('deduction_id', id);
-  if (error) throw new Error(`deduction status update failed: ${error.message}`);
 }
 
 export async function listPurchases(search = ''): Promise<Purchase[]> {

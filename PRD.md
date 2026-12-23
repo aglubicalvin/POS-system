@@ -121,11 +121,11 @@ adjustments require an approval record.
 | Cashier discount above that limit | approval | — | — | — |
 | Price override / large stock adjustment | no | yes | yes | yes |
 | Read sales/products/stock/payments/audit | on till only | on till only | yes | yes |
-| Customer, payroll, hire-purchase data | no | no | yes | yes |
+| Customer, payroll, hire-purchase data | no | read only, and notes on payroll lines | yes | yes |
 | Fault post/escalate/deny/close | no | no | **yes only** | read only |
 | Price/category/media writes | no | no | yes | yes |
 
-Enforced in the database (`is_admin()`, `is_supervisor()`, RLS policies,
+Enforced in the database (`is_admin()`, `is_manager()`, `is_supervisor()`, RLS policies,
 transition triggers), not in the UI.
 
 ## 8. Data requirements

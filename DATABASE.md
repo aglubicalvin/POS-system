@@ -2,7 +2,7 @@
 
 PostgreSQL 18 (Supabase). Canonical DDL: `server/src/main/resources/db/schema.sql`
 (recorded as migration `0000 baseline_schema`). Admin extensions live in
-`supabase/migrations/0001`–`0011`. The till uses a parallel SQLite dialect in
+`supabase/migrations/0001`–`0012`. The till uses a parallel SQLite dialect in
 `src/db/schema.ts`; the two are kept field-identical by `tests/schema.test.ts`.
 
 Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views,
@@ -10,7 +10,8 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 68 UNIQUE constraints, 0 sequences, 0 tables without a primary key.**
 `0010` adds one policy (21) and turns on row level security for the 14 tables that
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
-measured on a project). `0011` adds 3 tables, 3 policies and 19 functions.
+measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
+`0012` adds 3 tables, 1 view, 10 policies, 12 functions and 1 trigger.
 
 ## 1. Table structures
 
@@ -39,7 +40,7 @@ measured on a project). `0011` adds 3 tables, 3 policies and 19 functions.
 | `pending_events` | (`device_id`,`seq`) | Buffered gap events |
 | `rejected_events` | (`device_id`,`seq`) | Permanently invalid payloads |
 
-### Admin extensions (12)
+### Admin extensions (15)
 
 | Table | Key | Purpose |
 | --- | --- | --- |
@@ -47,10 +48,13 @@ measured on a project). `0011` adds 3 tables, 3 policies and 19 functions.
 | `product_categories` | `product_id` | One category per product |
 | `product_price_audit` | `audit_id` | Old/new price, changed_by, reason |
 | `customers` | `customer_id` uuid | Staff number, company, phone, payment preference |
-| `payroll_deductions` | `deduction_id` | Amount, month (`YYYY-MM`), status |
+| `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came in, status |
+| `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |
+| `payroll_report_lines` | `line_id` | Staff number, name and amount as reported; matched, for review, set aside or paid |
+| `payroll_receipts` | `request_id` | Money from the employer: day, bank number, total, who recorded it |
 | `hire_purchase_contracts` | `contract_id` | Product and its name when sold, rate, tax, interest, total, deposit, duration, balance, status |
 | `hire_purchase_payments` | `hp_payment_id` | Installment schedule: due, paid and waived amounts of each |
-| `hire_purchase_receipts` | `payment_id` → `payments` | Money received on a contract: which day, who recorded it, request ID |
+| `hire_purchase_receipts` | `payment_id` → `payments` | Money received on a contract: which day, who recorded it, request ID, the payroll line it came from |
 | `hire_purchase_allocations` | (`payment_id`,`hp_payment_id`) | Which installments a payment paid, and how much of each |
 | `hp_settings` | one row | The monthly rate for new contracts |
 | `approval_queues` | `queue_id` | Supervisor queue for escalated faults |
@@ -75,6 +79,11 @@ erDiagram
   profiles ||--o{ approval_queues : supervises
   customers ||--o{ sales : buys
   customers ||--o{ payroll_deductions : owes
+  payroll_deductions ||--o{ hire_purchase_payments : adds_up
+  payroll_reports ||--o{ payroll_report_lines : contains
+  payroll_deductions ||--o{ payroll_report_lines : matched_by
+  payroll_receipts ||--o{ payroll_report_lines : pays
+  payroll_report_lines ||--o{ hire_purchase_receipts : brings
   customers ||--o{ hire_purchase_contracts : signs
   hire_purchase_contracts ||--o{ hire_purchase_payments : schedules
   hire_purchase_contracts ||--o{ hire_purchase_receipts : receives
@@ -129,6 +138,7 @@ erDiagram
 | `0009_phase47_faults` | faults, approval_queues, supervisor role, block triggers | yes |
 | `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, direct writes only to `customers`, `payroll_deductions`, `faults` and `approval_queues`, new tables start closed | yes (the public key stays out) |
 | `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, late status, waiving, activity log, stock; open payroll deductions of older contracts are closed; the phone app's two old functions refuse | yes, until the first contract, payment or waiver made under it |
+| `0012_payroll_deductions` | one deduction per customer per month from the instalments, the employer's report, review list, payroll money, read access for managers; the phone app no longer writes `payroll_deductions` | yes, until the first report is imported |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in

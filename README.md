@@ -14,7 +14,7 @@ Supabase with database-enforced authorization.
 - **Mobile money** — initiation, HMAC-signed provider webhook, and idempotent
   admin reconciliation that refuses reference/amount mismatches.
 - **Customers, payroll, hire purchase** — staff-number-based customers, monthly
-  deductions, contracts with interest, installment schedules, part payments and
+  deductions matched to the employer's report, contracts with interest, installment schedules, part payments and
   late status.
 - **Catalog management** — price, category and media edits with a price audit
   trail; admin-only, enforced in SQL.
@@ -38,7 +38,7 @@ Supabase with database-enforced authorization.
 ```
 src/                till domain, SQLite, sync, UI
 server/             Kotlin/Ktor server + canonical schema.sql + tools
-supabase/migrations migrations 0001–0011 and rollbacks
+supabase/migrations migrations 0001–0012 and rollbacks
 admin-mobile/       Expo admin app
 scripts/            demo, till, contract emit, Supabase E2E
 tests/              Vitest suites
@@ -317,14 +317,14 @@ select version, name from supabase_migrations.schema_migrations order by version
 Then start the server normally with `POS_DATABASE_URL` / `POS_DATABASE_USER` /
 `POS_DATABASE_PASSWORD`.
 
-### Applying migrations 0001–0011
+### Applying migrations 0001–0012
 
-The admin surface is migrations `0001`–`0011` and is a **separate, deliberate
+The admin surface is migrations `0001`–`0012` and is a **separate, deliberate
 step**. `provisionDatabase` never applies them:
 
 ```bash
 supabase db query --linked --file supabase/migrations/0001_admin_foundation.sql
-# … in filename order through 0011
+# … in filename order through 0012
 ```
 
 Verify with `server/tools/ProbeState.java` (read-only) and

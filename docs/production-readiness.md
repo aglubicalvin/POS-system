@@ -48,6 +48,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
 | Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
 | Changed by `0011` | 33 tables, all with RLS; 24 policies (23 `TO authenticated`); 31 functions |
+| Changed by `0012` | 36 tables, all with RLS; 7 views; 34 policies (33 `TO authenticated`); 43 functions |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -126,9 +127,8 @@ Found later (2026-12-22, by reading the SQL):
   the public key, any view that skips the access rules, and any table that signed-in
   users can change when only a function should. Run it on every project after applying
   the migrations.
-- **Still open:** from the phone app an admin can add a payroll deduction, change its
-  status, or change a customer's staff number, with nothing in the activity log. The
-  payroll and customer details migrations replace those forms.
+- **Still open:** from the phone app an admin can change a customer's staff number with
+  nothing in the activity log. The customer details migration replaces that form.
 
 ### 4.1 `profiles_self_read` — precise semantics
 
@@ -214,6 +214,9 @@ item, one hire-purchase contract, an admin profile and a cashier profile).
 | `dashboard_sales_daily` | `security_invoker=true` | postgres | `authenticated`, `service_role` | sales, sale_items, products | refused | 0 rows | row returned |
 | `hire_purchase_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | hire_purchase_contracts, hire_purchase_payments, customers, products | refused | 0 rows | row returned |
 | `low_stock_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | products, stock_on_hand | refused | 0 rows | row returned |
+
+`payroll_month_overview`, added by `0012`, has the same mode and grants.
+`PayrollRulesTest` checks who can read it; it hasn't been probed over REST yet.
 
 All six are exposed through the Supabase Data API (they live in `public`), so each
 one was tested over REST rather than assumed safe. Results: **18/18 checks pass** —

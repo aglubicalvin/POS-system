@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatPeso } from '@/lib/summary';
-import { listCustomers, listPayroll, listPurchases, recordPayrollDeduction, saveCustomer, setPayrollStatus, type Customer, type PaymentChannel, type PayrollDeduction, type Purchase } from '@/lib/phase43';
+import { listCustomers, listPayroll, listPurchases, saveCustomer, type Customer, type PaymentChannel, type PayrollDeduction, type Purchase } from '@/lib/phase43';
 
 type Tab = 'customers' | 'payroll' | 'history';
 const channels: PaymentChannel[] = ['cash', 'ghana_card', 'payroll_deduction', 'momo'];
@@ -20,7 +20,6 @@ export default function CustomersScreen() {
   const [company, setCompany] = useState('');
   const [phone, setPhone] = useState('');
   const [channel, setChannel] = useState<PaymentChannel>('cash');
-  const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,21 +48,8 @@ export default function CustomersScreen() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Customer save failed'); }
     finally { setBusy(false); }
   }
-  async function addDeduction() {
-    if (!selected) { setError('Select a customer from the registry first.'); return; }
-    const parsed = Number(amount);
-    if (!Number.isFinite(parsed) || parsed <= 0) { setError('Enter a positive GHS amount.'); return; }
-    setBusy(true); setError(null);
-    try {
-      await recordPayrollDeduction({ customer_id: selected.customer_id, sale_id: null, amount: Math.round(parsed * 100), deduction_month: month, notes: null });
-      setAmount(''); setDeductions(await listPayroll(month));
-    } catch (e) { setError(e instanceof Error ? e.message : 'Deduction could not be created'); }
-    finally { setBusy(false); }
-  }
-  async function updateStatus(row: PayrollDeduction, status: PayrollDeduction['status']) {
-    try { await setPayrollStatus(row.deduction_id, status); setDeductions(await listPayroll(month)); }
-    catch (e) { Alert.alert('Update failed', e instanceof Error ? e.message : 'Could not update deduction'); }
-  }
+  const planned = deductions.filter((d) => d.status !== 'cancelled').reduce((sum, d) => sum + Number(d.amount), 0);
+  const received = deductions.reduce((sum, d) => sum + Number(d.received_amount), 0);
 
   return <ScrollView style={styles.container} contentContainerStyle={styles.content}>
     <Text style={styles.title}>Customers & Payroll</Text>
@@ -93,14 +79,10 @@ export default function CustomersScreen() {
       <View style={styles.card}>
         <Text style={styles.section}>Monthly deduction report</Text>
         <TextInput style={styles.input} value={month} onChangeText={setMonth} placeholder="YYYY-MM" maxLength={7} />
-        <Text style={styles.muted}>Create a pending deduction for the selected customer</Text>
-        <TextInput style={styles.input} placeholder="Search customer by name/staff number" value={search} onChangeText={setSearch} />
-        {customers.map((row) => <Pressable key={row.customer_id} style={[styles.pick, selected?.customer_id === row.customer_id && styles.selectedPick]} onPress={() => chooseCustomer(row)}><Text>{row.full_name} · #{row.staff_number ?? 'no staff number'}</Text></Pressable>)}
-        <TextInput style={styles.input} placeholder="Amount (GHS)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-        <Pressable style={styles.button} disabled={busy || !selected} onPress={() => void addDeduction()}><Text style={styles.buttonText}>{busy ? 'Saving…' : `Add deduction${selected ? ` for ${selected.full_name}` : ''}`}</Text></Pressable>
+        <Text style={styles.muted}>The employer's report is imported and checked in the office pages. Here you can look a month up.</Text>
       </View>
-      <Text style={styles.muted}>Report total: {formatPeso(deductions.filter((d) => d.status !== 'cancelled').reduce((sum, d) => sum + Number(d.amount), 0))}</Text>
-      {deductions.map((row) => <View key={row.deduction_id} style={styles.card}><Text style={styles.section}>{row.customers?.full_name ?? row.customer_id} · {formatPeso(Number(row.amount))}</Text><Text style={styles.muted}>Staff #: {row.customers?.staff_number ?? '—'} · {row.deduction_month} · {row.status}</Text><View style={styles.tabs}>{row.status === 'pending' ? <Pressable style={styles.button} onPress={() => void updateStatus(row, 'processed')}><Text style={styles.buttonText}>Mark processed</Text></Pressable> : null}{row.status === 'processed' ? <Pressable style={styles.button} onPress={() => void updateStatus(row, 'paid')}><Text style={styles.buttonText}>Mark paid</Text></Pressable> : null}</View></View>)}
+      <Text style={styles.muted}>Received {formatPeso(received)} of {formatPeso(planned)}</Text>
+      {deductions.map((row) => <View key={row.deduction_id} style={styles.card}><Text style={styles.section}>{row.customers?.full_name ?? row.customer_id} · {formatPeso(Number(row.amount))}</Text><Text style={styles.muted}>Staff #: {row.customers?.staff_number ?? '—'} · {row.deduction_month} · {row.status} · received {formatPeso(Number(row.received_amount))}</Text></View>)}
       {!deductions.length ? <Text style={styles.muted}>No deductions recorded for {month}.</Text> : null}
     </> : null}
 
@@ -109,7 +91,6 @@ export default function CustomersScreen() {
       {purchases.filter((p) => !selected || p.customer_id === selected.customer_id).map((p) => <View key={p.sale_id} style={styles.card}><Text style={styles.section}>{p.receipt_number} · {formatPeso(Number(p.total))}</Text><Text style={styles.muted}>{new Date(p.created_at).toLocaleString()} · {p.staff_number ?? 'No staff number'} · {p.payment_channel?.replaceAll('_', ' ') ?? 'unknown'}</Text></View>)}
       {!purchases.length ? <Text style={styles.muted}>No matching purchase history.</Text> : null}
     </> : null}
-    {busy && tab !== 'customers' ? <ActivityIndicator /> : null}
   </ScrollView>;
 }
 
