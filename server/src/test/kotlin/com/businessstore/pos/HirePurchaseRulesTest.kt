@@ -454,6 +454,34 @@ class HirePurchaseRulesTest {
     }
 
     @Test
+    fun `a payment and a reversal at one moment count in the order they got the contract`() {
+        fun withDeposit() = contract(office.product(300_000), deposit = 30_000, total = 390_000)
+        fun depositOf(contract: UUID) = office.value("SELECT payment_id FROM hire_purchase_receipts WHERE contract_id = ?", contract)!!
+
+        // The reversal is asked for first, but the payment gets through before it, so it stays on its month.
+        val paidFirst = withDeposit()
+        asksFirst({ pay(paidFirst, 30_000) }, REVERSE, UUID.randomUUID(), depositOf(paidFirst), "The drawer was short")
+        // The other way round, the deposit is owed again by the time the money comes in.
+        val reversedFirst = withDeposit()
+        val deposit = depositOf(reversedFirst)
+        asksFirst(
+            { reverse(deposit, "The drawer was short") },
+            paySql("public.shop_today()"), UUID.randomUUID(), reversedFirst, 30_000L, "cash", null,
+        )
+
+        assertEquals(
+            listOf(
+                listOf("0/30000 pending", "30000/30000 paid", "0/30000 pending"),
+                listOf("30000/30000 paid", "0/30000 pending", "0/30000 pending"),
+            ),
+            listOf(paidFirst, reversedFirst).map { instalments(it).take(3) },
+        )
+        for (id in listOf(paidFirst, reversedFirst)) {
+            assertBooksAgree(id, received = 30_000, waived = 0, balance = 360_000, reversedDeposit = 30_000)
+        }
+    }
+
+    @Test
     fun `a payment is reversed once, and a request sent twice does nothing more`() {
         val kofi = office.person("Kofi Admin", "admin")
         val id = contract(office.product(300_000), total = 390_000)
@@ -848,6 +876,24 @@ class HirePurchaseRulesTest {
     private fun assertNothingSold() {
         for (table in listOf("hire_purchase_contracts", "hire_purchase_payments", "sales", "sale_items", "payments", "stock_movements")) {
             assertEquals("0", office.value("SELECT count(*) FROM $table"), table)
+        }
+    }
+
+    /** An admin asks for [sql], [meanwhile] gets through before it, and only then it is done. */
+    private fun asksFirst(meanwhile: () -> Unit, sql: String, vararg params: Any?) {
+        office.signedIn(admin) { conn ->
+            conn.autoCommit = false
+            try {
+                conn.createStatement().use { it.execute("SELECT now()") } // its transaction starts here
+                meanwhile()
+                conn.prepareStatement(sql).use { st ->
+                    params.forEachIndexed { index, value -> st.setObject(index + 1, value) }
+                    st.execute()
+                }
+                conn.commit()
+            } finally {
+                conn.autoCommit = true
+            }
         }
     }
 
