@@ -229,8 +229,10 @@ describe('customers at a till', () => {
   });
 
   it('wrong manager PINs are counted, so nobody can guess one', async () => {
-    let last = 0;
-    for (let i = 0; i < 12; i += 1) last = (await cashier.call('POST', '/api/shop/customers/approve', kofi('0000'))).status;
-    expect(last).toBe(429);
+    const approve = (approverId: string, pin: string) => cashier.call('POST', '/api/shop/customers/approve', { approverId, pin, reason: 'x' });
+    for (let i = 0; i < 5; i += 1) await approve(shop.manager.user_id, '0000');
+    expect(await approve(shop.manager.user_id, PINS.manager), 'this manager is locked').toMatchObject({ status: 403, body: { reason: 'locked' } });
+    for (let i = 0; i < 5; i += 1) await approve(shop.admin.user_id, '0000');
+    expect((await approve(shop.admin.user_id, PINS.admin)).status, 'this till has to wait').toBe(429);
   });
 });

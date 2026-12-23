@@ -95,7 +95,7 @@ describe('waiting in the outbox', () => {
   afterEach(() => db.close());
 
   const typed = (more: Record<string, unknown> = {}) => readCustomerEntry({
-    requestId: '7d1c1c6e-0f0b-4c55-9a55-0123456789ab', fullName: 'Esi Addo', staffNumber: '00123', phone: '0244123456',
+    requestId: '7d1c1c6e-0f0b-4c55-9a55-ab12cd34ef56', fullName: 'Esi Addo', staffNumber: '00123', phone: '0244123456',
     ghanaCard: 'GHA1234567890', districtStation: 'Accra Central',
     witness: { fullName: 'Kwame Mensah', phone: '0244987654', ghanaCard: 'NGA9876543210', address: 'GA-123-4567', formSignedOn: '2026-12-20' }, ...more,
   });
