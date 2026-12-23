@@ -176,6 +176,27 @@
   color: var(--ink);
 }
 
+/* When the shop's records last reached the office. It stands out when that is long ago. */
+.till-sync {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+p.till-sync {
+  cursor: default;
+}
+
+p.till-sync:hover {
+  background: transparent;
+}
+
+.till-sync.is-late:not(.is-current) {
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
+  font-weight: 700;
+}
+
 .till-menu-address {
   margin: 6px 12px 0;
   font-size: 12px;

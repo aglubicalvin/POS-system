@@ -40,6 +40,9 @@ Counts change with every pull request, so they are in its description, not here.
 - `contract/shop-records.json` is a whole day as the till sends it, made by
   `npm run contract:emit-shop`. `TillSyncTest` puts it through the real `till_push` and
   compares the books.
+- The office's data on the till: who gets which list, a manager's PIN for customer details,
+  what waits in the queue and that nobody can read it there (`tests/shop-desk.test.ts`,
+  `tests/customer-details.test.ts`), and in a real browser `till-tabs.e2e.ts`.
 - Office pages: signing in, idle sign-out and lost answers (`tests/office-connection.test.ts`),
   what the till server gives out (`tests/office-page.test.ts`), and what the reader of the
   employer's file makes of real-looking spreadsheets (`tests/payroll-report.test.ts`). In a

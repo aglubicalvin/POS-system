@@ -1,8 +1,10 @@
 import { dayText, el, monthText, timeText, today } from '../shared/dom.js';
 import { moneyLong, parseGhs, toGhsText } from '../shared/money.js';
 import {
-  ask, countOf, customerText, facts, field, formDialog, input, moneyInput, picker, readMoney, readReason, saveForm, table,
-} from './parts.js';
+  ask, countOf, customerText, field, formDialog, input, moneyInput, picker, readMoney, readReason, saveForm, table,
+} from '../shared/parts.js';
+import { payrollSums, payrollTable } from '../shared/payroll-list.js';
+import { staffKey } from '../shared/staff-number.js';
 import { importCard } from './payroll-import.js';
 
 /**
@@ -11,20 +13,7 @@ import { importCard } from './payroll-import.js';
  * admin records the bank transfer that brought it.
  */
 
-/** What `state` in payroll_month_overview means. */
-const STATES = {
-  expected: 'Waiting for the report',
-  missing: 'Not in the report',
-  review: 'Needs a decision',
-  matched: 'Matched, money not in yet',
-  part_paid: 'Part paid',
-  paid: 'Paid',
-  nothing_due: 'Nothing due',
-};
-
 const add = (rows, column) => rows.reduce((sum, row) => sum + row[column], 0);
-/** As the database compares them: "00 123" is "123". */
-const staffKey = (number) => number.replace(/\s/g, '').toUpperCase().replace(/^0+/, '');
 const isSame = (one, other) => one.trim().toUpperCase() === other.trim().toUpperCase();
 
 export async function payrollPage(app, asked) {
@@ -55,9 +44,7 @@ export async function payrollPage(app, asked) {
 
   return [
     el('div', { class: 'office-head' }, el('h1', null, 'Payroll deductions'), field('Month', chosen)),
-    facts([
-      ['Received', el('strong', null, moneyLong(add(people, 'received_amount')))],
-      ['Still due', el('strong', null, moneyLong(add(people, 'due')))],
+    payrollSums(people, [
       ['Matched, money not in yet', moneyLong(add(matched, 'amount'))],
       ['Lines that need a decision', review.length],
     ]),
@@ -75,16 +62,7 @@ export async function payrollPage(app, asked) {
     ],
     isAdmin && importCard(app, month, people, matched),
     el('h2', null, `Due in ${monthText(month)}`),
-    el('p', null, 'Received is what came off the salary for this month, also when some of it paid another month.'),
-    table('Due this month', [
-      { title: 'Staff no.', cell: (row) => row.staff_number },
-      { title: 'Name', cell: (row) => el('a', { href: `#customer/${row.customer_id}` }, row.full_name) },
-      { title: 'Company', cell: (row) => row.company },
-      { title: 'Deduction', number: true, cell: (row) => moneyLong(row.amount) },
-      { title: 'Still due', number: true, cell: (row) => moneyLong(row.due) },
-      { title: 'Received', number: true, cell: (row) => moneyLong(row.received_amount) },
-      { title: 'State', cell: (row) => STATES[row.state] ?? row.state },
-    ], people, 'No instalment is due in this month.'),
+    payrollTable(people, (row) => el('a', { href: `#customer/${row.customer_id}` }, row.full_name)),
     transfers.length > 0 && [
       el('h2', null, 'Bank transfers'),
       table('Bank transfers', [

@@ -2,7 +2,7 @@
  * Writes `contract/shop-records.json`: a day in the shop as the till server sends it to
  * Supabase, and what the till's own books say at the end of it.
  *
- * The real till code sells, refunds and voids, and the real `ShopSync` sends. The server
+ * The real till code sells, refunds, voids and takes in a customer, and the real `ShopSync` sends. The server
  * test `TillSyncTest` puts these records through `till_push` (migration 0014) on a real
  * PostgreSQL and compares the books. So a field that one side renames fails a test.
  *
@@ -14,10 +14,13 @@ import { fileURLToPath } from 'node:url';
 import { all } from '../src/db/db.ts';
 import { createApproval } from '../src/domain/approvals.ts';
 import { checkout } from '../src/domain/checkout.ts';
+import { queueCustomerEntry, readCustomerEntry } from '../src/domain/customer-details.ts';
 import { registerDevice } from '../src/domain/devices.ts';
+import { newUuid } from '../src/domain/ids.ts';
 import { disburseStock, receiveGoods } from '../src/domain/inventory.ts';
 import { confirmPayment, createPayment, failPayment, type PaymentMethod } from '../src/domain/payments.ts';
 import { refundSale, voidSale } from '../src/domain/sales.ts';
+import { Sealer } from '../src/domain/sealed-payload.ts';
 import { closeShift, openShift } from '../src/domain/shifts.ts';
 import { createUser } from '../src/domain/users.ts';
 import type { SyncEvent } from '../src/sync/client.ts';
@@ -85,6 +88,13 @@ settle(mistake.payments);
 voidSale(db, { deviceId: second.deviceId, saleId: mistake.sale.sale_id, userId: manager.user_id, reason: 'wrong customer' });
 disburseStock(db, { deviceId: first.deviceId, productId: milo.product_id, quantity: 4, userId: manager.user_id, reason: 'dented' });
 closeShift(db, { shiftId: shifts[0]!.shift_id, userId: first.cashier.user_id, cashCount: 12_345, approverId: manager.user_id });
+// Somebody new who wants to buy on hire purchase, typed in by a cashier. Everything is made up.
+const sealer = new Sealer('shop_only-for-tests');
+const person = readCustomerEntry({
+  requestId: newUuid(), fullName: 'Efua Sarpong', staffNumber: '00888', company: 'GES', phone: '0200000001', ghanaCard: 'gha 000000001 2',
+  districtStation: 'Kumasi', witness: { fullName: 'Kojo Baah', phone: '0200000002', ghanaCard: '', address: 'AK-000-0000', formSignedOn: '2026-12-21' },
+});
+queueCustomerEntry(db, sealer, { entry: person, deviceId: second.deviceId, enteredBy: second.cashier.user_id, approvedBy: manager.user_id });
 
 const records: SyncEvent[] = [];
 const till = new ShopSync(db, {
@@ -93,7 +103,7 @@ const till = new ShopSync(db, {
     return { at: new Date().toISOString(), results: events.map(({ eventId }) => ({ eventId, status: 'applied' as const })) };
   },
   pull: async () => ({ at: new Date().toISOString(), stock: [], prices: [], copyId: '', copy: null }),
-}, { deviceId: first.deviceId });
+}, { deviceId: first.deviceId, sealer });
 await till.syncNow();
 if (till.status().toSend !== 0) throw new Error(`not everything was sent: ${JSON.stringify(till.status())}`);
 
@@ -102,6 +112,10 @@ const books = {
   items: all(db, 'SELECT s.kind, SUM(i.quantity) AS quantity, SUM(i.tax) AS tax, SUM(i.line_total) AS total FROM sale_items i JOIN sales s USING (sale_id) GROUP BY s.kind ORDER BY s.kind'),
   payments: all(db, 'SELECT method, status, COUNT(*) AS n, SUM(amount) AS amount FROM payments GROUP BY method, status ORDER BY method, status'),
   stock: all(db, 'SELECT product_id, quantity FROM stock_on_hand ORDER BY product_id'),
+  people: [{
+    name: person.fullName, staffNumber: person.staffNumber, ghanaCard: person.ghanaCard, station: person.districtStation,
+    witness: person.witness!.fullName, address: person.witness!.address, signed: person.witness!.formSignedOn, checkedBy: manager.user_id,
+  }],
 };
 const out = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'contract/shop-records.json');
 mkdirSync(dirname(out), { recursive: true });

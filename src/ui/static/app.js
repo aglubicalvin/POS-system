@@ -60,7 +60,7 @@ const escapeHtml = (text) =>
 /** This PC's till credential, given once when an admin paired it. */
 const DEVICE_KEY = 'till-device';
 
-async function api(path, options = {}) {
+export async function api(path, options = {}) {
   const headers = { 'content-type': 'application/json' };
   if (state.token) headers.authorization = `Bearer ${state.token}`;
   const device = localStorage.getItem(DEVICE_KEY);
@@ -685,14 +685,16 @@ const managerOptions = () =>
     .join('');
 
 let approvalHandler = (approval) => checkout(approval);
+const priceReason = () => [...state.cart.values()].map((l) => l.overrideReason).find(Boolean) ?? '';
 
-function askApproval(message, handler = (approval) => checkout(approval)) {
+/** Asks for a manager's PIN. The handler gets who approved, the PIN and the reason. */
+export function askApproval(message, handler = (approval) => checkout(approval), reason = priceReason()) {
   approvalHandler = handler;
   $('approval-user').innerHTML = managerOptions();
   $('approval-message').textContent = message;
   $('approval-error').textContent = '';
   $('approval-pin').value = '';
-  $('approval-reason').value = [...state.cart.values()].map((l) => l.overrideReason).find(Boolean) ?? '';
+  $('approval-reason').value = reason;
   $('approval-dialog').showModal();
 }
 

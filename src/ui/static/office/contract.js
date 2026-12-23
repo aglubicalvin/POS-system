@@ -1,6 +1,6 @@
 import { dayText, el, timeText, today } from '../shared/dom.js';
 import { moneyLong } from '../shared/money.js';
-import { ask, badge, facts, field, formDialog, howItCame, input, methodText, moneyInput, readMoney, readReason, saveForm, table } from './parts.js';
+import { ask, badge, facts, field, formDialog, howItCame, input, methodText, moneyInput, readMoney, readReason, saveForm, table } from '../shared/parts.js';
 import { privateDetails } from './private-details.js';
 import { percent } from './rate.js';
 

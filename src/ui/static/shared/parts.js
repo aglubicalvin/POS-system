@@ -1,9 +1,9 @@
-import { el } from '../shared/dom.js';
-import { parseGhs } from '../shared/money.js';
+import { el } from './dom.js';
+import { parseGhs } from './money.js';
 import { createRequest } from './request.js';
 
 /**
- * What the office pages are made of: tables, fields, a question before something that
+ * What the office pages, and the till's pages with the office's data, are made of: tables, fields, a question before something that
  * can't be undone, and a form that saves once.
  */
 

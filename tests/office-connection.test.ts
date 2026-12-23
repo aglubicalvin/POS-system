@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createConnection, IDLE_MS } from '../src/ui/static/office/connection.js';
 import { parsePercent, percent } from '../src/ui/static/office/rate.js';
-import { createRequest } from '../src/ui/static/office/request.js';
+import { createRequest } from '../src/ui/static/shared/request.js';
 import { moneyLong, parseGhs } from '../src/ui/static/shared/money.js';
 
 /**

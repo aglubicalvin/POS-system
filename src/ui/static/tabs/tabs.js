@@ -1,0 +1,50 @@
+import { el, fill } from '../shared/dom.js';
+import { customersPage } from './customers.js';
+import { contractsPage, payrollPage } from './office-lists.js';
+import { syncPage } from './sync.js';
+
+/**
+ * The till's pages with the office's data. The lists are a copy that the till server fetched;
+ * they can only be read here. The server decides who may open which page.
+ */
+const PAGES = {
+  customers: { title: 'Customers', show: customersPage },
+  hire: { title: 'Hire purchase', show: contractsPage },
+  payroll: { title: 'Payroll deductions', show: payrollPage },
+  sync: { title: 'Sync with the office', show: syncPage },
+};
+
+/**
+ * Shows a page in `holder`.
+ * @param {{ user: { role: string }, isOpen: () => boolean, showSync: (status: object) => void }} till
+ *   `isOpen` is false once somebody opened another page or logged out: nothing more is shown then.
+ */
+export async function openTab(name, holder, { user, isOpen, showSync }) {
+  const page = PAGES[name];
+  const app = {
+    user,
+    showSync,
+    show(...nodes) {
+      if (!isOpen()) return;
+      // What was pressed is gone now: whoever uses the keyboard goes on at the top.
+      const wasInside = holder.contains(document.activeElement);
+      fill(holder, nodes);
+      const heading = holder.querySelector('h1');
+      heading?.setAttribute('tabindex', '-1');
+      if (wasInside) heading?.focus();
+    },
+    /** What the server says now. */
+    async reload(note = '') {
+      try {
+        const nodes = await page.show(app);
+        app.show(nodes, note && el('p', { role: 'status' }, note));
+      } catch (error) {
+        app.show(el('h1', null, page.title), error.status === 409
+          ? el('p', { class: 'till-notice' }, error.message)
+          : [el('p', { role: 'alert' }, error.message), el('button', { type: 'button', onclick: () => app.reload() }, 'Try again')]);
+      }
+    },
+  };
+  app.show(el('h1', null, page.title), el('p', { class: 'till-muted' }, 'Loading…'));
+  await app.reload();
+}

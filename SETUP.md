@@ -313,11 +313,16 @@ What is new is sent every 20 seconds. Without internet the tills go on selling, 
 till server tries again, at least every 5 minutes, until everything has arrived. Each
 record has an ID, so one that is sent twice is saved once.
 
+The foot of the till's menu says when it last synced (new look). Managers press it to see what
+the office hasn't got yet, and why.
+
 - A secret (`sb_secret_…`) or `service_role` key never belongs on a till PC. The till
   refuses to start with one.
 - The shop key can send records and fetch what managers see on the till, nothing else.
   `till.config.json` holds it, so keep that file for administrators and the till's service.
 - If the PC is stolen or sold, an admin cancels its key. It stops working at once.
+- Before you change the shop key, look that nothing waits to be sent. Customer details typed
+  at a till wait locked with that key: with another one they have to be typed in again.
 - To stop sending, take `sync` out of `till.config.json` and restart the till server.
 
 ### The office pages

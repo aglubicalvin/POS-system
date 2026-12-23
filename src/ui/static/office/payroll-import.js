@@ -1,6 +1,6 @@
 import { el, fill, monthText } from '../shared/dom.js';
 import { moneyLong } from '../shared/money.js';
-import { ask, countOf, field, input, saveForm, table } from './parts.js';
+import { ask, countOf, field, input, saveForm, table } from '../shared/parts.js';
 import { guessColumns, readReport, reportLines } from './payroll-report.js';
 
 const split = (matched, review, amount) => `Matches: ${countOf(matched, 'line')}${amount === undefined ? '' : `, ${moneyLong(amount)}`}. Needs a decision: ${countOf(review, 'line')}.`;

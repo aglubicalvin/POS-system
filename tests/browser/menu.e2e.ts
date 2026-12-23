@@ -67,7 +67,7 @@ test('35. sections fold with their chevron, "Show N more" reveals the rest, and 
 });
 
 const ROLE_TABS = {
-  cashier: ['Sell', 'Find sale & refunds', 'Customers', 'Hire purchase', 'Sales history', 'Cash-up & Z-reports', 'Unconfirmed MoMo'],
+  cashier: ['Sell', 'Find sale & refunds', 'Customers', 'Sales history', 'Cash-up & Z-reports', 'Unconfirmed MoMo'],
   manager: [
     'Sell', 'Find sale & refunds', 'Customers', 'Hire purchase', 'Payroll deductions',
     'Products', 'Goods received', 'Suppliers',
@@ -170,15 +170,15 @@ test('38. keyboard only: fold the menu, unfold it, and open a tab with Enter', a
   await expect(page.locator('.brand-bar .brand-menu-button')).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Space');
   await expect(page.locator('.brand-bar .brand-menu-button')).toHaveAttribute('aria-expanded', 'true');
-  // Tab forward until the Hire purchase tab has focus, then open it.
+  // Tab forward until the Customers tab has focus, then open it.
   for (let i = 0; i < 30; i += 1) {
     await page.keyboard.press('Tab');
     const focused = await page.evaluate(() => (globalThis as any).document.activeElement?.textContent?.trim());
-    if (focused === 'Hire purchase') break;
+    if (focused === 'Customers') break;
   }
   await page.keyboard.press('Enter');
-  await expect(page.locator('.till-page h1')).toHaveText('Hire purchase');
-  await expect(tab(page, 'Hire purchase')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.till-page h1')).toHaveText('Customers');
+  await expect(tab(page, 'Customers')).toHaveAttribute('aria-current', 'page');
   // Every menu tab is at least 44px tall.
   for (const box of await menu(page).locator('.till-tab:visible').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) {
     expect(box).toBeGreaterThanOrEqual(44);

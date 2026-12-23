@@ -1,4 +1,4 @@
-import { newId } from '../shared/ids.js';
+import { newId } from './ids.js';
 
 /**
  * A button that saves something: pressed twice, it saves once.
