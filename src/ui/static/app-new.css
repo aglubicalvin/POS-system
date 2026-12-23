@@ -692,6 +692,9 @@
 [data-ui='new'] #pair-view input,
 [data-ui='new'] #pair-view select {
   box-sizing: border-box;
+  /* Never wider than what they are in, however long the text of a drop-down is. */
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--ui-tap);
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-border-strong);
@@ -703,6 +706,8 @@
 }
 
 [data-ui='new'] dialog input[type='file'] {
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--ui-tap);
   font: inherit;
 }
@@ -898,6 +903,7 @@
 /* ---- Sales report */
 [data-ui='new'] #report-dialog > label {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: var(--ui-space-2);
   margin: 0 var(--ui-space-3) var(--ui-space-2) 0;
