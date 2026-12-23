@@ -1071,8 +1071,8 @@ class CleanReplayMigrationTest {
                 it.execute(
                     """
                     WITH report AS (
-                      INSERT INTO payroll_reports (request_id, deduction_month, imported_by)
-                      VALUES (gen_random_uuid(), '2026-12', '$admin') RETURNING report_id
+                      INSERT INTO payroll_reports (request_id, request_hash, answer, deduction_month, imported_by)
+                      VALUES (gen_random_uuid(), 'x', '{}', '2026-12', '$admin') RETURNING report_id
                     ), line AS (
                       INSERT INTO payroll_report_lines (report_id, staff_number, amount, state)
                       SELECT report_id, 'S-1', 100, 'review' FROM report RETURNING line_id

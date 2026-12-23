@@ -999,6 +999,7 @@ class PayrollRulesTest {
         correct(32_500, 32_600)
         reverse(byHand(contract, 1))
         takeBack(line("S-1", 32_500), "Wrong month")
+        byHand(contract, 2)
         val cashier = office.person("Kwame Cashier", "cashier")
         val left = office.person("Former Manager", "manager", active = false)
         for (table in listOf(

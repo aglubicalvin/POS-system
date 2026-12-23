@@ -32,6 +32,7 @@ function december(office: FakeOffice) {
       line('S-9', 'second', { state: 'review', reason: 'no customer has this staff number', customer_id: null, deduction_id: null, customers: null }),
       line('S-4', 'wrong', { state: 'set_aside' }),
     ],
+    payroll_take_backs: [],
     payroll_receipts: [{ request_id: 'receipt-1', received_on: '2026-12-30', reference: 'BT-1', total: 32_500, transfer_total: 100_000, recorded_at: '2026-12-30T11:00:00Z' }],
     customers: [
       { customer_id: 'customer-S-2', full_name: 'Kofi Boateng', staff_number: 'S-2', company: 'Ghana Water', phone: '0240000000', is_active: true },
