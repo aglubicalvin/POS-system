@@ -23,7 +23,7 @@ memory for the shift; the device token is stored by the device layer.
 
 **Office pages.** `office.js` shows one page at a time, by the address after `#`; every page
 is a module that reads what it shows and returns elements. `connection.js` is the only one
-that talks to Supabase: signing in, reading views, calling functions. The till server gives
+that talks to Supabase: signing in, reading views, calling functions, saving a customer. The till server gives
 out the files, the project's address and its public key (`/office/connection.json`), and a
 Content-Security-Policy that lets the page talk to that project and nowhere else. The shop
 key never gets there. Text is always put on the page as text (`shared/dom.js`).
@@ -68,7 +68,7 @@ rows. Views are `security_invoker` so they inherit exactly those policies.
 `SECURITY DEFINER` with `search_path = ""`, checks `is_admin()`, updates the row
 and writes `product_price_audit` in the same transaction.
 
-**Office write (contracts, payments, waiving).** The page sends what was typed, never a
+**Office write (contracts, payments, waiving, payroll).** The page sends what was typed, never a
 total that the database doesn't check, with an ID made for that request. The function does
 the same request only once, so pressing twice, or asking again after a lost answer, changes
 nothing. While it isn't known whether something was saved, the form stays as it was sent.

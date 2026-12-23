@@ -41,9 +41,11 @@ Counts change with every pull request, so they are in its description, not here.
   `npm run contract:emit-shop`. `TillSyncTest` puts it through the real `till_push` and
   compares the books.
 - Office pages: signing in, idle sign-out and lost answers (`tests/office-connection.test.ts`),
-  what the till server gives out (`tests/office-page.test.ts`). In a real browser, with a
-  stand-in for Supabase that refuses calls the migrations don't know:
-  `tests/browser/office.e2e.ts`, at 1280 and 360 pixels.
+  what the till server gives out (`tests/office-page.test.ts`), and what the reader of the
+  employer's file makes of real-looking spreadsheets (`tests/payroll-report.test.ts`). In a
+  real browser, at 1280 and 360 pixels, with a stand-in for Supabase that refuses calls the
+  migrations don't know: `office.e2e.ts`, `office-payroll.e2e.ts` and `office-customers.e2e.ts`
+  in `tests/browser`.
 - `admin-mobile`: summary formatting, product management, auth gate
   (pure modules; screens are not rendered in tests).
 

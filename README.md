@@ -211,8 +211,22 @@ npm run till:restore
 **In the office** (managers and admins, needs internet): open `http://127.0.0.1:8787/office`
 on the server PC and sign in with the e-mail and password of the phone app. Hire purchase:
 the list in the paper form's columns, new contracts, payments, waiving, the customer's and
-witness's private details; for admins also the interest rate and the shop keys. The sign-in
-belongs to that browser tab and ends after 15 minutes without use. Setup: `SETUP.md` §7.
+witness's private details; for admins also the interest rate and the shop keys. Customers:
+find, add and change them. The sign-in belongs to that browser tab and ends after 15 minutes
+without use. Setup: `SETUP.md` §7.
+
+**Payroll deductions**, once a month, in the same office pages:
+
+1. Save the employer's report as CSV (Excel: *File*, *Save as*, type CSV) and choose it under
+   the right month. The page shows what each line would be, who is missing, and which rows of
+   the file it leaves out. Nothing is saved before **Import this report**.
+2. Decide the lines that don't match: **Count it** for a customer, or **Set aside**, each with
+   a reason. A manager can add a note; only an admin decides.
+3. Once the employer's transfer is in the bank, tick the lines it paid and record it with its
+   transaction number and whole amount. Only then does it count as money received.
+
+The same report again changes nothing. A wrong file can be discarded as long as none of its
+money is recorded.
 
 ## Running in development and production
 

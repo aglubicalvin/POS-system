@@ -314,8 +314,8 @@ record has an ID, so one that is sent twice is saved once.
 
 ### The office pages
 
-`/office` on the till server, for managers and admins: hire purchase, private details, the
-interest rate and the shop keys. They work as soon as `till.config.json` knows the project
+`/office` on the till server, for managers and admins: hire purchase, payroll deductions,
+customers and their private details, the interest rate and the shop keys. They work as soon as `till.config.json` knows the project
 (step 1 above), and they need internet.
 
 - **Who gets in:** an account under Authentication → Users in Supabase, with a row in
