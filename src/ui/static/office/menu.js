@@ -4,6 +4,8 @@ import { el } from '../shared/dom.js';
 /** The office's tabs, in order. The database refuses what a role may not do; the menu only leaves it out. */
 const TABS = [
   { hash: 'contracts', label: 'Hire purchase', short: 'Hire', icon: 'hire', also: ['contract', 'new'] },
+  { hash: 'payroll', label: 'Payroll deductions', short: 'Payroll', icon: 'payroll' },
+  { hash: 'customers', label: 'Customers', short: 'Customers', icon: 'customers', also: ['customer'] },
   { hash: 'settings', label: 'Settings', short: 'Settings', icon: 'settings', admin: true },
 ];
 

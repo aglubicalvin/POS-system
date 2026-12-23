@@ -1,6 +1,6 @@
 import { dayText, el } from '../shared/dom.js';
 import { moneyLong } from '../shared/money.js';
-import { badge, field, input, table } from './parts.js';
+import { badge, countOf, field, input, matches, table } from './parts.js';
 
 const LATE = ['defaulted', 'warning'];
 /** What needs attention comes first. */
@@ -44,12 +44,9 @@ export async function contractsPage({ connection, person }) {
   const state = el('select', null, SHOWN.map(([value, text]) => el('option', { value }, text)));
   const holder = el('div');
   const show = () => {
-    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
     const wanted = SHOWN.find(([value]) => value === state.value)[2];
-    const rows = contracts.filter((c) => {
-      const text = [c.full_name, c.staff_number, c.phone, c.product_name, c.brand, c.district_station].join(' ').toLowerCase();
-      return wanted(c) && words.every((word) => text.includes(word));
-    });
+    const rows = contracts.filter((c) => wanted(c)
+      && matches(search.value, [c.full_name, c.staff_number, c.phone, c.product_name, c.brand, c.district_station]));
     holder.replaceChildren(table('Hire purchase contracts', COLUMNS, rows, contracts.length ? 'No contract matches.' : 'No contracts yet.'));
   };
   search.addEventListener('input', show);
@@ -61,7 +58,7 @@ export async function contractsPage({ connection, person }) {
   return [
     el('div', { class: 'office-head' }, el('h1', null, 'Hire purchase'),
       person.role === 'admin' && el('a', { class: 'office-button', href: '#new' }, 'New contract')),
-    el('p', null, `${contracts.length} contracts, ${moneyLong(owed)} still owed. ${late('warning')} with a warning, ${late('defaulted')} defaulted.`),
+    el('p', null, `${countOf(contracts.length, 'contract')}, ${moneyLong(owed)} still owed. ${late('warning')} with a warning, ${late('defaulted')} defaulted.`),
     el('div', { class: 'office-fields' }, field('Search', search), field('Show', state)),
     holder,
   ];

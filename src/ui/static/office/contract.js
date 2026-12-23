@@ -1,6 +1,6 @@
 import { dayText, el, timeText, today } from '../shared/dom.js';
 import { moneyLong } from '../shared/money.js';
-import { ask, badge, facts, field, howItCame, input, methodText, moneyInput, openDialog, readMoney, saveForm, table } from './parts.js';
+import { ask, badge, facts, field, formDialog, howItCame, input, methodText, moneyInput, readMoney, readReason, saveForm, table } from './parts.js';
 import { privateDetails } from './private-details.js';
 import { percent } from './rate.js';
 
@@ -114,25 +114,15 @@ function paymentForm(app, contract) {
 
 function openWaive(app, contract, instalment) {
   const reason = input('text', { maxlength: 200 });
-  let saved = false;
-  const dialog = openDialog(`Waive instalment ${instalment.installment_no}?`,
-    el('p', null, `${contract.full_name} won't have to pay ${moneyLong(owedOn(instalment))}. It is never counted as money received, and it can't be undone here.`),
-    saveForm({
-      button: 'Waive it',
-      fields: field('Why', reason, 'The activity log keeps this.'),
-      read() {
-        if (reason.value.trim().length < 3) throw new Error('Say why the instalment is waived.');
-        return reason.value.trim();
-      },
-      save: (id, why) => app.connection.call('admin_waive_hp_installment', {
-        p_request_id: id, p_installment_id: instalment.hp_payment_id, p_reason: why,
-      }),
-      saved() {
-        saved = true;
-        dialog.close();
-      },
+  formDialog(app, {
+    title: `Waive instalment ${instalment.installment_no}?`,
+    lines: [`${contract.full_name} won't have to pay ${moneyLong(owedOn(instalment))}. It is never counted as money received, and it can't be undone here.`],
+    button: 'Waive it',
+    fields: field('Why', reason, 'The activity log keeps this.'),
+    read: () => readReason(reason, 'Say why the instalment is waived.'),
+    save: (id, why) => app.connection.call('admin_waive_hp_installment', {
+      p_request_id: id, p_installment_id: instalment.hp_payment_id, p_reason: why,
     }),
-    el('button', { type: 'button', onclick: () => dialog.close() }, 'Go back'));
-  // Whatever happened, the page shows what the database says now.
-  dialog.addEventListener('close', () => app.reload(saved ? `Instalment ${instalment.installment_no} is waived.` : ''));
+    saved: () => `Instalment ${instalment.installment_no} is waived.`,
+  });
 }

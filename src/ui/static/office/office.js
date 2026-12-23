@@ -4,8 +4,10 @@ import { el, fill } from '../shared/dom.js';
 import { createConnection } from './connection.js';
 import { contractPage } from './contract.js';
 import { contractsPage } from './contracts.js';
+import { customerPage, customersPage } from './customers.js';
 import { showMenu, startMenuButton } from './menu.js';
 import { newContractPage } from './new-contract.js';
+import { payrollPage } from './payroll.js';
 import { settingsPage } from './settings.js';
 
 /**
@@ -14,11 +16,15 @@ import { settingsPage } from './settings.js';
  * The till server only hands out these files and says where the database is.
  */
 
+const ID = /^[0-9a-f-]{36}$/;
 /** '#contract/<id>' opens contractPage(app, id). `admin`: said up front, and refused by the database too. */
 const PAGES = {
   contracts: { title: 'Hire purchase', show: contractsPage },
-  contract: { title: 'Contract', show: contractPage },
+  contract: { title: 'Contract', show: contractPage, id: ID },
   new: { title: 'New contract', show: newContractPage, admin: true },
+  payroll: { title: 'Payroll deductions', show: payrollPage },
+  customers: { title: 'Customers', show: customersPage },
+  customer: { title: 'Customer', show: customerPage, id: new RegExp(`^new$|${ID.source}`) },
   settings: { title: 'Settings', show: settingsPage, admin: true },
 };
 const HOME = 'contracts';
@@ -79,7 +85,7 @@ async function show(note = '') {
   content.replaceChildren(el('p', { class: 'till-muted' }, 'Loading…'));
   try {
     if (page.admin && person.role !== 'admin') throw new Error('Only an admin can open this page.');
-    if (name === 'contract' && !/^[0-9a-f-]{36}$/.test(id ?? '')) throw new Error('This contract does not exist.');
+    if (page.id && !page.id.test(id ?? '')) throw new Error(`This ${name} does not exist.`);
     const nodes = await page.show(app, id);
     if (mine !== showing) return;
     fill(content, nodes);

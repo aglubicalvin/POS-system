@@ -10,10 +10,11 @@ import { createRequest } from './request.js';
 /**
  * A table that scrolls sideways by itself on a small screen.
  * @param {string} label what the table holds, for people who can't see it
- * @param {Array<{ title: string, number?: boolean, cell: (row: any) => Node | string | null }>} columns
+ * @param {Array<{ title: string, number?: boolean, long?: boolean, cell: (row: any) => Node | string | null }>} columns
+ *   `long`: text that may take several lines
  */
 export function table(label, columns, rows, empty) {
-  const css = (column) => column.number && 'is-number';
+  const css = (column) => (column.number ? 'is-number' : column.long && 'is-long');
   return el('div', { class: 'till-table-wrap', role: 'region', 'aria-label': label, tabindex: '0' },
     el('table', { class: 'till-table' },
       el('thead', null, el('tr', null, columns.map((column) => el('th', { scope: 'col', class: css(column) }, column.title)))),
@@ -21,6 +22,9 @@ export function table(label, columns, rows, empty) {
         ? el('tr', null, el('td', { class: 'till-empty', colspan: columns.length }, empty))
         : rows.map((row) => el('tr', null, columns.map((column) => el('td', { class: css(column) }, column.cell(row))))))));
 }
+
+/** countOf(1, 'line') -> '1 line', countOf(2, 'line') -> '2 lines' */
+export const countOf = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 export function field(label, input, hint) {
   return el('label', { class: 'office-field' }, el('span', null, label), input, hint && el('small', null, hint));
@@ -35,6 +39,41 @@ export function readMoney(from, what) {
   const amount = from.value.trim() === '' ? 0 : parseGhs(from.value);
   if (amount === null) throw new Error(`Enter ${what} like 325.00`);
   return amount;
+}
+
+/**
+ * A field to type part of a name into and choose from what matches. Two rows never look
+ * the same, so what is chosen is always clear. `chosen`: the row it starts with.
+ */
+export function picker(rows, describe, chosen) {
+  const byText = new Map();
+  for (const row of rows) {
+    const text = describe(row).filter(Boolean).join(' · ');
+    let unique = text;
+    for (let n = 2; byText.has(unique); n += 1) unique = `${text} (${n})`;
+    byText.set(unique, row);
+  }
+  const list = el('datalist', { id: `list-${(lists += 1)}` }, [...byText.keys()].map((value) => el('option', { value })));
+  const box = input('text', { list: list.id, placeholder: 'Type a name or number', value: [...byText].find(([, row]) => row === chosen)?.[0] });
+  const current = () => byText.get(box.value.trim()) ?? null;
+  return {
+    input: el('span', { class: 'office-picker' }, box, list),
+    current,
+    chosen(otherwise) {
+      const row = current();
+      if (!row) throw new Error(otherwise);
+      return row;
+    },
+  };
+}
+let lists = 0;
+
+export const customerText = (c) => [c.full_name, c.staff_number ?? 'no staff number', c.company, c.phone];
+
+/** Whether every word that somebody typed is somewhere in these texts. */
+export function matches(typed, texts) {
+  const text = texts.join(' ').toLowerCase();
+  return typed.toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
 /** Name and value side by side; a row without a value is left out. */
@@ -80,6 +119,36 @@ export function openDialog(title, ...content) {
   document.body.append(dialog);
   dialog.showModal();
   return dialog;
+}
+
+/**
+ * A form in a dialog, for one decision. `saved` gives the sentence to show afterwards.
+ * Once something was sent, the page behind it shows what the database says now.
+ */
+export function formDialog(app, { title, lines = [], save, saved, ...form }) {
+  let note = '';
+  let sent = false;
+  const dialog = openDialog(title, lines.filter(Boolean).map((line) => el('p', null, line)),
+    saveForm({
+      ...form,
+      save(...request) {
+        sent = true;
+        return save(...request);
+      },
+      saved(result, details) {
+        note = saved(result, details);
+        dialog.close();
+      },
+    }),
+    el('button', { type: 'button', onclick: () => dialog.close() }, 'Go back'));
+  dialog.addEventListener('close', () => sent && app.reload(note));
+}
+
+/** Why somebody decided something. The database wants a reason too. */
+export function readReason(from, what) {
+  const why = from.value.trim();
+  if (why.length < 3) throw new Error(what);
+  return why;
 }
 
 const METHODS = [['cash', 'Cash'], ['mobile_money', 'Mobile money'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];

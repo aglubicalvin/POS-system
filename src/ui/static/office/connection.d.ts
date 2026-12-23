@@ -19,6 +19,7 @@ export interface OfficeConnection {
   signIn(email: string, password: string): Promise<OfficePerson>;
   signOut(): Promise<void>;
   call<Answer = any>(name: string, args?: Record<string, unknown>): Promise<Answer>;
+  save(name: string, row: Record<string, unknown>): Promise<void>;
   read<Row = any>(name: string, options: { select?: string; order: string; where?: Record<string, string> }): Promise<Row[]>;
 }
 
