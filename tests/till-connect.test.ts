@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadTillConfig } from '../src/config/till-config.ts';
 import { FakeSupabase, PUBLIC_KEY } from './helpers/fake-supabase.ts';
 
-/** `npm run till:connect`: three answers, tried first and saved only when they work. */
+/** `npm run till:connect`: the answers are tried first, and saved only when they work. */
 const CONNECT = fileURLToPath(new URL('../scripts/till-connect.ts', import.meta.url));
 const SHOP_KEY = `shop_${'5a'.repeat(32)}`;
 const TILL = { shopName: 'Test Shop', db: 'data/till.sqlite', host: '0.0.0.0', port: 8790, brand: 'something a later version knows' };
@@ -76,8 +76,39 @@ describe('npm run till:connect', () => {
     expect(saved()).toEqual(TILL);
   });
 
-  it('needs all three answers, and a till that is set up', async () => {
-    expect((await connect(supabase.url, PUBLIC_KEY, '')).output).toContain('All three are needed.');
+  it('works the first time too, before anybody could make a shop key', async () => {
+    const first = await connect(supabase.url, PUBLIC_KEY, '');
+    expect(first.output).toContain('make the shop key');
+    expect(first.output).toContain('http://127.0.0.1:8790/office');
+    expect(first.status).toBe(0);
+    expect(loadTillConfig({ TILL_CONFIG: path }).sync).toEqual({ url: supabase.url, publicKey: PUBLIC_KEY });
+
+    // The second time only the key is new: Enter keeps the address and the public key.
+    const second = await connect('', '', SHOP_KEY);
+    expect(second.output).toContain(`Connected to ${supabase.url}`);
+    expect(saved()).toEqual({ ...TILL, sync: { url: supabase.url, publicKey: PUBLIC_KEY, shopKey: SHOP_KEY } });
+  });
+
+  it('without a shop key still tries the address and the public key', async () => {
+    const { status, output } = await connect(supabase.url, 'sb_publishable_of_another_project', '');
+    expect([status, output]).toEqual([1, expect.stringContaining('doesn\'t accept the public key')]);
+    expect(saved()).toEqual(TILL);
+  });
+
+  it('keeps a shop key for its own project only', async () => {
+    const sync = { url: supabase.url, publicKey: PUBLIC_KEY, shopKey: SHOP_KEY };
+    writeFileSync(path, JSON.stringify({ ...TILL, sync }));
+    expect((await connect('', '', '')).output).toContain(`Connected to ${supabase.url}`);
+    expect(saved()).toEqual({ ...TILL, sync });
+
+    writeFileSync(path, JSON.stringify({ ...TILL, sync: { ...sync, url: 'https://staging.supabase.co' } }));
+    expect((await connect(supabase.url, '', '')).output).toContain('make the shop key');
+    expect(saved().sync).toEqual({ url: supabase.url, publicKey: PUBLIC_KEY });
+    expect(supabase.bodies.at(-1)).not.toContain(SHOP_KEY);
+  });
+
+  it('needs an address, a public key and a till that is set up', async () => {
+    expect((await connect(supabase.url, '', '')).output).toContain('The address and the publishable key are needed.');
     rmSync(path);
     expect((await connect(supabase.url, PUBLIC_KEY, SHOP_KEY)).output).toContain('npm run till:setup');
     expect(existsSync(path)).toBe(false);
