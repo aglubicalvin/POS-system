@@ -706,50 +706,31 @@ $$;
 -- Takes back money that never came, or that was typed in wrongly. What it had paid is owed
 -- again, and the payments that still count are put on the instalments anew: a hole in the
 -- schedule would make a customer late who isn't. A deposit is not in the schedule, so it
--- becomes instalment 0, owed from the day the contract started.
-create function public.admin_reverse_hp_payment(p_request_id uuid, p_payment_id text, p_reason text) returns jsonb
-language plpgsql security definer set search_path = '' as $$
+-- becomes instalment 0, owed from the day the contract started. Whoever calls this has
+-- checked that this payment may be reversed, and holds the contract.
+create function public.hp_reverse_payment(p_request_id uuid, p_payment_id text, p_reason text) returns void
+language plpgsql set search_path = '' as $$
 declare
-  v_reason   text := trim(p_reason);
   v          record;
   v_contract public.hire_purchase_contracts%rowtype;
-  v_old      public.hire_purchase_reversals%rowtype;
   v_matched  boolean;
   v_had_paid jsonb;
   v_other    text;
 begin
-  if not public.is_admin() then
-    raise exception 'only an admin may reverse a hire purchase payment' using errcode = '42501';
-  end if;
-  if p_request_id is null then raise exception 'this request has no ID'; end if;
-  if v_reason is null or length(v_reason) < 3 then raise exception 'say why the payment is reversed'; end if;
-  select r.contract_id, r.received_on, p.amount, p.method, p.provider, p.provider_ref,
+  select r.contract_id, r.received_on, p.amount, p.method, p.provider_ref,
          p.idempotency_key = 'hp-deposit:' || r.contract_id::text as is_deposit
     into v
     from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
    where r.payment_id = p_payment_id;
-  if not found then raise exception 'this is not a hire purchase payment'; end if;
   v_contract := public.hp_lock_contract(v.contract_id);
-
-  select * into v_old from public.hire_purchase_reversals x where x.request_id = p_request_id;
-  if found then
-    if (v_old.payment_id, v_old.reason) is distinct from (p_payment_id, v_reason) then
-      raise exception 'this request already reversed another payment, or gave another reason';
-    end if;
-    return public.hp_payment_answer(p_payment_id) - 'paid';
-  end if;
   if public.hp_is_reversed(p_payment_id) then raise exception 'this payment is already reversed'; end if;
-  -- The phone app used to record an instalment when it had come off the salary.
-  if v.method = 'payroll_deduction' or v.provider = 'payroll' then
-    raise exception 'this money came off the salary, so it can''t be reversed here';
-  end if;
   if v_contract.status = 'cancelled' then raise exception 'this contract is cancelled'; end if;
   -- It can be on the provider's statement and still be on the wrong contract, so the log says
   -- so. Nobody matches it at the same moment, and afterwards nobody can.
   select p.reconciled_at is not null into v_matched from public.payments p where p.payment_id = p_payment_id for update;
 
   insert into public.hire_purchase_reversals (payment_id, request_id, amount, was_deposit, reason, reversed_by)
-  values (p_payment_id, p_request_id, v.amount, v.is_deposit, v_reason, auth.uid());
+  values (p_payment_id, p_request_id, v.amount, v.is_deposit, p_reason, auth.uid());
   if v.is_deposit then
     insert into public.hire_purchase_payments (contract_id, installment_no, due_date, amount, status)
     values (v.contract_id, 0, v_contract.start_date, v.amount, 'pending');
@@ -789,13 +770,46 @@ begin
   perform public.office_audit('hp.payment_reversed', 'hire_purchase_contract', v.contract_id::text, jsonb_build_object(
     'payment_id', p_payment_id, 'amount', v.amount, 'method', v.method, 'reference', v.provider_ref,
     'received_on', v.received_on, 'deposit', v.is_deposit, 'matched', v_matched, 'had_paid', v_had_paid,
-    'reason', v_reason, 'balance', v_contract.remaining_balance + v.amount));
+    'reason', p_reason, 'balance', v_contract.remaining_balance + v.amount));
   if v_contract.status = 'completed' then
     update public.hire_purchase_contracts c set status = 'active' where c.contract_id = v.contract_id;
     perform public.office_audit('hp.status_changed', 'hire_purchase_contract', v.contract_id::text,
       jsonb_build_object('from', 'completed', 'to', 'active', 'reversed_payment', p_payment_id));
   end if;
   perform public.hp_refresh_status(v.contract_id);
+end;
+$$;
+
+create function public.admin_reverse_hp_payment(p_request_id uuid, p_payment_id text, p_reason text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_reason text := trim(p_reason);
+  v        record;
+  v_old    public.hire_purchase_reversals%rowtype;
+begin
+  if not public.is_admin() then
+    raise exception 'only an admin may reverse a hire purchase payment' using errcode = '42501';
+  end if;
+  if p_request_id is null then raise exception 'this request has no ID'; end if;
+  if v_reason is null or length(v_reason) < 3 then raise exception 'say why the payment is reversed'; end if;
+  select r.contract_id, p.method, p.provider into v
+    from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
+   where r.payment_id = p_payment_id;
+  if not found then raise exception 'this is not a hire purchase payment'; end if;
+  perform public.hp_lock_contract(v.contract_id);
+
+  select * into v_old from public.hire_purchase_reversals x where x.request_id = p_request_id;
+  if found then
+    if (v_old.payment_id, v_old.reason) is distinct from (p_payment_id, v_reason) then
+      raise exception 'this request already reversed another payment, or gave another reason';
+    end if;
+    return public.hp_payment_answer(p_payment_id) - 'paid';
+  end if;
+  -- The phone app used to record an instalment when it had come off the salary.
+  if v.method = 'payroll_deduction' or v.provider = 'payroll' then
+    raise exception 'this money came off the salary, so it can''t be reversed here';
+  end if;
+  perform public.hp_reverse_payment(p_request_id, p_payment_id, v_reason);
   return public.hp_payment_answer(p_payment_id) - 'paid';
 end;
 $$;
@@ -966,6 +980,7 @@ revoke execute on function
   public.hp_refresh_status(uuid),
   public.hp_payment_answer(text),
   public.hp_allocate(text),
+  public.hp_reverse_payment(uuid, text, text),
   public.hp_receive(uuid, uuid, bigint, text, text, date),
   public.hp_refuse_reversed(),
   public.admin_set_hp_rate(integer),
