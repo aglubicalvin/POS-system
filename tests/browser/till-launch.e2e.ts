@@ -1,4 +1,4 @@
-import { test as base } from '@playwright/test';
+import { test as base } from './fixture.ts';
 import { openDb } from '../../src/db/db.ts';
 import { registerDevice } from '../../src/domain/devices.ts';
 import { createUser } from '../../src/domain/users.ts';
