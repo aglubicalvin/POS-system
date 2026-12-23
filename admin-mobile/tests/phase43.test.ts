@@ -51,8 +51,10 @@ describe('payrollLine', () => {
 
   it('shows what is still due, not what was planned, once some of it came in or was waived', () => {
     expect(payrollLine(row)).toBe('Staff #: S-1 · GHS 325.00 due · no report yet');
-    expect(payrollLine({ ...row, due: 12_500, received_amount: 20_000, state: 'part_received' }))
-      .toBe('Staff #: S-1 · GHS 200.00 received · GHS 125.00 due · partly received');
+    expect(payrollLine({ ...row, due: 12_500, received_amount: 20_000, state: 'part_paid' }))
+      .toBe('Staff #: S-1 · GHS 200.00 received · GHS 125.00 due · part paid');
+    expect(payrollLine({ ...row, due: 0, received_amount: 32_500, state: 'paid' }))
+      .toBe('Staff #: S-1 · GHS 325.00 received · GHS 0.00 due · paid');
     expect(payrollLine({ ...row, due: 0, state: 'nothing_due' })).toBe('Staff #: S-1 · GHS 0.00 due · nothing due');
   });
 

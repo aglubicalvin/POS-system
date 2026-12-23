@@ -953,8 +953,8 @@ class CleanReplayMigrationTest {
             val before = scalarString(db, rows)
 
             apply(db, "0012_payroll_deductions.sql")
-            // The first month: 2.50 of the new contract and 2.00. Then 2.50 + 2.50 + 2.00, 2.50 and 2.50.
-            assertEquals("450 pending, 700 pending, 250 pending, 250 pending", scalarString(db, "$rows WHERE from_schedule"))
+            // The first two months: 2.50 + 3.00 + 2.00 of the old ones, whether paid or not, and 2.50 of the new one.
+            assertEquals("1000 pending, 1000 pending, 250 pending, 250 pending", scalarString(db, "$rows WHERE from_schedule"))
             assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_deductions WHERE status = 'cancelled'"), "the old single row")
             // 7.00 by hand, 0.30 for an ordinary sale, 2.50 for the part-paid contract, 6.00 for the settled one, and nothing for the tapped one.
             assertEquals("1580", scalarString(db, "SELECT total_payroll_deductions::text FROM customer_purchase_summary"))
@@ -966,6 +966,34 @@ class CleanReplayMigrationTest {
             val refused = assertFailsWith<SQLException> { apply(db, "0012_payroll_deductions.rollback.sql") }
             assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
             assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_report_lines"))
+        }
+
+    @Test
+    fun `what was paid before 0012 can be reversed after it, and is due in its month again`() =
+        onCleanDatabase(upTo = "0011") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            seedSaleAndPayment(db) // brings the cashier that the next line needs
+            seedStockMovement(db) // brings the product
+            fun run(sql: String) = db.read { conn -> conn.createStatement().use { it.execute(sql) } }
+            fun asAdmin(sql: String) = callAs(db, admin, sql)
+            run("INSERT INTO customers (customer_id, staff_number, full_name) VALUES ('$OLD_CUSTOMER', 'S-1', 'Esi')")
+            asAdmin("SELECT admin_set_hp_rate(0)")
+            fun contract(deposit: Int) = asAdmin(
+                "SELECT admin_create_hire_purchase_contract(" +
+                    "gen_random_uuid(), '$OLD_CUSTOMER', 'replay-product', 1, NULL, $deposit, 'cash', NULL, 2, current_date, 500)",
+            )!!
+            fun reverse(payment: String) = asAdmin("SELECT admin_reverse_hp_payment(gen_random_uuid(), '$payment', 'Never came')")
+            // 5.00 over 2 months each: one with its first month paid, one with a deposit of 1.00 that never came, one cancelled.
+            val first = "SELECT admin_record_hp_payment(gen_random_uuid(), '${contract(0)}', 250, 'cash', NULL, current_date)->>'payment_id'"
+            val payment = asAdmin(first)!!
+            reverse(scalarString(db, "SELECT payment_id FROM hire_purchase_receipts WHERE contract_id = '${contract(100)}'")!!)
+            run("UPDATE hire_purchase_contracts SET status = 'cancelled' WHERE contract_id = '${contract(0)}'")
+
+            apply(db, "0012_payroll_deductions.sql")
+            val months = "SELECT string_agg(amount || ' ' || due, ', ' ORDER BY deduction_month) FROM payroll_month_overview"
+            assertEquals("450 200, 450 450", scalarString(db, months), "without the deposit, and without the cancelled contract")
+            reverse(payment)
+            assertEquals("450 450, 450 450", scalarString(db, months))
         }
 
     @Test
@@ -1045,7 +1073,7 @@ class CleanReplayMigrationTest {
             "product_categories", "product_price_audit", "customers", "payroll_deductions",
             "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
             "hp_settings", "hire_purchase_receipts", "hire_purchase_allocations", "hire_purchase_reversals",
-            "payroll_reports", "payroll_report_lines", "payroll_receipts",
+            "payroll_reports", "payroll_report_lines", "payroll_receipts", "payroll_transfer_corrections",
         )
 
         val APP_VIEWS = listOf(
@@ -1079,7 +1107,7 @@ class CleanReplayMigrationTest {
             "admin_pay_hire_purchase_installment(uuid)",
             "admin_preview_payroll_report(text,jsonb)", "admin_import_payroll_report(uuid,text,text,jsonb)",
             "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
-            "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(text,bigint,bigint,text)",
+            "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(uuid,text,bigint,bigint,text)",
             "office_note_payroll_line(uuid,text)",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",
