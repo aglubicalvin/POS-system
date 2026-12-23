@@ -556,6 +556,15 @@ class HirePurchaseRulesTest {
         )
     }
 
+    @Test
+    fun `a contract somebody closed stays closed when all are brought up to date`() {
+        val id = contract(office.product(300_000), months = 3, total = 322_500)
+        office.run("UPDATE hire_purchase_contracts SET status = 'completed' WHERE contract_id = ?", id)
+        office.rows(admin, "SELECT public.hp_refresh_status()")
+        assertEquals("completed", saved("status", id), "only recording or reversing its own money opens it again")
+        assertEquals("0", office.value("SELECT count(*) FROM audit_log WHERE action = 'hp.status_changed'"))
+    }
+
     // ------------------------------------------------------------------
     // Two admins at once
     // ------------------------------------------------------------------
