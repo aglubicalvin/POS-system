@@ -63,6 +63,7 @@ class PrivateDetailsTest {
             "SELECT public.office_read_private_details('$esi')",
             "SELECT public.office_save_private_details('$esi', '', '')",
             "SELECT public.office_save_witness(gen_random_uuid(), '$esi', NULL, 'Mine', NULL, NULL, NULL, NULL)",
+            "SELECT public.office_remove_witness(gen_random_uuid())",
             "SELECT public.office_private_details_masked()",
             "SELECT public.office_hp_list()",
         )) {
@@ -111,6 +112,11 @@ class PrivateDetailsTest {
                 "SELECT x->>'ghana_card', x->>'has_district_station', w->>'full_name', w->>'phone', w->>'ghana_card', w->>'has_address' " +
                     "FROM jsonb_array_elements(public.office_private_details_masked()) x, jsonb_array_elements(x->'witnesses') w",
             ).sortedBy { it.toString() },
+        )
+
+        assertEquals(
+            listOf(listOf(manager.toString(), """{"customers": 2}""")),
+            office.rows("SELECT actor_id, details FROM audit_log WHERE action = 'customer.private_listed'"),
         )
 
         // Staff, staff number, district or station, telephone, item, brand, quantity, unit price, interest, total, months.
@@ -193,8 +199,8 @@ class PrivateDetailsTest {
             office.rows("SELECT full_name, phone, contract_id, form_signed_on, form_checked_by FROM hire_purchase_witnesses"),
         )
         assertEquals(
-            listOf(listOf("hp.witness_saved", """["contract", "form_signed_on"]""")),
-            office.rows("SELECT action, details->>'fields' FROM audit_log"),
+            listOf(listOf("hp.witness_saved", """["contract", "form_signed_on"]""", admin.toString())),
+            office.rows("SELECT action, details->>'fields', details->>'checked_by' FROM audit_log"),
         )
     }
 
@@ -218,6 +224,23 @@ class PrivateDetailsTest {
             { witness(esi, contract = second, name = "Abena") }, { witness(esi, contract = second, name = "Yaw", by = admin) },
         )
         assertEquals(1, answers.count { it is SQLException && "already has a witness" in it.message.orEmpty() }, "$answers")
+    }
+
+    @Test
+    fun `a witness on the wrong contract can be removed and saved on the right one`() {
+        val (wrong, right) = List(2) { contract(esi) }
+        val id = witness(esi, contract = wrong, name = "Kwame Mensah")
+        repeat(2) { office.rows(manager, REMOVE, id) } // pressed twice
+        witness(esi, contract = right, name = "Kwame Mensah")
+        witness(esi, contract = wrong, name = "Abena")
+        assertEquals(
+            listOf(listOf("Abena", wrong.toString()), listOf("Kwame Mensah", right.toString())),
+            office.rows("SELECT full_name, contract_id FROM hire_purchase_witnesses ORDER BY full_name"),
+        )
+        assertEquals(
+            listOf(listOf(manager.toString(), id.toString(), """{"contract_id": "$wrong", "customer_id": "$esi"}""")),
+            office.rows("SELECT actor_id, entity_id, details FROM audit_log WHERE action = 'hp.witness_removed'"),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -247,10 +270,11 @@ class PrivateDetailsTest {
     fun `no private value ever gets into the log`() {
         details(esi, card = CARD, district = "Accra Central")
         val contract = contract(esi)
-        witness(esi, contract = contract, name = "Kwame Mensah", phone = "0244987654", card = "NGA9876543210", address = "GA-123")
+        val id = witness(esi, contract = contract, name = "Kwame Mensah", phone = "0244987654", card = "NGA9876543210", address = "GA-123")
         office.rows(manager, "SELECT public.office_read_private_details(?)", esi)
         office.rows(manager, "SELECT public.office_hp_list()")
         office.rows(manager, "SELECT public.office_private_details_masked()")
+        office.rows(manager, REMOVE, id)
         details(esi, card = "", district = "")
         assertEquals(
             emptyList(),
@@ -304,5 +328,6 @@ class PrivateDetailsTest {
         const val CARD = "GHA-123456789-0"
         const val SAVE = "SELECT public.office_save_private_details(?, ?, ?)"
         const val WITNESS = "SELECT public.office_save_witness(?, ?, ?, ?, ?, ?, ?, ?::date)"
+        const val REMOVE = "SELECT public.office_remove_witness(?)"
     }
 }

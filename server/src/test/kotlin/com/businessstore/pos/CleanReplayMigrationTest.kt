@@ -958,6 +958,17 @@ class CleanReplayMigrationTest {
     }
 
     @Test
+    fun `the 0013 rollback waits for a private detail that is being saved, and then refuses`() =
+        onCleanDatabase(upTo = "0013") { db ->
+            db.read { conn -> conn.createStatement().use { it.execute("INSERT INTO customers (customer_id, full_name) VALUES ('$OLD_CUSTOMER', 'Esi')") } }
+            assertRollbackWaitsFor(
+                db, "0013_private_details.rollback.sql", seedIdentity(db, "manager", supervisor = false),
+                "SELECT office_save_private_details('$OLD_CUSTOMER', 'GHA-123456789-0', NULL)",
+            )
+            assertEquals("GHA-123456789-0", scalarString(db, "SELECT ghana_card FROM customer_private_details"))
+        }
+
+    @Test
     fun `0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
@@ -1063,7 +1074,7 @@ class CleanReplayMigrationTest {
             "office_note_payroll_line(uuid,text)",
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
-            "office_hp_list()",
+            "office_remove_witness(uuid)", "office_hp_list()",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",
         )
