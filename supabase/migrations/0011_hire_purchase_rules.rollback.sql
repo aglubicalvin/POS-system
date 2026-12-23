@@ -2,9 +2,12 @@
 -- Reverts migration 0011_hire_purchase_rules.sql: the interest, the part payments
 -- and the new tables go, and the phone app's two functions work again as in 0006.
 --
--- It refuses, and changes nothing, once a contract, a payment or a waiver has been
--- made with the new rules: the old tables have nowhere to keep them. Restore a
+-- It refuses, and changes nothing, once a contract, a payment, a reversal or a waiver
+-- has been made with the new rules: the old tables have nowhere to keep them. Restore a
 -- backup or fix forward then.
+--
+-- All of it is one statement. So whatever runs this file undoes everything or nothing, and
+-- nobody can save a payment between the check at the top and the end.
 --
 -- The payroll deductions that 0011 closed are open again, each with the status it had
 -- then. Contracts that went two months late under 0011 are active again, because the
@@ -17,22 +20,19 @@
 -- before 0011, and that 0011 made active, stays active.
 -- Instalments someone had marked 'overdue' by hand before 0011 stay 'pending'.
 
-do $$
+do $rollback$
+declare
+  v record;
 begin
   -- Whoever is making or paying a contract right now finishes first, so nothing is missed.
   lock table public.hire_purchase_contracts in access exclusive mode;
   if exists (select 1 from public.hire_purchase_contracts where request_id is not null)
      or exists (select 1 from public.hire_purchase_receipts where recorded_by is not null)
+     or exists (select 1 from public.hire_purchase_reversals)
      or exists (select 1 from public.hire_purchase_payments where waive_request_id is not null) then
     raise exception 'hire purchase records made with the 0011 rules would be lost: nothing was undone';
   end if;
-end;
-$$;
 
-do $$
-declare
-  v record;
-begin
   for v in
     select c.contract_id from public.hire_purchase_contracts c
      where c.status = 'defaulted'
@@ -61,21 +61,24 @@ begin
     perform public.office_audit('payroll.status_changed', 'payroll_deduction', v.deduction_id::text,
       jsonb_build_object('from', 'cancelled', 'to', v.was, 'reason', 'migration 0011 rolled back'), null);
   end loop;
-end;
-$$;
 
 drop view public.hire_purchase_overview;
 
+drop trigger payments_refuse_reversed on public.payments;
+drop function public.hp_refuse_reversed();
+drop function public.admin_reverse_hp_payment(uuid, text, text);
 drop function public.admin_set_hp_rate(integer);
 drop function public.admin_quote_hire_purchase(text, bigint, bigint, integer, date);
 drop function public.admin_create_hire_purchase_contract(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint);
 drop function public.admin_record_hp_payment(uuid, uuid, bigint, text, text, date);
 drop function public.admin_waive_hp_installment(uuid, uuid, text);
 drop function public.hp_receive(uuid, uuid, bigint, text, text, date);
+drop function public.hp_allocate(text);
 drop function public.hp_payment_answer(text);
 drop function public.hp_refresh_status(uuid);
 drop function public.hp_lock_contract(uuid);
 drop function public.hp_check_reference(text, text);
+drop function public.hp_is_reversed(text);
 drop function public.hp_quote(text, bigint, bigint, integer, date);
 drop function public.office_user();
 drop function public.office_audit(text, text, text, jsonb, text);
@@ -86,6 +89,7 @@ drop function public.shop_today();
 drop function public.hp_schedule(bigint, integer, date);
 drop function public.hp_amounts(bigint, bigint, bigint, integer, integer, bigint);
 
+drop table public.hire_purchase_reversals;
 drop table public.hire_purchase_allocations;
 drop table public.hire_purchase_receipts;
 drop table public.hp_settings;
@@ -302,3 +306,5 @@ left join products p on p.product_id = hpc.product_id;
 
 grant select on public.hire_purchase_overview to authenticated;
 grant select, insert, update, delete on public.hire_purchase_overview to service_role;
+end;
+$rollback$;
