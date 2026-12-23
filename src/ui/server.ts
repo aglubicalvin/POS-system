@@ -30,13 +30,14 @@ import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
 import { loadBrand, type LoadedBrand } from '../brand/loader.ts';
 import { serveOffice, type OfficeDatabase } from './office-page.ts';
+import { ShopDesk, type ShopConnectionParts } from './shop-desk.ts';
 import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
-import { can, type Role } from '../domain/permissions.ts';
+import { can, type Capability, type Role } from '../domain/permissions.ts';
 import { createUser, getUser, verifyPin } from '../domain/users.ts';
 import {
   NothingToRefundError,
@@ -92,6 +93,8 @@ import { paymentLabel } from '../print/print-service.ts';
  *                                configured provider (idempotent; 503 without one)
  *   GET  /api/payments/:id     — cashier's status poll; verifying a pending MoMo
  *                                attempt against the provider's verdict
+ *   /api/shop/…                — the office's lists, the sync, and customers typed in here
+ *                                (see shop-desk.ts)
  * Pages: `/` is the till. `/office` is for managers and admins and talks to the shop's
  * database itself (see office-page.ts).
  *
@@ -135,6 +138,8 @@ export interface TillUiOptions {
   brandsDir?: string;
   /** The database behind the office pages (/office). Absent while the till is not connected. */
   office?: OfficeDatabase;
+  /** The sync with the office and the key for what waits for it. Absent while the till has no shop key. */
+  shop?: ShopConnectionParts;
 }
 
 export interface TillUiHandle {
@@ -196,6 +201,7 @@ interface RouteContext {
   printing: PrintService | undefined;
   brand: LoadedBrand;
   office: OfficeDatabase | undefined;
+  desk: ShopDesk;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -226,6 +232,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     printing: options.printing,
     brand: loadBrand({ packsDir: options.brandsDir ?? join(STATIC_DIR, 'brands'), id: options.brand }),
     office: options.office,
+    desk: new ShopDesk(db, options.shop),
   };
 
   const server = createServer((req, res) => {
@@ -348,8 +355,19 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     return respondJson(res, 200, users);
   }
 
+  // Asked every few seconds, so before the login: it must not keep somebody logged in.
+  if (method === 'GET' && url === '/api/shop/status') return respondJson(res, 200, context.desk.status());
+
   const session = authenticate(context, req, tillDeviceId);
   if (!session) return respondJson(res, 401, { error: 'log in first' });
+
+  if (url.startsWith('/api/shop/')) {
+    const body = method === 'POST' ? await readJson(req) : {};
+    const answer = await context.desk.answer(`${method} ${url}`, session, body, (approval, capability) =>
+      checkManagerApproval(context, session, { approval }, 'customer', address, capability));
+    // Customers' names: no browser keeps a copy.
+    return respondJson(res, answer?.status ?? 404, answer?.body ?? { error: 'not found' }, { 'cache-control': 'no-store' });
+  }
 
   if (method === 'POST' && url === '/api/logout') {
     const token = bearer(req);
@@ -1416,7 +1434,8 @@ function checkManagerApproval(
   body: Record<string, unknown>,
   what: string,
   address: string,
-): { approverId: string; reason: string } | { status: number; body: Record<string, unknown> } {
+  capability: Capability = 'sale.refund',
+): { approverId: string; approverRole: Role; reason: string } | { status: number; body: Record<string, unknown> } {
   const approval = parseApproval(body.approval);
   if (!approval) return { status: 403, body: { code: 'approval_required', error: `a manager's PIN and a reason are needed for a ${what}` } };
   const reason = approval.reason.trim();
@@ -1427,10 +1446,10 @@ function checkManagerApproval(
     if (verdict.reason === 'bad-pin') context.pins.fail(address);
     return { status: 403, body: { code: 'approval_rejected', error: 'manager PIN not accepted', reason: verdict.reason } };
   }
-  if (!can(verdict.user.role, 'sale.refund')) {
+  if (!can(verdict.user.role, capability)) {
     return { status: 403, body: { code: 'approval_rejected', error: `only a manager or admin can approve a ${what}` } };
   }
-  return { approverId: verdict.user.user_id, reason };
+  return { approverId: verdict.user.user_id, approverRole: verdict.user.role, reason };
 }
 
 function parseRefundLines(raw: unknown): RefundLine[] {
@@ -1768,9 +1787,9 @@ async function readJson(req: IncomingMessage, maxBytes = BODY_MAX_BYTES): Promis
   return parsed;
 }
 
-function respondJson(res: ServerResponse, status: number, body: unknown): void {
+function respondJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const payload = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) });
+  res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), ...headers });
   res.end(payload);
 }
 

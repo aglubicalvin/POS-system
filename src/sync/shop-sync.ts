@@ -1,6 +1,8 @@
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
+import { forgetEntry, isCustomerRecord, removeEntry } from '../domain/customer-details.ts';
 import { queueChangedRows } from '../domain/outbox-rows.ts';
 import { markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
+import type { Sealer } from '../domain/sealed-payload.ts';
 import { toSyncEvent, type SyncEvent } from './client.ts';
 import { applyOfficePrice, applyOfficeStock } from './office-changes.ts';
 import { ShopError, type OfficeCopy, type PushAnswer, type RecordAnswer, type ShopClient } from './shop-client.ts';
@@ -16,6 +18,7 @@ import { ShopError, type OfficeCopy, type PushAnswer, type RecordAnswer, type Sh
  * - Every record gets its own answer. One that is refused is kept with the reason for the
  *   manager and tried again later; the others go on.
  * - Without internet it tries again, less and less often, and nothing is lost.
+ * - Customers typed in at a till wait sealed. They are opened here, just before they are sent.
  */
 
 /** Supabase gives the public key 3 seconds for a call. Fifty sales take a tenth of one. */
@@ -49,11 +52,15 @@ export interface SyncProblem {
   at: string;
   refused: boolean;
   reason: string;
+  /** Only customer details can be taken out. A sale, a payment or stock has to arrive. */
+  canRemove: boolean;
 }
 
 export interface ShopSyncOptions {
   /** The server PC's own till. Changes that belong to no till are sent in its name. */
   deviceId?: string;
+  /** Opens the customer details that wait in the outbox. */
+  sealer?: Sealer;
   everyMs?: number;
   log?: (message: string) => void;
 }
@@ -62,6 +69,7 @@ export class ShopSync {
   readonly #db: Db;
   readonly #shop: Pick<ShopClient, 'push' | 'pull'>;
   readonly #deviceId: string;
+  readonly #sealer: Sealer | undefined;
   readonly #everyMs: number;
   readonly #log: (message: string) => void;
 
@@ -79,6 +87,7 @@ export class ShopSync {
     this.#db = db;
     this.#shop = shop;
     this.#deviceId = options.deviceId ?? 'server';
+    this.#sealer = options.sealer;
     this.#everyMs = options.everyMs ?? EVERY_MS;
     this.#log = options.log ?? (() => {});
   }
@@ -112,6 +121,12 @@ export class ShopSync {
     await this.syncNow();
   }
 
+  /** Take out customer details that a manager doesn't want sent. Returns how many records. */
+  async remove(eventId: string, by: { userId: string; deviceId: string }): Promise<number> {
+    while (this.#running) await this.#running;
+    return removeEntry(this.#db, eventId, by);
+  }
+
   status(): SyncStatus {
     const counts = get<{ refused: number; all_of_them: number }>(
       this.#db,
@@ -136,11 +151,12 @@ export class ShopSync {
       limit,
     ).map((row) => ({
       eventId: row.event_id,
-      what: describe(row),
+      what: isCustomerRecord(row) ? this.#describeCustomer(row) : describe(row),
       till: row.till ?? row.device_id,
       at: row.created_at,
       refused: row.status === 'failed',
       reason: row.last_error ?? '',
+      canRemove: isCustomerRecord(row),
     }));
   }
 
@@ -193,10 +209,15 @@ export class ShopSync {
       const batch = unsent(this.#db, after, this.#atOnce);
       const last = batch.at(-1);
       if (!last) break;
+      const records = this.#toShopRecords(batch);
+      if (records.length === 0) {
+        after = last.place;
+        continue;
+      }
       const asked = Date.now();
       let answer: PushAnswer;
       try {
-        answer = await this.#shop.push(batch.map(toShopRecord), this.#stop.signal);
+        answer = await this.#shop.push(records, this.#stop.signal);
       } catch (error) {
         if (!(error instanceof ShopError) || !error.aboutRecords) throw error;
         if (batch.length > 1) {
@@ -221,6 +242,29 @@ export class ShopSync {
     if (first && answered === 0) throw first.error;
     for (const { row, error } of onTheirOwn) markFailed(this.#db, row.event_id, error.message);
     return { saved, waiting };
+  }
+
+  /** As they are sent. Details that this shop key can't open step aside for a manager to see. */
+  #toShopRecords(batch: OutboxRow[]): SyncEvent[] {
+    return batch.flatMap((row) => {
+      const event = toShopRecord(row);
+      if (!isCustomerRecord(row)) return [event];
+      const payload = this.#sealer?.open(event.payload);
+      if (payload) return [{ ...event, payload }];
+      markFailed(this.#db, row.event_id, 'typed in before the shop key changed: remove it here and type it in again');
+      return [];
+    });
+  }
+
+  #describeCustomer(row: OutboxRow): string {
+    const values = this.#sealer?.open(JSON.parse(row.payload));
+    if (!values) return 'Customer details';
+    if (row.event_type === 'customer.added') return `New customer: ${values.fullName}`;
+    const known = this.#copy?.data.customers.find((customer) => customer.customer_id === row.aggregate_id)?.full_name;
+    const added = known ?? this.#sealer?.open(JSON.parse(
+      get<{ payload: string }>(this.#db, "SELECT payload FROM outbox WHERE event_type = 'customer.added' AND aggregate_id = ?", row.aggregate_id)?.payload ?? '{}',
+    ))?.fullName;
+    return `${row.event_type === 'hp.witness_saved' ? 'Witness' : 'Private details'} of ${added ?? 'a customer'}`;
   }
 
   async #askOffice(): Promise<void> {
@@ -275,6 +319,7 @@ function settle(db: Db, batch: OutboxRow[], results: RecordAnswer[]): { saved: n
       const answer = answers.get(id);
       if (answer?.status === 'applied' || answer?.status === 'duplicate') {
         markAcked(db, id);
+        forgetEntry(db, id);
         saved += 1;
       } else if (answer?.status === 'waiting') {
         run(db, 'UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE event_id = ?', answer.reason ?? 'waiting for another record', id);
@@ -310,5 +355,7 @@ function describe(row: OutboxRow): string {
       return `Staff: ${payload.full_name}`;
     case 'product.upserted':
       return `Product ${payload.sku} ${payload.name}`;
+    default:
+      return 'Record';
   }
 }
