@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contractCountdown,
   installmentLine,
+  payrollLine,
   updatePaymentReconciliation,
 } from '../src/lib/phase43';
 
@@ -38,6 +39,22 @@ describe('installmentLine', () => {
   it('keeps what was waived apart from what was paid', () => {
     expect(installmentLine({ ...row, paid_amount: 500, waived_amount: 107_000, status: 'waived' }))
       .toBe('2027-01-29 · GHS 1,075.00 · GHS 5.00 paid, GHS 1,070.00 waived');
+  });
+});
+
+describe('payrollLine', () => {
+  const row = { staff_number: 'S-1', amount: 32_500, due: 32_500, received_amount: 0, state: 'expected' as const };
+
+  it('shows what is still due, not what was planned, once some of it came in or was waived', () => {
+    expect(payrollLine(row)).toBe('Staff #: S-1 · GHS 325.00 due · no report yet');
+    expect(payrollLine({ ...row, due: 12_500, received_amount: 20_000, state: 'part_received' }))
+      .toBe('Staff #: S-1 · GHS 200.00 received · GHS 125.00 due · partly received');
+    expect(payrollLine({ ...row, due: 0, state: 'nothing_due' })).toBe('Staff #: S-1 · GHS 0.00 due · nothing due');
+  });
+
+  it('never calls a matched line received', () => {
+    expect(payrollLine({ ...row, staff_number: null, state: 'matched' }))
+      .toBe('Staff #: — · GHS 325.00 due · in the report, money not recorded yet');
   });
 });
 
