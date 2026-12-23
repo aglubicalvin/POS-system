@@ -20,7 +20,7 @@ import { confirmPayment, createPayment, failPayment, type PaymentMethod } from '
 import { refundSale, voidSale } from '../src/domain/sales.ts';
 import { closeShift, openShift } from '../src/domain/shifts.ts';
 import { createUser } from '../src/domain/users.ts';
-import type { SyncEvent } from '../src/sync/client.ts';
+import type { ShopRecord } from '../src/sync/shop-client.ts';
 import { ShopSync } from '../src/sync/shop-sync.ts';
 import { seedStore, STORE_ID } from '../tests/helpers.ts';
 
@@ -86,13 +86,13 @@ voidSale(db, { deviceId: second.deviceId, saleId: mistake.sale.sale_id, userId: 
 disburseStock(db, { deviceId: first.deviceId, productId: milo.product_id, quantity: 4, userId: manager.user_id, reason: 'dented' });
 closeShift(db, { shiftId: shifts[0]!.shift_id, userId: first.cashier.user_id, cashCount: 12_345, approverId: manager.user_id });
 
-const records: SyncEvent[] = [];
+const records: ShopRecord[] = [];
 const till = new ShopSync(db, {
   push: async (events) => {
     records.push(...events);
     return { at: new Date().toISOString(), results: events.map(({ eventId }) => ({ eventId, status: 'applied' as const })) };
   },
-  pull: async () => ({ at: new Date().toISOString(), stock: [], prices: [], copyId: '', copy: null }),
+  pull: async () => ({ at: new Date().toISOString(), stock: [], copyId: '', copy: null }),
 }, { deviceId: first.deviceId });
 await till.syncNow();
 if (till.status().toSend !== 0) throw new Error(`not everything was sent: ${JSON.stringify(till.status())}`);

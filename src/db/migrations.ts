@@ -228,7 +228,8 @@ export const MIGRATIONS: readonly Migration[] = [
     //  - sync_rows: each product, member of staff and payment as it was last queued, so
     //    that a change is found however it was made (src/domain/outbox-rows.ts);
     //  - sync_state: when the till last sent and fetched.
-    // Payments that wait to be sent get the fields that were missing in their record.
+    // Payments that wait to be sent get the fields that were missing in their record, and
+    // the hashes of PINs and passwords go out of the records of the staff.
     version: '0010',
     name: 'sync_rows_and_state',
     needed: (db) => tableSql(db, 'sync_rows') === '',
@@ -251,6 +252,9 @@ export const MIGRATIONS: readonly Migration[] = [
                    FROM payments p WHERE p.payment_id = outbox.aggregate_id)
                 WHERE event_type = 'payment.updated' AND status <> 'acked'
                   AND EXISTS (SELECT 1 FROM payments p WHERE p.payment_id = outbox.aggregate_id)`);
+      const kept = ['user_id', 'device_id', 'full_name', 'role', 'is_active', 'created_at', 'updated_at'];
+      db.exec(`UPDATE outbox SET payload = json_object(${kept.map((field) => `'${field}', json_extract(payload, '$.${field}')`).join(', ')})
+                WHERE event_type = 'user.upserted'`);
     },
   },
 ];

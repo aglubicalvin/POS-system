@@ -16,6 +16,12 @@ export interface ShopConnection {
   shopKey: string;
 }
 
+/** A record as it leaves the shop. */
+export interface ShopRecord extends SyncEvent {
+  /** What this PC's clock says as it is sent, so that Supabase can correct the times in it. */
+  sentAt: string;
+}
+
 export interface RecordAnswer {
   eventId: string;
   /** `waiting`: something it belongs to isn't there yet. `refused`: it can't be saved as it is. */
@@ -38,11 +44,12 @@ export interface OfficeStockChange {
   at: string;
 }
 
-export interface OfficePriceChange {
-  changeId: string;
+/** The price that counts, for an item whose price the office has changed at some time. */
+export interface OfficePrice {
   productId: string;
   price: number;
-  at: string;
+  /** The office's last change of it, which says there who made it and why. */
+  changeId: string;
 }
 
 /** What managers and admins may look at on a till. Private details in it are masked. */
@@ -51,12 +58,13 @@ export interface OfficeCopy {
   payroll: Array<Record<string, unknown>>;
   customers: Array<Record<string, unknown>>;
   private: Array<Record<string, unknown>>;
+  /** These the till follows itself. */
+  prices: OfficePrice[];
 }
 
 export interface PullAnswer {
   at: string;
   stock: OfficeStockChange[];
-  prices: OfficePriceChange[];
   copyId: string;
   /** null when it is still the copy the till has. */
   copy: OfficeCopy | null;
@@ -93,7 +101,7 @@ export class ShopClient {
   }
 
   /** At most 200 records, in the order things happened. One answer for each. */
-  async push(events: SyncEvent[], stop?: AbortSignal): Promise<PushAnswer> {
+  async push(events: ShopRecord[], stop?: AbortSignal): Promise<PushAnswer> {
     const answer = (await this.#call('till_push', { p_events: events }, stop)) as Partial<PushAnswer> | null;
     const results = answer?.results;
     if (typeof answer?.at !== 'string' || !Array.isArray(results) || !results.every((r) => typeof r?.eventId === 'string' && ANSWERS.includes(r.status))) {
@@ -105,7 +113,7 @@ export class ShopClient {
   /** What the office changed since then, and the copy for managers unless the till has it already. */
   async pull(since: string | null, copyId: string | null, stop?: AbortSignal): Promise<PullAnswer> {
     const answer = (await this.#call('till_pull', { p_since: since, p_copy_id: copyId }, stop)) as Partial<PullAnswer> | null;
-    if (typeof answer?.at !== 'string' || !Array.isArray(answer.stock) || !Array.isArray(answer.prices) || typeof answer.copyId !== 'string') {
+    if (typeof answer?.at !== 'string' || !Array.isArray(answer.stock) || typeof answer.copyId !== 'string') {
       throw new ShopError('the answer from Supabase makes no sense', 200);
     }
     return { copy: null, ...answer } as PullAnswer;

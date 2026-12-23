@@ -99,7 +99,7 @@ describe('migration 0010: a till that never sent anything can start', () => {
     }
   });
 
-  it('completes the payments that wait, leaves what was sent alone, and does it once', () => {
+  it('completes the payments that wait, takes PINs out of the queue, leaves the rest alone, and does it once', () => {
     mkdirSync(DIR, { recursive: true });
     const file = resolve(DIR, `before-sync-${process.pid}-${Date.now()}.db`);
     files.push(file);
@@ -117,6 +117,13 @@ describe('migration 0010: a till that never sent anything can start', () => {
          VALUES (?, 'dev-1', ?, 'payment.updated', 'payment', ?, ?, ?, ?, '2026-12-01T09:00:00.000Z')`,
       ).run(`event-${id}`, seq, id, JSON.stringify(said(id)), `key-${id}`, status);
     }
+    const staff = { user_id: 'u-1', full_name: 'Old Cashier', role: 'cashier', is_active: 1, created_at: '2026-12-01T08:00:00.000Z', updated_at: '2026-12-01T08:00:00.000Z' };
+    for (const [seq, status] of [[3, 'acked'], [4, 'failed']] as const) {
+      old.prepare(
+        `INSERT INTO outbox (event_id, device_id, seq, event_type, aggregate_type, aggregate_id, payload, idempotency_key, status, created_at)
+         VALUES (?, 'dev-1', ?, 'user.upserted', 'user', 'u-1', ?, ?, ?, '2026-12-01T08:00:00.000Z')`,
+      ).run(`event-staff-${seq}`, seq, JSON.stringify({ ...staff, device_id: null, pin_hash: 'scrypt$old', password_hash: null, mfa_enabled: 0, failed_attempts: 2, locked_until: null }), `key-staff-${seq}`, status);
+    }
     old.close();
 
     const payload = (db: DatabaseSync, id: string) =>
@@ -131,6 +138,8 @@ describe('migration 0010: a till that never sent anything can start', () => {
       try {
         expect(payload(db, 'p-waits'), time).toEqual(complete);
         expect(payload(db, 'p-sent'), time).toEqual(said('p-sent'));
+        const people = db.prepare("SELECT payload FROM outbox WHERE event_type = 'user.upserted' ORDER BY seq").all() as Array<{ payload: string }>;
+        expect(people.map((row) => JSON.parse(row.payload)), time).toEqual([staff, staff].map((person) => ({ ...person, device_id: null })));
         expect(tables(db), time).toHaveLength(2);
         expect(tables(db), time).toEqual(tables(openDb(':memory:')));
         expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migrations WHERE version = '0010'").get(), time).toEqual({ n: 1 });

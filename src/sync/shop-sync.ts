@@ -1,9 +1,9 @@
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
-import { queueChangedRows } from '../domain/outbox-rows.ts';
+import { queueChangedRows, STAFF_FIELDS } from '../domain/outbox-rows.ts';
 import { markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
-import { toSyncEvent, type SyncEvent } from './client.ts';
-import { applyOfficePrice, applyOfficeStock } from './office-changes.ts';
-import { ShopError, type OfficeCopy, type PushAnswer, type RecordAnswer, type ShopClient } from './shop-client.ts';
+import { toSyncEvent } from './client.ts';
+import { applyOfficeStock, followOfficePrices } from './office-changes.ts';
+import { ShopError, type OfficeCopy, type RecordAnswer, type ShopClient, type ShopRecord } from './shop-client.ts';
 
 /**
  * Keeps Supabase up to date with everything that happens on the shop's tills.
@@ -14,13 +14,14 @@ import { ShopError, type OfficeCopy, type PushAnswer, type RecordAnswer, type Sh
  * - A record counts as sent only when Supabase says it is saved. Without an answer it is
  *   sent again, and its ID keeps it from being saved twice.
  * - Every record gets its own answer. One that is refused is kept with the reason for the
- *   manager and tried again later; the others go on.
+ *   manager and tried again later; the others go on. When Supabase itself is in trouble,
+ *   no record gets the blame.
  * - Without internet it tries again, less and less often, and nothing is lost.
  */
 
 /** Supabase gives the public key 3 seconds for a call. Fifty sales take a tenth of one. */
 const MOST_AT_ONCE = 50;
-/** Records that fail one by one, with none that gets through: then it isn't the records. */
+/** So many records that fail one after the other: then it may not be the records. */
 const IN_A_ROW = 5;
 const EVERY_MS = 20_000;
 const SLOWEST_MS = 5 * 60_000;
@@ -161,18 +162,23 @@ export class ShopSync {
   async #once(): Promise<void> {
     if (this.#stop.signal.aborted) this.#stop = new AbortController();
     try {
-      queueChangedRows(this.#db, this.#deviceId);
+      await queueChangedRows(this.#db, this.#deviceId, this.#stop.signal);
       run(
         this.#db,
         "UPDATE outbox SET status = 'pending' WHERE status = 'failed' AND sent_at < ?",
         new Date(Date.now() - REFUSED_AGAIN_MS).toISOString(),
       );
+      let sent = await this.#sendAll();
       // What waited for another record gets through once that one has.
-      for (let round = 0; round < 3; round += 1) {
-        const { saved, waiting } = await this.#sendAll();
-        if (saved === 0 || waiting === 0) break;
+      for (let round = 0; round < 2 && sent.saved > 0 && sent.waiting > 0 && sent.alone.length === 0; round += 1) {
+        sent = await this.#sendAll();
       }
+      // This fails as well when Supabase is in trouble. So whoever fails after it is to blame.
       await this.#askOffice();
+      for (const row of sent.alone) {
+        await this.#send([row]).catch((error) => markFailed(this.#db, row.event_id, blame(error).message));
+      }
+      this.#keep('last_synced_at', nowIso());
       if (this.#problem !== null) this.#log('sync works again');
       this.#problem = null;
       this.#failures = 0;
@@ -185,58 +191,58 @@ export class ShopSync {
     }
   }
 
-  /** Once through everything that isn't saved in Supabase yet, a batch at a time. */
-  async #sendAll(): Promise<{ saved: number; waiting: number }> {
-    let [after, saved, waiting, answered] = [0, 0, 0, 0];
-    const onTheirOwn: Array<{ row: OutboxRow; error: ShopError }> = [];
-    for (;;) {
+  /**
+   * Through everything that isn't saved in Supabase yet, a batch at a time. A record that
+   * fails on its own steps aside for the others, and comes back in `alone`.
+   */
+  async #sendAll(): Promise<{ saved: number; waiting: number; alone: OutboxRow[] }> {
+    let [after, saved, waiting, inARow] = [0, 0, 0, 0];
+    const alone: OutboxRow[] = [];
+    while (inARow < IN_A_ROW) {
       const batch = unsent(this.#db, after, this.#atOnce);
       const last = batch.at(-1);
       if (!last) break;
-      const asked = Date.now();
-      let answer: PushAnswer;
       try {
-        answer = await this.#shop.push(batch.map(toShopRecord), this.#stop.signal);
+        const settled = await this.#send(batch);
+        saved += settled.saved;
+        waiting += settled.waiting;
+        inARow = 0;
+        this.#atOnce = Math.min(MOST_AT_ONCE, this.#atOnce * 2);
       } catch (error) {
-        if (!(error instanceof ShopError) || !error.aboutRecords) throw error;
+        blame(error);
         if (batch.length > 1) {
           this.#atOnce = Math.ceil(batch.length / 2);
           continue;
         }
-        // It fails on its own, so it steps aside for the others.
-        onTheirOwn.push({ row: last, error });
-        if (answered === 0 && onTheirOwn.length >= IN_A_ROW) throw error;
-        after = last.place;
-        continue;
+        alone.push(last);
+        inARow += 1;
       }
-      answered += 1;
-      this.#atOnce = Math.min(MOST_AT_ONCE, this.#atOnce * 2);
-      this.#clockAheadMs = (asked + Date.now()) / 2 - Date.parse(answer.at);
-      const settled = settle(this.#db, batch, answer.results);
-      saved += settled.saved;
-      waiting += settled.waiting;
       after = last.place;
     }
-    const first = onTheirOwn[0];
-    if (first && answered === 0) throw first.error;
-    for (const { row, error } of onTheirOwn) markFailed(this.#db, row.event_id, error.message);
-    return { saved, waiting };
+    return { saved, waiting, alone };
+  }
+
+  async #send(rows: OutboxRow[]): Promise<{ saved: number; waiting: number }> {
+    const sentAt = nowIso();
+    const { results } = await this.#shop.push(rows.map((row) => toShopRecord(row, sentAt)), this.#stop.signal);
+    return settle(this.#db, rows, results);
   }
 
   async #askOffice(): Promise<void> {
     const [first, last] = [this.#kept('first_pull_at'), this.#kept('last_pull_at')];
     // The till starts with its own stock and prices, so nothing from before the first time.
     const since = first && last ? new Date(Math.max(Date.parse(first), Date.parse(last) - OVERLAP_MS)).toISOString() : null;
+    const asked = Date.now();
     const answer = await this.#shop.pull(since, this.#copy?.id ?? null, this.#stop.signal);
-    transaction(this.#db, () => {
-      for (const change of answer.stock) applyOfficeStock(this.#db, change);
-      for (const change of answer.prices) applyOfficePrice(this.#db, change, this.#deviceId, this.#clockAheadMs);
-      this.#keep('first_pull_at', first ?? answer.at);
-      this.#keep('last_pull_at', answer.at);
-      this.#keep('last_synced_at', nowIso());
-    });
+    this.#clockAheadMs = (asked + Date.now()) / 2 - Date.parse(answer.at);
     if (answer.copy) this.#copy = { id: answer.copyId, at: answer.at, data: answer.copy };
     else if (this.#copy) this.#copy = { ...this.#copy, at: answer.at };
+    transaction(this.#db, () => {
+      for (const change of answer.stock) applyOfficeStock(this.#db, change);
+      followOfficePrices(this.#db, this.#copy?.data.prices ?? [], this.#deviceId);
+      this.#keep('first_pull_at', first ?? answer.at);
+      this.#keep('last_pull_at', answer.at);
+    });
   }
 
   #kept(key: string): string | null {
@@ -257,11 +263,14 @@ function unsent(db: Db, after: number, limit: number): Array<OutboxRow & { place
   );
 }
 
-/** Of a member of staff only this leaves the shop: never a PIN or password, not even its hash. */
-const STAFF_FIELDS = ['user_id', 'full_name', 'role', 'is_active', 'created_at', 'updated_at'];
+/** The error, when the records that were sent may be the reason for it. Any other is thrown on. */
+function blame(error: unknown): ShopError {
+  if (error instanceof ShopError && error.aboutRecords) return error;
+  throw error;
+}
 
-function toShopRecord(row: OutboxRow): SyncEvent {
-  const event = toSyncEvent(row);
+function toShopRecord(row: OutboxRow, sentAt: string): ShopRecord {
+  const event = { ...toSyncEvent(row), sentAt };
   if (event.eventType !== 'user.upserted') return event;
   return { ...event, payload: Object.fromEntries(STAFF_FIELDS.map((field) => [field, event.payload[field]])) };
 }

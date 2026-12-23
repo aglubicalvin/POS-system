@@ -17,6 +17,8 @@
 --   - a sale is saved as it was charged. When the price list says something else it is
 --     marked for a check, never changed;
 --   - a payment counts once, and a transaction number can be on one payment only;
+--   - more money or more goods than the sale had is saved as well, because it did come in or
+--     go out, and marked for a check;
 --   - the records themselves are not kept a second time, and a PIN is never saved here.
 --
 -- Voided sales no longer count in the dashboard, and a refund takes its profit back.
@@ -27,7 +29,7 @@
 -- 1. The secret a shop connects with
 -- ------------------------------------------------------------------
 create table public.shop_keys (
-  key_id       uuid primary key default gen_random_uuid(),
+  key_id       uuid primary key, -- the ID of the request that made it
   shop_name    text not null check (length(shop_name) between 1 and 80),
   secret_hash  text not null unique, -- the secret itself is shown once and never saved
   created_by   uuid not null references public.profiles (id),
@@ -45,21 +47,30 @@ language sql immutable set search_path = '' as $$
   select encode(sha256(convert_to(p_secret, 'UTF8')), 'hex');
 $$;
 
-create function public.admin_create_shop_key(p_shop_name text) returns text
+-- Nobody can look a secret up again. So when the answer got lost, the same request gives the
+-- same key a new one, as long as no till has used it.
+create function public.admin_create_shop_key(p_request_id uuid, p_shop_name text) returns text
 language plpgsql security definer set search_path = '' as $$
 declare
   v_name   text := nullif(trim(p_shop_name), '');
   v_secret text := 'shop_' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
-  v_key_id uuid;
 begin
   if not public.is_admin() then
     raise exception 'only an admin may connect a shop' using errcode = '42501';
   end if;
   if v_name is null or length(v_name) > 80 then raise exception 'enter the name of the shop, at most 80 letters'; end if;
-  insert into public.shop_keys (shop_name, secret_hash, created_by)
-  values (v_name, public.shop_key_hash(v_secret), auth.uid())
-  returning key_id into v_key_id;
-  perform public.office_audit('shop.connected', 'shop_key', v_key_id::text, jsonb_build_object('shop', v_name));
+  if p_request_id is null then raise exception 'this request has no ID'; end if;
+  insert into public.shop_keys (key_id, shop_name, secret_hash, created_by)
+  values (p_request_id, v_name, public.shop_key_hash(v_secret), auth.uid())
+  on conflict (key_id) do nothing;
+  if found then
+    perform public.office_audit('shop.connected', 'shop_key', p_request_id::text, jsonb_build_object('shop', v_name));
+    return v_secret;
+  end if;
+  update public.shop_keys k set secret_hash = public.shop_key_hash(v_secret)
+   where k.key_id = p_request_id and k.shop_name = v_name and k.created_by = auth.uid()
+     and k.last_used_at is null and k.cancelled_at is null;
+  if not found then raise exception 'this request already made a key: begin again to make another one'; end if;
   return v_secret;
 end;
 $$;
@@ -264,7 +275,6 @@ begin
     raise exception 'this sale was already undone';
   end if;
   v_total := case p_kind when 'void' then o.total else (p->>'refundedTotal')::bigint end;
-  -- The money has left the shop, so it is saved even when it is more than the sale was.
   v_check := v_number <> p->>'receiptNumber' or v_total + (
     select coalesce(sum(r.total), 0) from public.sales r where r.original_sale_id = o.sale_id and r.kind = 'refund') > o.total;
 
@@ -273,9 +283,7 @@ begin
     subtotal, discount_total, tax_total, total, kind, original_sale_id, status, sync_state, created_at, payment_channel
   ) values (
     p_sale_id, p_device, v_number, case when p ? 'shiftId' then p->>'shiftId' else o.shift_id end, p->>'userId', o.currency,
-    case p_kind when 'void' then o.subtotal       else coalesce((p->>'subtotal')::bigint, v_total) end,
-    case p_kind when 'void' then o.discount_total else coalesce((p->>'discountTotal')::bigint, 0) end,
-    case p_kind when 'void' then o.tax_total      else coalesce((p->>'taxTotal')::bigint, 0) end,
+    o.subtotal, o.discount_total, o.tax_total, -- a refund's own are worked out from its lines below
     v_total, p_kind, o.sale_id, 'completed', case when v_check then 'disputed' else 'synced' end, v_at, null
   );
   if p_kind = 'void' then
@@ -292,7 +300,9 @@ begin
     )
     select coalesce(x."itemId", gen_random_uuid()::text), p_sale_id, x."productId", coalesce(x.sku, s.sku),
            coalesce(x.name, s.name), x.quantity, coalesce(x."unitPrice", s.unit_price), coalesce(x.discount, 0),
-           coalesce(x."taxRateBp", s.tax_rate_bp), coalesce(x.tax, 0), x."lineTotal", coalesce(s.price_source, 'catalog')
+           coalesce(x."taxRateBp", s.tax_rate_bp),
+           coalesce(x.tax, round(s.tax * x."lineTotal"::numeric / nullif(s.line_total, 0)), 0), x."lineTotal",
+           coalesce(s.price_source, 'catalog')
       from jsonb_to_recordset(p->'lines') as x(
              "itemId" text, "productId" text, sku text, name text, quantity bigint, "unitPrice" bigint, discount bigint,
              "taxRateBp" bigint, tax bigint, "lineTotal" bigint)
@@ -301,6 +311,19 @@ begin
          where y.sale_id = o.sale_id and y.product_id = x."productId" order by y.item_id limit 1
       ) s on true;
     if not found then raise exception 'this refund has no items'; end if;
+    -- The money has left the shop and the goods are back, so all of it is saved. When it is
+    -- more than the sale had, or its lines say something else, it is marked for a check.
+    update public.sales r
+       set subtotal = v_total - l.tax, discount_total = l.discount, tax_total = l.tax,
+           sync_state = case when v_check or l.total <> v_total or exists (
+             select 1 from public.sale_items y join public.sales t on t.sale_id = y.sale_id
+              where t.sale_id = o.sale_id or t.original_sale_id = o.sale_id
+              group by y.product_id having sum(case t.kind when 'sale' then y.quantity else -y.quantity end) < 0
+           ) then 'disputed' else 'synced' end
+      from (select sum(y.line_total) as total, sum(y.discount) as discount, sum(y.tax) as tax
+              from public.sale_items y where y.sale_id = p_sale_id) l
+     where r.sale_id = p_sale_id
+    returning r.sync_state = 'disputed' into v_check;
   end if;
   for i in select s.product_id, s.quantity from public.sale_items s where s.sale_id = p_sale_id order by s.product_id, s.item_id loop
     perform public.till_stock(p_device, gen_random_uuid()::text, i.product_id, i.quantity, p_kind, 'sale', p_sale_id,
@@ -339,8 +362,9 @@ begin
     select s.device_id into v_device from public.sales s where s.sale_id = p->>'saleId';
     if not found then raise exception 'waiting for the sale it belongs to' using errcode = '23503'; end if;
     if v_device = 'office' then raise exception 'money for a hire purchase contract is recorded in the office'; end if;
-    if v_method is null or v_method not in ('cash', 'mobile_money', 'card', 'bank_transfer', 'credit') then
-      raise exception 'this payment does not say how it was paid';
+    -- Buying on credit brings no money in, so that is no payment.
+    if coalesce(v_method, '') not in ('cash', 'mobile_money', 'card', 'bank_transfer') then
+      raise exception 'this payment does not say how the money came in';
     end if;
   end if;
 
@@ -372,6 +396,11 @@ begin
     update public.sales s
        set payment_channel = case v_method when 'cash' then 'cash' when 'mobile_money' then 'momo' end
      where s.sale_id = p->>'saleId' and s.payment_channel is null and v_method in ('cash', 'mobile_money');
+  end if;
+  if v_status = 'confirmed' then
+    update public.sales s set sync_state = 'disputed'
+     where s.sale_id = coalesce(v_old.sale_id, p->>'saleId')
+       and s.total < (select sum(x.amount) from public.payments x where x.sale_id = s.sale_id and x.status = 'confirmed');
   end if;
   return '{}';
 end;
@@ -439,13 +468,16 @@ end;
 $$;
 
 -- The till looks after its products. Only the price can change in the office too, and
--- there the later change counts, whatever else was edited on the till since.
-create function public.till_product(p_device text, p jsonb) returns jsonb
+-- there the later change counts, whatever else was edited on the till since. A till that
+-- doesn't say when it set the price leaves the office's alone. The till's clock may be wrong,
+-- so its times are moved by what it said the time was when it sent them (p_sent_at).
+create function public.till_product(p_device text, p jsonb, p_sent_at timestamptz) returns jsonb
 language plpgsql set search_path = '' as $$
 declare
   v_id     text        := p->>'product_id';
-  v_at     timestamptz := least((p->>'updated_at')::timestamptz, now());
-  v_priced timestamptz := least(coalesce((p->>'price_set_at')::timestamptz, v_at), now());
+  v_ahead  interval    := coalesce(p_sent_at, now()) - now();
+  v_at     timestamptz := least((p->>'updated_at')::timestamptz - v_ahead, now());
+  v_priced timestamptz := (p->>'price_set_at')::timestamptz - v_ahead;
   v_office timestamptz;
 begin
   if exists (select 1 from public.products x where x.sku = trim(p->>'sku') and x.product_id <> v_id) then
@@ -465,7 +497,8 @@ begin
      set sku = excluded.sku, name = excluded.name, cost_price = excluded.cost_price, tax_rate_bp = excluded.tax_rate_bp,
          low_stock_threshold = excluded.low_stock_threshold, is_active = excluded.is_active, version = excluded.version,
          updated_at = excluded.updated_at,
-         unit_price = case when v_office > v_priced then x.unit_price else excluded.unit_price end
+         unit_price = case when v_office > least(v_priced, now()) or v_office is not null and v_priced is null
+                           then x.unit_price else excluded.unit_price end
    where excluded.updated_at >= x.updated_at;
   return '{}';
 end;
@@ -549,7 +582,7 @@ begin
     when 'shift.opened'           then public.till_shift(v_type, v_device, p)
     when 'shift.closed'           then public.till_shift(v_type, v_device, p)
     when 'user.upserted'          then public.till_staff(p)
-    when 'product.upserted'       then public.till_product(v_device, p)
+    when 'product.upserted'       then public.till_product(v_device, p, (p_event->>'sentAt')::timestamptz)
     when 'customer.added'         then public.till_customer(v_type, p)
     when 'customer.private_saved' then public.till_customer(v_type, p)
     when 'hp.witness_saved'       then public.till_customer(v_type, p)
@@ -582,8 +615,9 @@ $$;
 -- ------------------------------------------------------------------
 -- 5. The two functions a till server may call
 -- ------------------------------------------------------------------
--- p_events: [{eventId, deviceId, seq, eventType, aggregateId, payload}], in the order
--- things happened. The answer has one result per record, in the same order.
+-- p_events: [{eventId, deviceId, seq, eventType, aggregateId, payload, sentAt}], in the order
+-- things happened. sentAt is what the till's clock says when it sends them. The answer has one
+-- result per record, in the same order.
 create function public.till_push(p_secret text, p_events jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -634,10 +668,15 @@ begin
 end;
 $$;
 
--- stock and prices: what the office changed since p_since, each with an ID, so the till can
--- ask for an overlap and still do each one once. Without p_since there is nothing: a till
--- starts with its own figures. copy: what managers may look at on a till, private details
--- masked; left out when it is still the one the till has (p_copy_id).
+-- stock: what the office changed since p_since, each with an ID, so the till can ask for an
+-- overlap and still do each one once. Without p_since there is nothing: a till starts with its
+-- own stock. copy: how things stand now, left out when it is still the one the till has
+-- (p_copy_id):
+--   prices     of every item whose price the office ever changed, the price that counts now,
+--              whoever set it. The till takes it over;
+--   contracts  the shop's paper form, telephone and district or station included: a till
+--              shows it to managers and admins only, and writes down who opened it;
+--   the rest   private details in it are masked.
 create function public.till_pull(p_secret text, p_since timestamptz, p_copy_id text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -659,7 +698,13 @@ begin
                'phone', public.mask_private('phone', c.phone), 'is_active', c.is_active
              ) order by c.full_name, c.customer_id), '[]')
         from public.customers c),
-    'private', public.private_details_masked());
+    'private', public.private_details_masked(),
+    'prices', (
+      select coalesce(jsonb_agg(jsonb_build_object('productId', x.product_id, 'price', x.unit_price, 'changeId', a.audit_id)
+               order by x.product_id), '[]')
+        from (select distinct on (l.product_id) l.product_id, l.audit_id
+                from public.product_price_audit l order by l.product_id, l.created_at desc, l.audit_id) a
+        join public.products x on x.product_id = a.product_id));
   v_copy_id := md5(v_copy::text);
   return jsonb_build_object(
     'at', now(),
@@ -668,11 +713,6 @@ begin
                'changeId', m.movement_id, 'productId', m.product_id, 'quantityDelta', m.quantity_delta,
                'reasonCode', m.reason_code, 'refId', m.ref_id, 'at', m.created_at) order by m.created_at, m.movement_id), '[]')
         from public.stock_movements m where m.device_id = 'office' and m.created_at >= p_since),
-    'prices', (
-      select coalesce(jsonb_agg(jsonb_build_object(
-               'changeId', a.audit_id, 'productId', a.product_id, 'price', a.new_price, 'at', a.created_at)
-             order by a.created_at, a.audit_id), '[]')
-        from public.product_price_audit a where a.created_at >= p_since),
     'copyId', v_copy_id,
     'copy', case when v_copy_id is distinct from p_copy_id then v_copy end);
 end;
@@ -722,7 +762,7 @@ left join profit_daily g on g.day = d.day;
 -- ------------------------------------------------------------------
 revoke execute on function
   public.shop_key_hash(text),
-  public.admin_create_shop_key(text),
+  public.admin_create_shop_key(uuid, text),
   public.admin_cancel_shop_key(uuid),
   public.admin_shop_keys(),
   public.till_check_key(text),
@@ -735,7 +775,7 @@ revoke execute on function
   public.till_stock_change(text, jsonb),
   public.till_shift(text, text, jsonb),
   public.till_staff(jsonb),
-  public.till_product(text, jsonb),
+  public.till_product(text, jsonb, timestamptz),
   public.till_customer(text, jsonb),
   public.till_apply(jsonb),
   public.till_push(text, jsonb),
@@ -743,7 +783,7 @@ revoke execute on function
 from public, anon, authenticated, service_role;
 
 grant execute on function
-  public.admin_create_shop_key(text),
+  public.admin_create_shop_key(uuid, text),
   public.admin_cancel_shop_key(uuid),
   public.admin_shop_keys()
 to authenticated;
