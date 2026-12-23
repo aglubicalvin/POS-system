@@ -48,7 +48,7 @@ Counts change with every pull request, so they are in its description, not here.
 | `WireContractTest` | cross-language event fixture |
 | `MoneyTest` | integer arithmetic, rounding |
 | `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
-| `HirePurchaseRulesTest` (32) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
+| `HirePurchaseRulesTest` (34) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
 | `PrivateDetailsTest` (12) | Ghana cards, districts and witnesses: who sees them, masks, the activity log |
 | `PayrollRulesTest` (42) | monthly rows, the employer's report, the review list, payroll money, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |

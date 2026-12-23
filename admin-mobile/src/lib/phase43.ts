@@ -49,6 +49,8 @@ export interface HirePurchaseContract {
   duration_months: number;
   installment_amount: number;
   deposit: number;
+  /** It never came, so it is owed again. */
+  deposit_reversed: boolean;
   total_amount: number;
   remaining_balance: number;
   status: 'active' | 'completed' | 'defaulted' | 'cancelled';
@@ -141,6 +143,11 @@ export async function listHirePurchasePayments(contractId: string): Promise<Inst
   const { data, error } = await client().from('hire_purchase_payments').select('hp_payment_id,installment_no,amount,paid_amount,waived_amount,due_date,status').eq('contract_id', contractId).order('due_date');
   if (error) throw new Error(`installments query failed: ${error.message}`);
   return (data ?? []) as Installment[];
+}
+
+/** The deposit on a contract's card. One that was reversed is not money that came in. */
+export function depositLine(row: Pick<HirePurchaseContract, 'deposit' | 'deposit_reversed'>): string {
+  return `Deposit ${formatPeso(row.deposit)}${row.deposit_reversed ? ' reversed, owed again' : ''}`;
 }
 
 /** One installment as the schedule shows it. It can be paid in parts, and what is waived was never paid. */
