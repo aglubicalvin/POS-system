@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   contractCountdown,
+  depositLine,
   installmentLine,
   recordPayrollDeduction,
   updatePaymentReconciliation,
@@ -43,6 +44,13 @@ describe('installmentLine', () => {
 
   it('says when a reversed deposit is what is owed', () => {
     expect(installmentLine({ ...row, installment_no: 0 })).toBe('2027-01-29 · deposit GHS 1,075.00 · pending');
+  });
+});
+
+describe('depositLine', () => {
+  it('never shows a reversed deposit as money that came in', () => {
+    expect(depositLine({ deposit: 50_000, deposit_reversed: false })).toBe('Deposit GHS 500.00');
+    expect(depositLine({ deposit: 50_000, deposit_reversed: true })).toBe('Deposit GHS 500.00 reversed, owed again');
   });
 });
 
