@@ -5,6 +5,8 @@
  * All amounts are integer pesewas; text the cashier types is converted with
  * `parseGhs`, never through floating point.
  */
+import { newId } from './shared/ids.js';
+
 const money = (minor) =>
   `${minor < 0 ? '-' : ''}GHS ${Math.trunc(Math.abs(minor) / 100)}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
 
@@ -636,18 +638,19 @@ async function sendCheckout(body) {
 async function checkout(approval) {
   if (state.checkoutInFlight) return;
   $('checkout-error').textContent = '';
-  const cart = { lines: cartLines(), payments: paymentPayload() };
-  // The same cart resent (a retry, or with a manager's approval) keeps its key,
-  // so the server returns the sale it already made instead of a second one.
-  const fingerprint = JSON.stringify(cart);
-  if (fingerprint !== state.checkoutFingerprint) {
-    state.checkoutKey = crypto.randomUUID();
-    state.checkoutFingerprint = fingerprint;
-  }
-  const body = { checkoutKey: state.checkoutKey, ...cart, ...(approval ? { approval } : {}) };
   state.checkoutInFlight = true;
   $('checkout').disabled = true;
+  // Preparing the sale is inside the try too: if it fails, the cashier sees why.
   try {
+    const cart = { lines: cartLines(), payments: paymentPayload() };
+    // The same cart resent (a retry, or with a manager's approval) keeps its key,
+    // so the server returns the sale it already made instead of a second one.
+    const fingerprint = JSON.stringify(cart);
+    if (fingerprint !== state.checkoutFingerprint) {
+      state.checkoutKey = newId();
+      state.checkoutFingerprint = fingerprint;
+    }
+    const body = { checkoutKey: state.checkoutKey, ...cart, ...(approval ? { approval } : {}) };
     const receipt = await sendCheckout(body);
     state.checkoutKey = null;
     state.checkoutFingerprint = null;

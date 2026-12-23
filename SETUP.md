@@ -261,7 +261,15 @@ commits its own schema changes. There is no automatic retry in any outcome.
 ## 8. AI agents and MCP
 
 No agents or MCP servers are used at runtime or required for setup. Conventions
-are in `AGENTS.md`; the absence of MCP and how to add one is in `MCP.md`.
+are in `AGENTS.md`.
+
+For coding agents only, `.mcp.json` declares one MCP server, `context7`, for
+public library documentation. Claude Code asks once whether to trust it; run
+`/mcp` to check it is connected. It needs no key; an optional `CONTEXT7_API_KEY`
+goes in your own user-level config, never in the repository. Details and the
+rules for adding any other server are in `MCP.md`.
+
+The Claude Code hooks in `.claude/settings.json` need Node 24 (`AGENTS.md` §18).
 
 ## 9. External integrations
 

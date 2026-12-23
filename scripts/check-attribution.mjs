@@ -11,17 +11,23 @@
 // Exit 0 when clean; exit 1 and list every offending line otherwise. No dependencies.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** The one place the cutoff lives: commits committed before this UTC date are pre-rule. */
 export const CUTOFF_FILE = new URL('./attribution-cutoff.txt', import.meta.url);
 
-const AI_TOOL =
-  'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0|roo[ -]code|lovable|qodo|sourcegraph cody|grok|deepseek|qwen|llama|perplexity|devstral|jetbrains junie';
+const TOOL =
+  'claude(?:[ -]code)?|anthropic|(?:github )?copilot|openai|chatgpt|gpt-?\\d[\\w.-]*|codex|cursor(?:agent)?|gemini|aider|codeium|windsurf|tabnine|codebuff|amazon q|codewhisperer|replit agent|bolt\\.new|v0|roo[ -]code|lovable|qodo|sourcegraph cody|perplexity|devstral|jetbrains junie';
+// Short model names: they also turn up in ordinary image names and URLs, so a badge
+// matches them only inside the "generated with" phrase.
+const SHORT_MODEL = 'grok|deepseek|qwen|llama';
+const AI_TOOL = `${TOOL}|${SHORT_MODEL}`;
 // Tools whose name is also a person's name: a footer ("Generated with Cody") still
 // names the tool, but a co-author trailer matches them only by their address.
 const NAME_TOOL = 'cline|roo|kiro|trae|cody|mistral';
 const FOOTER_TOOL = `${AI_TOOL}|${NAME_TOOL}`;
+const BADGE_TOOL = `${TOOL}|${NAME_TOOL}`;
 // After the tool name a footer may only add a model name, a version or a (note): never a sentence.
 const FOOTER_TAIL = '(?:\\s+(?:opus|sonnet|haiku|fable|[\\w.-]*\\d[\\w.-]*|\\([^)]*\\)))*';
 // Addresses that belong to an AI tool. A bare name such as "Devin" is a person's name
@@ -29,6 +35,10 @@ const FOOTER_TAIL = '(?:\\s+(?:opus|sonnet|haiku|fable|[\\w.-]*\\d[\\w.-]*|\\([^
 const AI_ADDRESS =
   'anthropic\\.com|cognition\\.ai|cognition-labs\\.com|devin\\.ai|devin-ai-integration\\[bot\\]|cline\\.bot|roocode\\.com|kiro\\.dev|trae\\.ai|sourcegraph\\.com|mistral\\.ai';
 const AI = new RegExp(`\\b(?:${AI_TOOL})\\b|${AI_ADDRESS}`, 'i');
+// An image names a tool from the badge list or its address, or says "generated with/by"
+// any footer tool (separated by spaces, dashes, underscores or %20).
+const BADGE = new RegExp(`\\b(?:${BADGE_TOOL})\\b|${AI_ADDRESS}`, 'i');
+const BADGE_FOOTER = new RegExp(`generated(?:[-_ ]|%20)+(?:with|by)(?:[-_ ]|%20)+(?:${FOOTER_TOOL})\\b`, 'i');
 // A co-author literally named "AI" (case-sensitive, so "Ai Tanaka" or "Kai" pass).
 const AI_NAME = /\bAI\b/;
 
@@ -60,8 +70,11 @@ const RULES = [
     // A badge: a Markdown or HTML image whose alt text or URL names an AI tool or "AI generated/assisted".
     name: 'AI badge',
     test: (line) =>
-      [...line.matchAll(/!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>/gi)].some(([image]) =>
-        AI.test(image) || /\bai[-_ %20]*(?:generated|assisted|powered)|made[-_ %20]+with[-_ %20]+ai\b/i.test(image),
+      [...line.matchAll(/!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>/gi)].some(
+        ([image]) =>
+          BADGE.test(image) ||
+          BADGE_FOOTER.test(image) ||
+          /\bai[-_ %20]*(?:generated|assisted|powered)|made[-_ %20]+with[-_ %20]+ai\b/i.test(image),
       ),
   },
 ];
@@ -135,6 +148,38 @@ function checkCommits(revisionArgs) {
   return found;
 }
 
+/** A path in a form that ignores how many spaces it had, its slashes and (on Windows) its case. */
+function loosePath(path) {
+  const loose = resolve(path).replace(/\\/g, '/').replace(/\s+/g, ' ');
+  return process.platform === 'win32' ? loose.toLowerCase() : loose;
+}
+
+/**
+ * The commit message file named by --message-file. One argument is read as given.
+ * lefthook passes {1} unquoted, so a path with spaces (for example a worktree of a
+ * clone under "C:/Users/x/Business Store") arrives in pieces and the number of spaces
+ * between them is lost: the pieces are accepted only as this repository's own
+ * COMMIT_EDITMSG or MERGE_MSG, whose real path git gives. Anything else is null.
+ */
+export function messageFile(parts) {
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 0) return null;
+  const wanted = loosePath(parts.join(' '));
+  for (const name of ['COMMIT_EDITMSG', 'MERGE_MSG']) {
+    let real;
+    try {
+      real = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', name], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch {
+      return null;
+    }
+    if (real && loosePath(real) === wanted) return real;
+  }
+  return null;
+}
+
 function report(label, hits) {
   for (const hit of hits) console.error(`${label}:${hit.line}: ${hit.rule}: ${hit.text}`);
   return hits.length;
@@ -144,9 +189,14 @@ function main(argv) {
   const [mode, arg, label] = argv;
   let found = 0;
   if (mode === '--message-file') {
-    // lefthook passes {1} unquoted, so a path with spaces (for example a worktree of a
-    // clone under "C:/Users/x/Business Store") arrives split: put it back together.
-    const file = argv.slice(1).join(' ');
+    const file = messageFile(argv.slice(1));
+    if (file === null) {
+      console.error(
+        `--message-file: '${argv.slice(1).join(' ')}' arrived in pieces and is not this repository's commit message` +
+          ' file (COMMIT_EDITMSG or MERGE_MSG), so it is not read. Quote a path that contains spaces.',
+      );
+      return 2;
+    }
     found = report(file, findAttribution(readFileSync(file, 'utf8'), { commitMessage: true }));
   } else if (mode === '--text-file') {
     found = report(label ?? arg, findAttribution(readFileSync(arg, 'utf8'), { commitMessage: false }));
