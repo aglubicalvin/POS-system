@@ -432,7 +432,8 @@ begin
     select x.hp_payment_id, x.amount - x.paid_amount - x.waived_amount as owed, x.waived_amount > 0 as is_waived
       from public.hire_purchase_payments x
      where x.contract_id = v_contract_id and x.status = 'pending'
-     order by coalesce(x.deduction_id = v_deduction_id, false) desc, x.due_date, x.installment_no
+     order by coalesce(x.deduction_id = v_deduction_id, false) desc,
+              x.installment_no = 0 and x.created_at > v_recorded_at, x.due_date, x.installment_no
   loop
     exit when v_left = 0;
     v_take := least(v_left, i.owed);
