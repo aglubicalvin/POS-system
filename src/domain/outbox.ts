@@ -166,8 +166,9 @@ export function markAcked(db: Db, eventId: string): void {
 export function markFailed(db: Db, eventId: string, error: string): void {
   run(
     db,
-    `UPDATE outbox SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE event_id = ?`,
+    `UPDATE outbox SET status = 'failed', attempts = attempts + 1, last_error = ?, sent_at = ? WHERE event_id = ?`,
     error.slice(0, 500),
+    nowIso(),
     eventId,
   );
 }

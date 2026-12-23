@@ -648,7 +648,21 @@ export function refundSale(
         reason: input.reason,
         createdAt: at,
         refundedTotal,
-        lines: planned.map((p) => ({ productId: p.item.product_id, quantity: p.quantity, lineTotal: p.lineTotal })),
+        shiftId,
+        subtotal,
+        discountTotal,
+        taxTotal,
+        lines: planned.map((p) => ({
+          productId: p.item.product_id,
+          sku: p.item.sku,
+          name: p.item.name,
+          quantity: p.quantity,
+          unitPrice: p.item.unit_price,
+          discount: p.discount,
+          taxRateBp: p.item.tax_rate_bp,
+          tax: p.tax,
+          lineTotal: p.lineTotal,
+        })),
       },
     });
 

@@ -1,8 +1,8 @@
 import { DomainError } from './errors.ts';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { get, nowIso, run, transaction, type Db } from '../db/db.ts';
-import { eventIdempotencyKey, newUuid } from './ids.ts';
-import { enqueue } from './outbox.ts';
+import { newUuid } from './ids.ts';
+import { queueRows } from './outbox-rows.ts';
 import type { Role } from './permissions.ts';
 import { PasswordHasher as Argon2Hasher, type LegacyVerifier } from '../auth/password-hasher.ts';
 
@@ -112,38 +112,6 @@ export interface CreateUserInput {
   mfaEnabled?: boolean;
 }
 
-/**
- * User enrollment is a sync event too.
- *
- * The payload is the full row minus one deliberate omission: `device_id` is
- * nulled out. A relaying till cannot know the enrolling device, and a cashier's
- * PIN is only ever valid on the device it was enrolled on — so every OTHER
- * device must receive a store-global row (`apply.ts` refuses bound relayed
- * users). The creating device keeps the binding in its local `users` row; the
- * event just does not ship it.
- */
-function emitUserUpsert(db: Db, emitterDeviceId: string | undefined, user: UserRow): void {
-  const deviceId = emitterDeviceId ?? user.device_id;
-  if (!deviceId) {
-    // No device claims this enrollment — e.g. a headless bootstrap admin — so
-    // there is no outbox it could drain from and no route the server would
-    // accept (the server refuses events claiming another device). Nothing to
-    // enqueue; the row is still local, which is what a device-less enrollment
-    // means.
-    return;
-  }
-  // Per-call key: enrollment is a distinct logical event, not a retry.
-  enqueue(db, {
-    deviceId,
-    eventType: 'user.upserted',
-    aggregateType: 'user',
-    aggregateId: user.user_id,
-    payload: { ...user, device_id: null },
-    createdAt: user.created_at,
-    idempotencyKey: `${eventIdempotencyKey(deviceId, 'user.upserted', user.user_id)}:${newUuid()}`,
-  });
-}
-
 export function createUser(db: Db, input: CreateUserInput, userId: string = newUuid()): UserRow {
   return transaction(db, () => {
     const at = nowIso();
@@ -164,7 +132,9 @@ export function createUser(db: Db, input: CreateUserInput, userId: string = newU
       at,
     );
     const user = getUser(db, userId)!;
-    emitUserUpsert(db, input.emittedByDevice, user);
+    // Without a till of its own (the first admin, made during setup) it is queued before the first sync.
+    const deviceId = input.emittedByDevice ?? user.device_id;
+    if (deviceId) queueRows(db, 'user', deviceId, user.user_id);
     return user;
   });
 }

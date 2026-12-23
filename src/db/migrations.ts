@@ -223,6 +223,36 @@ export const MIGRATIONS: readonly Migration[] = [
                )`);
     },
   },
+  {
+    // Sending everything to Supabase. Device-only:
+    //  - sync_rows: each product, member of staff and payment as it was last queued, so
+    //    that a change is found however it was made (src/domain/outbox-rows.ts);
+    //  - sync_state: when the till last sent and fetched.
+    // Payments that wait to be sent get the fields that were missing in their record.
+    version: '0010',
+    name: 'sync_rows_and_state',
+    needed: (db) => tableSql(db, 'sync_rows') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE sync_rows (
+                 kind         TEXT NOT NULL CHECK (kind IN ('product', 'user', 'payment')),
+                 id           TEXT NOT NULL,
+                 state        TEXT NOT NULL,
+                 price_set_at TEXT,
+                 PRIMARY KEY (kind, id)
+               ) WITHOUT ROWID`);
+      db.exec(`CREATE TABLE sync_state (
+                 key   TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+               ) WITHOUT ROWID`);
+      db.exec(`UPDATE outbox SET payload = (
+                 SELECT json_patch(outbox.payload, json_object(
+                          'method', p.method, 'amount', p.amount, 'provider', p.provider,
+                          'idempotencyKey', p.idempotency_key, 'createdAt', p.created_at))
+                   FROM payments p WHERE p.payment_id = outbox.aggregate_id)
+                WHERE event_type = 'payment.updated' AND status <> 'acked'
+                  AND EXISTS (SELECT 1 FROM payments p WHERE p.payment_id = outbox.aggregate_id)`);
+    },
+  },
 ];
 
 /**

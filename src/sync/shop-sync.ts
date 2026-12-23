@@ -1,0 +1,314 @@
+import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
+import { queueChangedRows } from '../domain/outbox-rows.ts';
+import { markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
+import { toSyncEvent, type SyncEvent } from './client.ts';
+import { applyOfficePrice, applyOfficeStock } from './office-changes.ts';
+import { ShopError, type OfficeCopy, type PushAnswer, type RecordAnswer, type ShopClient } from './shop-client.ts';
+
+/**
+ * Keeps Supabase up to date with everything that happens on the shop's tills.
+ *
+ * Selling never waits for this: a sale is saved on the till server together with its record
+ * in the outbox, and this sends what is in there, for every till, in the order it happened.
+ *
+ * - A record counts as sent only when Supabase says it is saved. Without an answer it is
+ *   sent again, and its ID keeps it from being saved twice.
+ * - Every record gets its own answer. One that is refused is kept with the reason for the
+ *   manager and tried again later; the others go on.
+ * - Without internet it tries again, less and less often, and nothing is lost.
+ */
+
+/** Supabase gives the public key 3 seconds for a call. Fifty sales take a tenth of one. */
+const MOST_AT_ONCE = 50;
+/** Records that fail one by one, with none that gets through: then it isn't the records. */
+const IN_A_ROW = 5;
+const EVERY_MS = 20_000;
+const SLOWEST_MS = 5 * 60_000;
+const REFUSED_AGAIN_MS = 10 * 60_000;
+/** Asking the office for a bit more than what is new catches changes that were saved slowly. */
+const OVERLAP_MS = 24 * 60 * 60_000;
+const CLOCK_MAY_BE_OFF_MS = 2 * 60_000;
+
+export interface SyncStatus {
+  /** When everything was last sent and fetched. Kept when the till server restarts. */
+  lastSyncedAt: string | null;
+  /** Records Supabase doesn't have yet, refused ones included. */
+  toSend: number;
+  refused: number;
+  /** Why the last try didn't work; null when it did. */
+  problem: string | null;
+  /** How far this PC's clock is ahead (or behind, below zero) in minutes; null when it is right. */
+  clockAheadMinutes: number | null;
+}
+
+/** A record that needs a person, or that has been waiting for another one. */
+export interface SyncProblem {
+  eventId: string;
+  what: string;
+  till: string;
+  at: string;
+  refused: boolean;
+  reason: string;
+}
+
+export interface ShopSyncOptions {
+  /** The server PC's own till. Changes that belong to no till are sent in its name. */
+  deviceId?: string;
+  everyMs?: number;
+  log?: (message: string) => void;
+}
+
+export class ShopSync {
+  readonly #db: Db;
+  readonly #shop: Pick<ShopClient, 'push' | 'pull'>;
+  readonly #deviceId: string;
+  readonly #everyMs: number;
+  readonly #log: (message: string) => void;
+
+  #running: Promise<void> | undefined;
+  #timer: NodeJS.Timeout | undefined;
+  #stop = new AbortController();
+  #started = false;
+  #failures = 0;
+  #atOnce = MOST_AT_ONCE;
+  #problem: string | null = null;
+  #clockAheadMs = 0;
+  #copy: { id: string; at: string; data: OfficeCopy } | null = null;
+
+  constructor(db: Db, shop: Pick<ShopClient, 'push' | 'pull'>, options: ShopSyncOptions = {}) {
+    this.#db = db;
+    this.#shop = shop;
+    this.#deviceId = options.deviceId ?? 'server';
+    this.#everyMs = options.everyMs ?? EVERY_MS;
+    this.#log = options.log ?? (() => {});
+  }
+
+  start(): void {
+    if (this.#started) return;
+    this.#started = true;
+    this.#next(0);
+  }
+
+  /** Doesn't wait for a slow answer: what was on its way is sent again after the restart. */
+  async stop(): Promise<void> {
+    this.#started = false;
+    clearTimeout(this.#timer);
+    this.#stop.abort();
+    await this.#running;
+  }
+
+  /** Send and fetch now, or join the try that is going on. Never throws: see `status`. */
+  syncNow(): Promise<void> {
+    this.#running ??= this.#once().finally(() => {
+      this.#running = undefined;
+    });
+    return this.#running;
+  }
+
+  /** Try the refused records again as well, for example after a product code was corrected. */
+  async retry(): Promise<void> {
+    await this.#running;
+    run(this.#db, "UPDATE outbox SET status = 'pending' WHERE status = 'failed'");
+    await this.syncNow();
+  }
+
+  status(): SyncStatus {
+    const counts = get<{ refused: number; all_of_them: number }>(
+      this.#db,
+      "SELECT COALESCE(SUM(status = 'failed'), 0) AS refused, COUNT(*) AS all_of_them FROM outbox WHERE status IN ('pending', 'sent', 'failed')",
+    )!;
+    return {
+      lastSyncedAt: this.#kept('last_synced_at'),
+      toSend: counts.all_of_them,
+      refused: counts.refused,
+      problem: this.#problem,
+      clockAheadMinutes: Math.abs(this.#clockAheadMs) > CLOCK_MAY_BE_OFF_MS ? Math.round(this.#clockAheadMs / 60_000) : null,
+    };
+  }
+
+  /** The error list for the manager, oldest first. */
+  problems(limit = 200): SyncProblem[] {
+    return all<OutboxRow & { till: string | null }>(
+      this.#db,
+      `SELECT o.*, d.name AS till FROM outbox o LEFT JOIN devices d ON d.device_id = o.device_id
+        WHERE o.status = 'failed' OR (o.status IN ('pending', 'sent') AND o.last_error IS NOT NULL)
+        ORDER BY o.rowid LIMIT ?`,
+      limit,
+    ).map((row) => ({
+      eventId: row.event_id,
+      what: describe(row),
+      till: row.till ?? row.device_id,
+      at: row.created_at,
+      refused: row.status === 'failed',
+      reason: row.last_error ?? '',
+    }));
+  }
+
+  /** What the office has on hire purchase, payroll and customers, as it was at `at`. Never on disk. */
+  copy(): { at: string; data: OfficeCopy } | null {
+    return this.#copy;
+  }
+
+  #next(delayMs: number): void {
+    this.#timer = setTimeout(() => {
+      void this.syncNow().then(() => {
+        if (this.#started) this.#next(Math.min(SLOWEST_MS, this.#everyMs * 2 ** this.#failures));
+      });
+    }, delayMs);
+    this.#timer.unref();
+  }
+
+  async #once(): Promise<void> {
+    if (this.#stop.signal.aborted) this.#stop = new AbortController();
+    try {
+      queueChangedRows(this.#db, this.#deviceId);
+      run(
+        this.#db,
+        "UPDATE outbox SET status = 'pending' WHERE status = 'failed' AND sent_at < ?",
+        new Date(Date.now() - REFUSED_AGAIN_MS).toISOString(),
+      );
+      // What waited for another record gets through once that one has.
+      for (let round = 0; round < 3; round += 1) {
+        const { saved, waiting } = await this.#sendAll();
+        if (saved === 0 || waiting === 0) break;
+      }
+      await this.#askOffice();
+      if (this.#problem !== null) this.#log('sync works again');
+      this.#problem = null;
+      this.#failures = 0;
+    } catch (error) {
+      if (this.#stop.signal.aborted) return;
+      const problem = error instanceof Error ? error.message : String(error);
+      if (problem !== this.#problem) this.#log(`sync: ${problem}`);
+      this.#problem = problem;
+      this.#failures = Math.min(this.#failures + 1, 10);
+    }
+  }
+
+  /** Once through everything that isn't saved in Supabase yet, a batch at a time. */
+  async #sendAll(): Promise<{ saved: number; waiting: number }> {
+    let [after, saved, waiting, answered] = [0, 0, 0, 0];
+    const onTheirOwn: Array<{ row: OutboxRow; error: ShopError }> = [];
+    for (;;) {
+      const batch = unsent(this.#db, after, this.#atOnce);
+      const last = batch.at(-1);
+      if (!last) break;
+      const asked = Date.now();
+      let answer: PushAnswer;
+      try {
+        answer = await this.#shop.push(batch.map(toShopRecord), this.#stop.signal);
+      } catch (error) {
+        if (!(error instanceof ShopError) || !error.aboutRecords) throw error;
+        if (batch.length > 1) {
+          this.#atOnce = Math.ceil(batch.length / 2);
+          continue;
+        }
+        // It fails on its own, so it steps aside for the others.
+        onTheirOwn.push({ row: last, error });
+        if (answered === 0 && onTheirOwn.length >= IN_A_ROW) throw error;
+        after = last.place;
+        continue;
+      }
+      answered += 1;
+      this.#atOnce = Math.min(MOST_AT_ONCE, this.#atOnce * 2);
+      this.#clockAheadMs = (asked + Date.now()) / 2 - Date.parse(answer.at);
+      const settled = settle(this.#db, batch, answer.results);
+      saved += settled.saved;
+      waiting += settled.waiting;
+      after = last.place;
+    }
+    const first = onTheirOwn[0];
+    if (first && answered === 0) throw first.error;
+    for (const { row, error } of onTheirOwn) markFailed(this.#db, row.event_id, error.message);
+    return { saved, waiting };
+  }
+
+  async #askOffice(): Promise<void> {
+    const [first, last] = [this.#kept('first_pull_at'), this.#kept('last_pull_at')];
+    // The till starts with its own stock and prices, so nothing from before the first time.
+    const since = first && last ? new Date(Math.max(Date.parse(first), Date.parse(last) - OVERLAP_MS)).toISOString() : null;
+    const answer = await this.#shop.pull(since, this.#copy?.id ?? null, this.#stop.signal);
+    transaction(this.#db, () => {
+      for (const change of answer.stock) applyOfficeStock(this.#db, change);
+      for (const change of answer.prices) applyOfficePrice(this.#db, change, this.#deviceId, this.#clockAheadMs);
+      this.#keep('first_pull_at', first ?? answer.at);
+      this.#keep('last_pull_at', answer.at);
+      this.#keep('last_synced_at', nowIso());
+    });
+    if (answer.copy) this.#copy = { id: answer.copyId, at: answer.at, data: answer.copy };
+    else if (this.#copy) this.#copy = { ...this.#copy, at: answer.at };
+  }
+
+  #kept(key: string): string | null {
+    return get<{ value: string }>(this.#db, 'SELECT value FROM sync_state WHERE key = ?', key)?.value ?? null;
+  }
+
+  #keep(key: string, value: string): void {
+    run(this.#db, 'INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, value);
+  }
+}
+
+function unsent(db: Db, after: number, limit: number): Array<OutboxRow & { place: number }> {
+  return all(
+    db,
+    "SELECT rowid AS place, * FROM outbox WHERE status IN ('pending', 'sent') AND rowid > ? ORDER BY rowid LIMIT ?",
+    after,
+    limit,
+  );
+}
+
+/** Of a member of staff only this leaves the shop: never a PIN or password, not even its hash. */
+const STAFF_FIELDS = ['user_id', 'full_name', 'role', 'is_active', 'created_at', 'updated_at'];
+
+function toShopRecord(row: OutboxRow): SyncEvent {
+  const event = toSyncEvent(row);
+  if (event.eventType !== 'user.upserted') return event;
+  return { ...event, payload: Object.fromEntries(STAFF_FIELDS.map((field) => [field, event.payload[field]])) };
+}
+
+/** Write down what became of each record. One without an answer stays as it was. */
+function settle(db: Db, batch: OutboxRow[], results: RecordAnswer[]): { saved: number; waiting: number } {
+  const answers = new Map(results.map((result) => [result.eventId, result]));
+  let [saved, waiting] = [0, 0];
+  transaction(db, () => {
+    for (const { event_id: id } of batch) {
+      const answer = answers.get(id);
+      if (answer?.status === 'applied' || answer?.status === 'duplicate') {
+        markAcked(db, id);
+        saved += 1;
+      } else if (answer?.status === 'waiting') {
+        run(db, 'UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE event_id = ?', answer.reason ?? 'waiting for another record', id);
+        waiting += 1;
+      } else if (answer) {
+        markFailed(db, id, answer.reason ?? 'refused');
+      }
+    }
+  });
+  return { saved, waiting };
+}
+
+function describe(row: OutboxRow): string {
+  const payload = JSON.parse(row.payload) as Record<string, unknown>;
+  switch (row.event_type) {
+    case 'sale.created':
+      return `Sale ${payload.receiptNumber}`;
+    case 'sale.voided':
+      return `Void ${payload.receiptNumber}`;
+    case 'sale.refunded':
+      return `Refund ${payload.receiptNumber}`;
+    case 'payment.updated':
+      return 'Payment';
+    case 'goods_received.created':
+      return 'Goods received';
+    case 'stock.movement':
+      return 'Stock change';
+    case 'shift.opened':
+      return 'Start of a shift';
+    case 'shift.closed':
+      return 'End of a shift';
+    case 'user.upserted':
+      return `Staff: ${payload.full_name}`;
+    case 'product.upserted':
+      return `Product ${payload.sku} ${payload.name}`;
+  }
+}

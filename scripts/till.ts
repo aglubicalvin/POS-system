@@ -15,6 +15,8 @@ import { configPath, loadTillConfig, TillConfigError, type TillConfig } from '..
 import { openDb } from '../src/db/db.ts';
 import { BackupService } from '../src/ops/backup.ts';
 import { PrintService } from '../src/print/print-service.ts';
+import { ShopClient } from '../src/sync/shop-client.ts';
+import { ShopSync } from '../src/sync/shop-sync.ts';
 import { startTillUi } from '../src/ui/server.ts';
 
 let config: TillConfig;
@@ -61,8 +63,21 @@ if (backups) {
 } else {
   console.log('No backup folder set: add backupDir to till.config.json (see README).');
 }
-const stop = () => void till.close().then(() => {
+const sync = config.sync
+  ? new ShopSync(db, new ShopClient(config.sync), {
+      ...(config.deviceId ? { deviceId: config.deviceId } : {}),
+      log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+    })
+  : undefined;
+if (sync) {
+  console.log(`Sending the shop's records to ${config.sync!.url}`);
+  sync.start();
+} else {
+  console.log('Not connected to Supabase: this shop\'s records stay on this PC (see "Connect the till" in SETUP.md).');
+}
+const stop = () => void till.close().then(async () => {
   backups?.stop();
+  await sync?.stop();
   db.close();
   process.exit(0);
 });
