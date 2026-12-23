@@ -1,11 +1,13 @@
 # MCP — Model Context Protocol Integration
 
-## 1. Status: not integrated
+## 1. Status: none at runtime; one documentation server for development
 
-This project contains **no MCP servers, no MCP client and no AI tool calls at
-runtime**. The product is a POS/server/admin app; nothing in the request path
-depends on a model or on MCP. This document records that fact and the rules that
-would govern adding one, so the decision is explicit rather than accidental.
+This project contains **no MCP client and no AI tool calls at runtime**. The
+product is a POS/server/admin app; nothing in the request path depends on a model
+or on MCP. For development only, `.mcp.json` lists one documentation-lookup server
+(§3); it has no credentials and no access to any database. This document records
+that, and the rules that govern adding any other server, so each decision is
+explicit rather than accidental.
 
 ## 2. What MCP is (brief)
 
@@ -17,10 +19,34 @@ MCP is a protocol that lets an AI client discover and call external tools
 
 | Server | Purpose | Status |
 | --- | --- | --- |
-| — | — | none configured |
+| context7 | Up-to-date public documentation for the libraries we use (Electron, Capacitor, Expo, Playwright, Vitest, Supabase) | development only, in `.mcp.json` |
+| Supabase MCP | Database inspection | **not added**: see below |
 
-There is no `.mcp.json`, no `mcpServers` entry in any config, and no dependency on
-an MCP SDK in `package.json`, `admin-mobile/package.json` or `build.gradle.kts`.
+There is no dependency on an MCP SDK in `package.json`,
+`admin-mobile/package.json` or `build.gradle.kts`, and the till, server and admin
+app never call an MCP server.
+
+### context7
+
+- **Purpose:** look up current library documentation while coding, so agents don't
+  rely on out-of-date knowledge of fast-moving libraries.
+- **Launch:** remote HTTP server, `https://mcp.context7.com/mcp`, declared in
+  `.mcp.json` (project scope). Nothing is installed locally.
+- **Tools:** library search and documentation fetch (read-only, public docs only).
+- **Credentials:** none. An optional `CONTEXT7_API_KEY` (higher rate limits) goes in
+  your own user-level Claude Code config, never in this repository.
+- **Version:** the provider runs it, so it can't be pinned here. Remove the entry
+  from `.mcp.json` to stop using it.
+- **Refusal rules:** queries name libraries and topics only. Never send code from
+  this repository, credentials, customer data or anything from a database.
+
+### Supabase MCP: not added
+
+The official Supabase MCP server can be limited to one project and read-only
+queries, but it signs in with a whole Supabase account and has no table
+allow-list, so it can read the `auth` schema. That breaks §5 (read-only role key,
+allow-listed tables, `auth` denied). Use the Supabase CLI and `server/tools/*`
+(AGENTS.md §3) until the owner decides otherwise.
 
 ## 4. Why none is present
 

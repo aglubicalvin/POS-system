@@ -5,7 +5,8 @@ service and keeps the database. The other tills are browsers on PCs on the same
 private network; they need nothing installed.
 
 Every command here is for an **administrator PowerShell** (Start, type
-PowerShell, right-click, *Run as administrator*) on the till server PC.
+PowerShell, right-click, *Run as administrator*) on the till server PC, except
+the full-screen till window (step 5), which each till PC sets up for itself.
 
 ## Before you start
 
@@ -42,8 +43,26 @@ PowerShell, right-click, *Run as administrator*) on the till server PC.
    example `E:\till-backups`), and the first admin's name and PIN.
 
 4. It prints the address for the other tills, for example
-   `http://192.168.1.20:8787`. On each other till PC, open that address and an
-   admin pairs it with their PIN.
+   `http://192.168.1.20:8787`. Keep it for the next step.
+
+5. On **every till PC, the server PC too**, make the till open by itself, full
+   screen. Sign in to the one Windows account that PC will always use and open a
+   normal PowerShell, not an administrator one. On the server PC:
+
+   ```powershell
+   cd C:\BusinessStore\pos
+   powershell -ExecutionPolicy Bypass -File scripts\windows\till-window.ps1 -Server http://127.0.0.1:8787
+   ```
+
+   On each other till PC, bring `scripts\windows\till-window.ps1` over on a USB
+   drive (here `E:`) and give it the address from step 4:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File E:\till-window.ps1 -Server http://192.168.1.20:8787
+   ```
+
+   Then open **Business Store Till** on the desktop. On the other till PCs, an
+   admin pairs the till there, once, with their PIN.
 
 5. Connect the shop to Supabase, for the office pages and to send its records there:
 
@@ -80,6 +99,35 @@ network) > Private network. The installer does not change this for you.
 If it warns that a firewall rule **blocks** node.exe (someone once answered a
 Windows firewall prompt with "Cancel"), remove that rule in *Windows Defender
 Firewall with Advanced Security*: a block rule wins over the till's allow rule.
+
+### The full-screen till window
+
+- It opens each time that account signs in to Windows, and the till is still
+  paired.
+- **Use one Windows account on each till PC**, the same one every day. Staff say
+  who they are with their own PIN, in the till. A second Windows account on that
+  PC is a second till: paired under the same name, each one cancels the other's
+  pairing; under another name, one drawer's cash is counted in two shifts.
+- It has its own browser profile. A till paired in an ordinary browser window
+  has to be paired once more here. Give it the **same till name**, so that its
+  shifts and sales stay together and the old pairing is cancelled.
+- It opens the till in the new look, once the installed version has it. To go
+  back, change `ui=new` to `ui=old` in the shortcut's Target (right-click it >
+  Properties), on the desktop and in the folder that Windows key + R,
+  `shell:startup` opens.
+- If the till PCs share a Microsoft account that backs the desktop up to OneDrive,
+  turn that backup off on them. Otherwise one PC's shortcut replaces the others',
+  with the wrong address in it.
+- In that profile Edge never offers to save a PIN, never remembers what was typed
+  into a form, and never signs in to a Microsoft account. An ordinary browser
+  window does offer to save PINs, so don't use one as a till.
+- **Don't use Edge's kiosk mode** (`msedge --kiosk`) or a private window for a
+  till. Both forget the pairing every time they close, so every till would need an
+  admin PIN again after each restart.
+- Full screen is not a lock: F11, or holding Esc, leaves it and Alt+F4 closes it.
+  Open it again from the desktop.
+- If the server PC is started after a till, that till shows an error page and
+  tries again by itself. F5 tries at once.
 
 ## Stop and start
 
@@ -211,6 +259,15 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\install-till.ps1 -Unins
 
 Removes the service and the firewall rule. The data and backups stay.
 
+To take the full-screen till window off a till PC, in a normal PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\till-window.ps1 -Remove
+```
+
+The till stays paired. To forget that too, close the till and delete the folder
+the script names.
+
 ## Test on the shop's real PCs before opening
 
 These could not be tested on the development PC (no administrator rights there,
@@ -221,7 +278,11 @@ and the brief allowed no lasting changes):
 - [ ] `sc qprivs BusinessStoreTill` lists only `SeChangeNotifyPrivilege`.
 - [ ] Reboot the server PC: the till is back without anyone logging in.
 - [ ] End `node.exe` in Task Manager: the till is back within about 10 s.
-- [ ] From each other till PC: open the address, pair, log in, sell.
+- [ ] On each till PC: set up the full-screen till window (step 5), pair, log in,
+      sell.
+- [ ] Restart each till PC and sign in to Windows: the till opens full screen by
+      itself and asks who is logging in, not for pairing. Edge never offers to save
+      a PIN.
 - [ ] Three tills selling at the same moment on the real network; the last
       unit of a product sells once.
 - [ ] A PC on guest Wi-Fi (if the shop has one) cannot open the till.

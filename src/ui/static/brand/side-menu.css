@@ -1,7 +1,8 @@
 /*
  * The side menu (see side-menu.js). Open: about 270px, the open tab solid red
  * with white text. Folded: a 76px icon strip with short labels, the open tab
- * light red with dark red text. The menu scrolls on its own.
+ * light red with dark red text. The menu scrolls on its own. On a narrow screen
+ * the open menu lies over the page, which is dimmed behind it.
  */
 
 .till-menu {
@@ -19,6 +20,15 @@
 
 .till-menu-folded .till-menu {
   width: var(--menu-folded);
+}
+
+/* It also takes the tap that closes the menu, so nothing on the page is pressed by it. */
+.till-menu-over::after {
+  content: '';
+  position: fixed;
+  z-index: 14;
+  inset: calc(var(--brand-bar-height) + var(--brand-line)) 0 0;
+  background: var(--ui-overlay);
 }
 
 .till-menu-scroll {
