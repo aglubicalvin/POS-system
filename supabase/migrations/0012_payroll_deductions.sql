@@ -54,9 +54,13 @@ alter table public.hire_purchase_payments
   add column deduction_id uuid references public.payroll_deductions (deduction_id);
 create index hire_purchase_payments_deduction_idx on public.hire_purchase_payments (deduction_id);
 
--- What came in before. A row added by hand says it itself. The old app lowered the row of
--- a contract with every instalment it recorded, so there the payments say it.
-update public.payroll_deductions set received_amount = amount where status = 'paid';
+-- What came in before. A row added by hand says it itself. The row of a contract doesn't:
+-- the old app lowered it with every instalment it recorded, and could mark it as paid with
+-- no payment at all. There the payments say it.
+update public.payroll_deductions d
+   set received_amount = d.amount
+ where d.status = 'paid'
+   and not exists (select 1 from public.hire_purchase_contracts c where c.sale_id = d.sale_id);
 update public.payroll_deductions d
    set received_amount = old.amount
   from (
@@ -254,15 +258,23 @@ end;
 $$;
 
 -- A month's status and what came in for it, from its report lines. Once nothing counts for
--- it any more, the lines that were replaced wait for a decision again.
-create function public.payroll_refresh_deduction(p_deduction_id uuid) returns void
-language sql set search_path = '' as $$
-  update public.payroll_report_lines l
-     set state = 'review', reason = 'the line that replaced this one no longer counts',
-         replaced = false, note = null, decided_by = null, decided_at = null
-   where l.deduction_id = p_deduction_id and l.replaced
-     and not exists (select 1 from public.payroll_report_lines x
-                      where x.deduction_id = p_deduction_id and x.state in ('matched', 'paid'));
+-- it any more, the lines that were replaced wait for a decision again. The answer is which
+-- ones, for the activity log.
+create function public.payroll_refresh_deduction(p_deduction_id uuid) returns uuid[]
+language plpgsql set search_path = '' as $$
+declare
+  v_reopened uuid[];
+begin
+  with reopened as (
+    update public.payroll_report_lines l
+       set state = 'review', reason = 'the line that replaced this one no longer counts',
+           replaced = false, note = null, decided_by = null, decided_at = null
+     where l.deduction_id = p_deduction_id and l.replaced
+       and not exists (select 1 from public.payroll_report_lines x
+                        where x.deduction_id = p_deduction_id and x.state in ('matched', 'paid'))
+    returning l.line_id
+  )
+  select array_agg(r.line_id order by r.line_id) into v_reopened from reopened r;
   update public.payroll_deductions d
      set received_amount = x.received,
          status       = case when x.waiting then 'processed' when x.received > 0 then 'paid' else 'pending' end,
@@ -274,6 +286,8 @@ language sql set search_path = '' as $$
         from public.payroll_report_lines l where l.deduction_id = p_deduction_id
     ) x
    where d.deduction_id = p_deduction_id;
+  return v_reopened;
+end;
 $$;
 
 -- How much of a bank transfer is recorded so far, from reports and by hand.
@@ -477,6 +491,7 @@ declare
   v_received     bigint;
   v_other        text;
   v_replaced     uuid[];
+  v_reopened     uuid[];
 begin
   if not public.is_admin() then raise exception 'only an admin may decide about a payroll line' using errcode = '42501'; end if;
   perform public.payroll_lock();
@@ -532,13 +547,15 @@ begin
          deduction_id = case when p_count_it then v_deduction_id else l.deduction_id end,
          replaced = false, note = v_note, decided_by = auth.uid(), decided_at = now()
    where l.line_id = p_line_id;
-  perform public.payroll_refresh_deduction(m.deduction_id)
-     from (select distinct unnest(array[v_line.deduction_id, v_deduction_id]) as deduction_id) m
-    where m.deduction_id is not null;
+  select array_agg(x.line_id) into v_reopened
+    from (select distinct unnest(array[v_line.deduction_id, v_deduction_id]) as deduction_id) m
+   cross join lateral unnest(public.payroll_refresh_deduction(m.deduction_id)) as x (line_id)
+   where m.deduction_id is not null;
   perform public.office_audit(case when p_count_it then 'payroll.line_counted' else 'payroll.line_set_aside' end,
     'payroll_report_line', p_line_id::text, jsonb_build_object(
       'month', v_report.deduction_month, 'staff_number', v_line.staff_number, 'amount', v_line.amount,
-      'customer_id', v_customer_id, 'reason', v_line.reason, 'note', v_note, 'replaces', v_replaced));
+      'customer_id', v_customer_id, 'reason', v_line.reason, 'note', v_note, 'replaces', v_replaced,
+      'reopened', v_reopened));
 end;
 $$;
 
@@ -546,8 +563,9 @@ $$;
 create function public.admin_discard_payroll_report(p_report_id uuid, p_reason text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
-  v_reason text := trim(p_reason);
-  v_month  text;
+  v_reason   text := trim(p_reason);
+  v_month    text;
+  v_reopened uuid[];
 begin
   if not public.is_admin() then raise exception 'only an admin may discard a payroll report' using errcode = '42501'; end if;
   if v_reason is null or length(v_reason) < 3 then raise exception 'say why the report is discarded'; end if;
@@ -561,11 +579,12 @@ begin
   returning r.deduction_month into v_month;
   if not found then raise exception 'report not found, or already discarded'; end if;
   update public.payroll_report_lines l set state = 'set_aside', replaced = false where l.report_id = p_report_id;
-  perform public.payroll_refresh_deduction(d.deduction_id)
-     from (select distinct l.deduction_id from public.payroll_report_lines l
-            where l.report_id = p_report_id and l.deduction_id is not null) d;
+  select array_agg(x.line_id) into v_reopened
+    from (select distinct l.deduction_id from public.payroll_report_lines l
+           where l.report_id = p_report_id and l.deduction_id is not null) d
+   cross join lateral unnest(public.payroll_refresh_deduction(d.deduction_id)) as x (line_id);
   perform public.office_audit('payroll.report_discarded', 'payroll_report', p_report_id::text,
-    jsonb_build_object('month', v_month, 'reason', v_reason));
+    jsonb_build_object('month', v_month, 'reason', v_reason, 'reopened', v_reopened));
 end;
 $$;
 
@@ -596,7 +615,8 @@ begin
 
   select * into v_receipt from public.payroll_receipts r where r.request_id = p_request_id;
   if found then
-    if (v_receipt.received_on, v_receipt.reference, v_receipt.transfer_total) is distinct from (p_received_on, v_reference, p_transfer_total)
+    -- The transfer's whole amount may have been corrected since, so it isn't compared.
+    if (v_receipt.received_on, v_receipt.reference) is distinct from (p_received_on, v_reference)
        or exists (select 1 from public.payroll_report_lines x
                    where (x.line_id = any (p_line_ids)) is distinct from (x.receipt_id = p_request_id)
                      and (x.line_id = any (p_line_ids) or x.receipt_id = p_request_id)) then
@@ -696,8 +716,11 @@ begin
 end;
 $$;
 
--- The whole amount of a transfer was typed wrong.
-create function public.admin_correct_payroll_transfer(p_reference text, p_transfer_total bigint, p_reason text) returns void
+-- The whole amount of a transfer was typed wrong. p_from is the wrong amount, as the admin
+-- saw it, so a request that comes twice never undoes somebody else's correction.
+create function public.admin_correct_payroll_transfer(
+  p_reference text, p_from bigint, p_transfer_total bigint, p_reason text
+) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   v_reference text := trim(p_reference);
@@ -711,6 +734,9 @@ begin
   select * into v_receipt from public.payroll_receipts r where upper(r.reference) = upper(v_reference) limit 1;
   if not found then raise exception 'no payroll money has transaction number %', v_reference; end if;
   if v_receipt.transfer_total = p_transfer_total then return; end if;
+  if v_receipt.transfer_total is distinct from p_from then
+    raise exception 'this transfer is recorded with % now: look at it again', public.ghs_text(v_receipt.transfer_total);
+  end if;
   v_recorded := public.payroll_transfer_recorded(v_reference);
   if p_transfer_total is null or p_transfer_total < v_recorded then
     raise exception '% of this transfer is already recorded: enter the whole amount that the bank shows', public.ghs_text(v_recorded);
@@ -840,7 +866,7 @@ revoke execute on function
   public.admin_resolve_payroll_line(uuid, boolean, text, uuid),
   public.admin_discard_payroll_report(uuid, text),
   public.admin_mark_payroll_paid(uuid, uuid[], date, text, bigint),
-  public.admin_correct_payroll_transfer(text, bigint, text),
+  public.admin_correct_payroll_transfer(text, bigint, bigint, text),
   public.office_note_payroll_line(uuid, text)
 from public, anon, authenticated, service_role;
 
@@ -851,6 +877,6 @@ grant execute on function
   public.admin_resolve_payroll_line(uuid, boolean, text, uuid),
   public.admin_discard_payroll_report(uuid, text),
   public.admin_mark_payroll_paid(uuid, uuid[], date, text, bigint),
-  public.admin_correct_payroll_transfer(text, bigint, text),
+  public.admin_correct_payroll_transfer(text, bigint, bigint, text),
   public.office_note_payroll_line(uuid, text)
 to authenticated;
