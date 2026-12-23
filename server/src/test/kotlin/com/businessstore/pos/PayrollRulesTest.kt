@@ -110,13 +110,29 @@ class PayrollRulesTest {
         contract(kojo, 6_000, months = 2)
         val file = arrayOf("S-1" to 32_500L, "123" to 2_000L, "777" to 100L, "777" to 50L)
         val request = UUID.randomUUID()
-        report(*file, request = request)
+        val answer = report(*file, request = request)
+        assertEquals(listOf("0", "1", "32500", "3"), answer)
         markPaid(line("S-1", 32_500), total = 32_500)
         val before = everything()
 
-        assertEquals(listOf("4", "0", "0", "0"), report(*file, request = request), "the same request")
+        assertEquals(answer, report(*file, request = request), "the same request gets its first answer")
         assertEquals(listOf("4", "0", "0", "0"), report(*file.reversedArray()), "a new request, the lines in another order")
         assertEquals(before, everything())
+    }
+
+    @Test
+    fun `an import that is sent again gets its first answer, whatever was imported since`() {
+        contract(esi, 390_000, months = 12)
+        val request = UUID.randomUUID()
+        val answer = report("S-1" to 32_000L, request = request)
+        report("S-1" to 32_500L) // another admin has the corrected report already
+        val before = everything()
+        assertEquals(answer, report("S-1" to 32_000L, request = request))
+        assertEquals(before, everything())
+
+        refusedReport("this request already imported a different report", "S-1" to 32_500L, request = request)
+        discard("The wrong file", of = line("S-1", 32_000))
+        refusedReport("this report was discarded since", "S-1" to 32_000L, request = request)
     }
 
     @Test
