@@ -889,12 +889,16 @@ class CleanReplayMigrationTest {
             fun asAdmin(sql: String) = callAs(db, admin, sql)
             run("INSERT INTO customers (customer_id, staff_number, full_name) VALUES ('$OLD_CUSTOMER', 'S-1', 'Esi')")
             run("INSERT INTO payroll_deductions (customer_id, amount, deduction_month, status) VALUES ('$OLD_CUSTOMER', 700, '2026-01', 'paid')")
+            run("INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status) VALUES ('$OLD_CUSTOMER', 'replay-sale', 30, '2026-02', 'paid')")
             // 10.00 over 4 months the old way, one month paid, and 5.00 over 2 months under 0011.
             asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 2, 500, 0, 4, current_date)")
             asAdmin("SELECT admin_pay_hire_purchase_installment((SELECT hp_payment_id FROM hire_purchase_payments ORDER BY due_date LIMIT 1))")
             // And 6.00 over 2 months, all paid: the old app lowered its single row to 0.
             val settled = asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 1, 600, 0, 2, current_date)")!!
             repeat(2) { asAdmin("SELECT admin_pay_hire_purchase_installment((${instalmentsOf(settled)} LIMIT 1 OFFSET $it))") }
+            // And 4.00 over 2 months: nothing was paid, but someone tapped its row as paid.
+            val tapped = asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 1, 400, 0, 2, current_date)")!!
+            run("UPDATE payroll_deductions SET status = 'paid' WHERE sale_id = (SELECT sale_id FROM hire_purchase_contracts WHERE contract_id = '$tapped')")
             apply(db, "0011_hire_purchase_rules.sql")
             asAdmin("SELECT admin_set_hp_rate(0)")
             asAdmin(
@@ -904,11 +908,11 @@ class CleanReplayMigrationTest {
             val before = scalarString(db, rows)
 
             apply(db, "0012_payroll_deductions.sql")
-            // The first month: 2.50 of the new contract. Then 2.50 + 2.50, 2.50 and 2.50.
-            assertEquals("250 pending, 500 pending, 250 pending, 250 pending", scalarString(db, "$rows WHERE from_schedule"))
+            // The first month: 2.50 of the new contract and 2.00. Then 2.50 + 2.50 + 2.00, 2.50 and 2.50.
+            assertEquals("450 pending, 700 pending, 250 pending, 250 pending", scalarString(db, "$rows WHERE from_schedule"))
             assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_deductions WHERE status = 'cancelled'"), "the old single row")
-            // 7.00 by hand, 2.50 for the part-paid contract and 6.00 for the settled one.
-            assertEquals("1550", scalarString(db, "SELECT total_payroll_deductions::text FROM customer_purchase_summary"))
+            // 7.00 by hand, 0.30 for an ordinary sale, 2.50 for the part-paid contract, 6.00 for the settled one, and nothing for the tapped one.
+            assertEquals("1580", scalarString(db, "SELECT total_payroll_deductions::text FROM customer_purchase_summary"))
 
             apply(db, "0012_payroll_deductions.rollback.sql")
             assertEquals(before, scalarString(db, rows))
@@ -1019,7 +1023,7 @@ class CleanReplayMigrationTest {
             "admin_pay_hire_purchase_installment(uuid)",
             "admin_preview_payroll_report(text,jsonb)", "admin_import_payroll_report(uuid,text,text,jsonb)",
             "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
-            "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(text,bigint,text)",
+            "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(text,bigint,bigint,text)",
             "office_note_payroll_line(uuid,text)",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",

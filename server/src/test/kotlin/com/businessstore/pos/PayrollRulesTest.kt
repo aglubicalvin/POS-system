@@ -235,11 +235,16 @@ class PayrollRulesTest {
         decide(first, count = false, note = "The last one is right")
         discard("Not this one either", of = fourth)
         assertEquals("set_aside", state(first), "an admin set this one aside, no other line did")
+        assertEquals(
+            listOf(listOf("payroll.report_discarded", "[\"$first\"]"), listOf("payroll.line_set_aside", "[\"$first\"]")),
+            office.rows("SELECT action, details->>'reopened' FROM audit_log WHERE details->>'reopened' IS NOT NULL ORDER BY seq"),
+            "the log says which line waits again",
+        )
         assertBooksAgree()
     }
 
     @Test
-    fun `one staff number never counts for two customers in one month`() {
+    fun `a later report never counts one staff number for another customer as well`() {
         contract(esi, 390_000, months = 12)
         contract(kojo, 6_000, months = 2)
         report("S-1" to 32_500L)
@@ -251,6 +256,19 @@ class PayrollRulesTest {
         decide(hers, count = false, note = "This was Kojo's")
         decide(his, count = true, note = "He has her old number", customer = kojo)
         assertEquals(listOf("set_aside", "matched"), listOf(hers, his).map(::state))
+    }
+
+    @Test
+    fun `two lines of one report under the same staff number can be two customers' money`() {
+        contract(esi, 390_000, months = 12)
+        contract(kojo, 6_000, months = 2)
+        report("S-1" to 32_500L, "S-1" to 3_000L)
+        val (hers, his) = listOf(32_500L, 3_000L).map { line("S-1", it) }
+        decide(hers, count = true, note = "Hers")
+        decide(his, count = true, note = "The employer used her number for him", customer = kojo)
+        markPaid(hers, his, total = 35_500)
+        assertEquals(listOf("32500", "3000"), listOf(esi, kojo).map(::received))
+        assertBooksAgree()
     }
 
     @Test
@@ -383,7 +401,6 @@ class PayrollRulesTest {
         val request = UUID.randomUUID()
         markPaid(line, total = 32_500, request = request)
         refusedPaid("this request already recorded other money", line, total = 32_500, reference = "BNK-2", request = request)
-        refusedPaid("this request already recorded other money", line, total = 32_501, request = request)
         refusedPaid("this request already recorded other money", total = 32_500, request = request)
         refusedDecision("this line is already recorded as received", line, count = false)
     }
@@ -400,7 +417,7 @@ class PayrollRulesTest {
             "add up to GHS 30.00, but the transfer brought in GHS 354.99 and GHS 325.00 of it is already recorded",
             line("123", 3_000), total = 35_499, reference = " bnk-1 ",
         )
-        office.rows(admin, CORRECT, "BNK-1", 40_000L, "Typed wrong")
+        office.rows(admin, CORRECT, "BNK-1", 35_499L, 40_000L, "Typed wrong")
         markPaid(line("123", 3_000), total = 40_000)
         office.refused(admin, "only GHS 45.00 of this transfer is not recorded yet", BY_TRANSFER, UUID.randomUUID(), contract, 4_501L, "bnk-1")
         office.rows(admin, BY_TRANSFER, UUID.randomUUID(), contract, 4_500L, "bnk-1")
@@ -448,26 +465,47 @@ class PayrollRulesTest {
         markPaid(line("S-1", 32_500), total = 400_000) // one zero too many
         val before = everything()
         refusedPaid("this transfer was recorded with GHS 4,000.00 before", line("123", 3_000), total = 40_000)
-        fun refusedCorrection(reason: String, total: Long?, why: String? = "Typed wrong", reference: String = "BNK-1") =
-            office.refused(admin, reason, CORRECT, reference, total, why)
+        fun refusedCorrection(
+            reason: String, total: Long?, why: String? = "Typed wrong", reference: String = "BNK-1", from: Long? = 400_000,
+        ) = office.refused(admin, reason, CORRECT, reference, from, total, why)
         refusedCorrection("say why", 40_000, why = " ")
         refusedCorrection("GHS 325.00 of this transfer is already recorded", 32_499)
         refusedCorrection("GHS 325.00 of this transfer is already recorded", null)
         refusedCorrection("no payroll money has transaction number BNK-2", 40_000, reference = "BNK-2")
+        refusedCorrection("this transfer is recorded with GHS 4,000.00 now", 40_000, from = 390_000)
+        refusedCorrection("this transfer is recorded with GHS 4,000.00 now", 40_000, from = null)
         assertEquals(before, everything())
 
-        repeat(2) { office.rows(admin, CORRECT, " bnk-1 ", 40_000L, "Typed wrong") }
-        markPaid(line("123", 3_000), total = 40_000)
+        repeat(2) { office.rows(admin, CORRECT, " bnk-1 ", 400_000L, 40_000L, "Typed wrong") }
+        // Somebody else looked at the bank again. The first request, sent once more, doesn't undo that.
+        office.rows(admin, CORRECT, "BNK-1", 40_000L, 39_000L, "The bank took a fee")
+        refusedCorrection("this transfer is recorded with GHS 390.00 now", 40_000)
+        markPaid(line("123", 3_000), total = 39_000)
         assertEquals(
-            listOf(listOf("BNK-1", "400000", "40000", "Typed wrong", admin.toString())),
+            listOf(
+                listOf("BNK-1", "400000", "40000", "Typed wrong", admin.toString()),
+                listOf("BNK-1", "40000", "39000", "The bank took a fee", admin.toString()),
+            ),
             office.rows(
                 """
                 SELECT details->>'reference', details->>'from', details->>'to', details->>'reason', actor_id
-                  FROM audit_log WHERE action = 'payroll.transfer_corrected'
+                  FROM audit_log WHERE action = 'payroll.transfer_corrected' ORDER BY seq
                 """.trimIndent(),
             ),
         )
         assertBooksAgree()
+    }
+
+    @Test
+    fun `money that was recorded is still the answer after the transfer was corrected`() {
+        contract(esi, 390_000, months = 12)
+        report("S-1" to 32_500L)
+        val (line, request) = line("S-1", 32_500) to UUID.randomUUID()
+        markPaid(line, total = 400_000, request = request)
+        office.rows(admin, CORRECT, "BNK-1", 400_000L, 40_000L, "One zero too many")
+        val before = everything()
+        markPaid(line, total = 400_000, request = request) // the first answer got lost
+        assertEquals(before, everything())
     }
 
     @Test
@@ -638,7 +676,7 @@ class PayrollRulesTest {
                 "SELECT public.admin_resolve_payroll_line('$line', true, 'mine')",
                 "SELECT public.admin_discard_payroll_report(gen_random_uuid(), 'mine')",
                 "SELECT public.admin_mark_payroll_paid(gen_random_uuid(), '{$line}', public.shop_today(), 'B', 20000)",
-                "SELECT public.admin_correct_payroll_transfer('B', 20000, 'mine')",
+                "SELECT public.admin_correct_payroll_transfer('B', 1, 20000, 'mine')",
             )) {
                 office.refused(person, "only an admin", attempt)
                 office.refused(null, "permission denied", attempt, role = "anon")
@@ -872,7 +910,7 @@ class PayrollRulesTest {
         const val DISCARD = "SELECT public.admin_discard_payroll_report((SELECT report_id FROM payroll_reports WHERE discarded_at IS NULL), ?)"
         const val DISCARD_OF = "SELECT public.admin_discard_payroll_report((SELECT report_id FROM payroll_report_lines WHERE line_id = ?), ?)"
         const val DECIDE = "SELECT public.admin_resolve_payroll_line(?, ?, ?, ?)"
-        const val CORRECT = "SELECT public.admin_correct_payroll_transfer(?, ?, ?)"
+        const val CORRECT = "SELECT public.admin_correct_payroll_transfer(?, ?, ?, ?)"
         const val WAITING_TO_MARK =
             "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%admin_mark_payroll_paid%' AND pid <> pg_backend_pid()"
         const val NOTE = "SELECT public.office_note_payroll_line(?, ?)"
