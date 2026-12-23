@@ -776,11 +776,12 @@ class CleanReplayMigrationTest {
                            FROM hire_purchase_payments i WHERE i.contract_id = c.contract_id AND i.installment_no < 3))
                   FROM hire_purchase_contracts c
             """.trimIndent()
-            assertEquals("955 active 0: 100/100 paid, 1: 70/170 pending, 2: 0/170 pending", scalarString(db, figures))
+            // What came off the salary before stays on its month.
+            assertEquals("955 active 0: 0/100 pending, 1: 170/170 paid, 2: 0/170 pending", scalarString(db, figures))
 
             val stopped = assertFailsWith<SQLException> { apply(db, "0011_hire_purchase_rules.rollback.sql") }
             assertTrue("nothing was undone" in stopped.message.orEmpty(), stopped.message)
-            assertEquals("955 active 0: 100/100 paid, 1: 70/170 pending, 2: 0/170 pending", scalarString(db, figures))
+            assertEquals("955 active 0: 0/100 pending, 1: 170/170 paid, 2: 0/170 pending", scalarString(db, figures))
         }
 
     @Test
