@@ -384,7 +384,7 @@ describe('what the office changed', () => {
 
   describe('a product is sent as it stands, so an older record of it never arrives after a newer one', () => {
     const named = (name: string) => updateProduct(db, { deviceId: shop.tills[0]!.deviceId, productId: shop.products.water.product_id, name });
-    const names = () => supabase.savedOf('product.upserted').map((event) => event.payload.name).filter((name) => /^(Old|New) name$/.test(name));
+    const names = () => supabase.savedOf('product.upserted').map((event) => event.payload.name).filter((name) => name === 'Old name' || name === 'New name');
 
     it('one that was refused is not tried again once there is a newer one', async () => {
       supabase.judge = (event) => (event.payload.name === 'Old name' ? { status: 'refused', reason: 'not this one' } : undefined);
