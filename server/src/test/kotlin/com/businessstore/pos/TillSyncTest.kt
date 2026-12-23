@@ -166,6 +166,26 @@ class TillSyncTest {
     }
 
     @Test
+    fun `a number whose payment was reversed in the office can be used at a till`() {
+        push(*morning(), sale("s1", item("fan", 1, 30_000)))
+        office.rows(admin, "SELECT public.admin_set_hp_rate(0)")
+        office.rows(
+            admin,
+            "SELECT public.admin_create_hire_purchase_contract(" +
+                "?, ?, 'fan', 1, NULL, 10000, 'mobile_money', 'MM1', 2, public.shop_today(), 30000)",
+            UUID.randomUUID(), office.customer("S-1", "Esi Customer"),
+        )
+        val sold = payment("p1", "s1", "mobile_money", 30_000, "provider" to "mtn", "providerRef" to "mm1")
+        assertEquals(listOf("refused: transaction number mm1 is already on another payment"), push(sold))
+        office.rows(
+            admin,
+            "SELECT public.admin_reverse_hp_payment(?, (SELECT payment_id FROM public.hire_purchase_receipts), 'It paid for a fan at the till')",
+            UUID.randomUUID(),
+        )
+        assertEquals(listOf("applied"), push(sold))
+    }
+
+    @Test
     fun `a refund or a void puts the goods back, and the dashboard keeps up`() {
         push(*morning(), sale("s1", item("fan", 2, 30_000)), sale("s2", item("iron", 1, 10_000)))
         assertEquals(listOf("2", "70000", "0", "23000"), dashboard())
