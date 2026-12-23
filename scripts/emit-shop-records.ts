@@ -72,7 +72,7 @@ const approval = createApproval(db, {
   deviceId: second.deviceId, requestedBy: second.cashier.user_id, approverId: manager.user_id, approverRole: 'manager',
   action: 'price.override', entityType: 'sale', reason: 'damaged box',
 });
-settle(sell(1, [{ productId: soap.product_id, quantity: 1, overridePrice: 555, overrideReason: 'damaged box' }], [['cash', 'rest']], approval.approval_id).payments);
+settle(sell(1, [{ productId: soap.product_id, quantity: 1, overrideUnitPrice: 555, overrideReason: 'damaged box' }], [['cash', 'rest']], approval.approval_id).payments);
 failPayment(db, sell(0, [tins(1)], [['mobile_money', 'rest', 'MM-1002']]).payments[0]!.payment_id, 'never arrived');
 // Goods that come back in two parts, a sale that is undone, and four dented tins.
 const back = sell(0, [tins(5)], [['cash', 'rest']]);
