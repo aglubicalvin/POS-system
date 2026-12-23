@@ -8,6 +8,7 @@ import java.util.Random
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
@@ -123,6 +124,37 @@ class HirePurchaseRulesTest {
         assertEquals(listOf("250", "300"), listOf(before, after).map { saved("monthly_rate_bp", it) })
     }
 
+    @Test
+    fun `two admins who set the first rate at one moment are in the log one after the other`() {
+        office.run("DELETE FROM hp_settings") // as on the first day
+        val kofi = office.person("Kofi Admin", "admin")
+        val thread = Executors.newSingleThreadExecutor()
+        try {
+            val second = office.signedIn(admin) { conn ->
+                conn.autoCommit = false
+                conn.createStatement().use { it.execute("SELECT public.admin_set_hp_rate(100)") }
+                val asked = thread.submit<Any?> { office.rows(kofi, "SELECT public.admin_set_hp_rate(200)") }
+                val patience = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+                while (office.value("SELECT count(*) FROM pg_locks WHERE NOT granted") == "0") {
+                    check(System.nanoTime() < patience) { "the second admin never waited" }
+                    Thread.sleep(20)
+                }
+                conn.commit()
+                conn.autoCommit = true
+                asked
+            }
+            second.get(30, TimeUnit.SECONDS)
+        } finally {
+            thread.shutdownNow()
+        }
+        assertEquals(
+            listOf(listOf(admin.toString(), null, "100"), listOf(kofi.toString(), "100", "200")),
+            office.rows(
+                "SELECT actor_id, details->>'from', details->>'to' FROM audit_log WHERE action = 'hp.rate_set' ORDER BY seq",
+            ).takeLast(2),
+        )
+    }
+
     // ------------------------------------------------------------------
     // Making a contract
     // ------------------------------------------------------------------
@@ -231,6 +263,17 @@ class HirePurchaseRulesTest {
         val first = contract(tv, deposit = 1_000, total = 390_000, request = request)
         assertEquals(first, contract(tv, deposit = 1_000, total = 390_000, request = request))
         refusedContract("already made a different contract", tv, quantity = 2, deposit = 1_000, total = 780_000, request = request)
+        // How the deposit came in is part of it: an admin who corrects that must not think it was saved.
+        for ((method, reference) in listOf("mobile_money" to "MM-1", "cash" to "Drawer 2")) {
+            refusedContract(
+                "already made a different contract", tv, deposit = 1_000, total = 390_000,
+                method = method, reference = reference, request = request,
+            )
+        }
+        office.refused(
+            admin, "already made a different contract", createSql("public.shop_today()").replace("'STAN'", "'Another brand'"),
+            request, esi, tv, 1L, 1_000L, "cash", null, 12, 390_000L,
+        )
         assertEquals(
             listOf("1", "1", "1", "1", "4"),
             office.row(
