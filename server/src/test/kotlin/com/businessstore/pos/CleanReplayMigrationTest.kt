@@ -1048,7 +1048,7 @@ class CleanReplayMigrationTest {
         val before = schemaOf(db)
         apply(db, "0014_till_sync.sql")
         val after = schemaOf(db)
-        callAs(db, admin, "SELECT admin_create_shop_key('Shop')")
+        callAs(db, admin, "SELECT admin_create_shop_key(gen_random_uuid(), 'Shop')")
         apply(db, "0014_till_sync.rollback.sql")
         assertEquals(emptyList(), changes(before, schemaOf(db)))
         apply(db, "0014_till_sync.sql")
@@ -1165,7 +1165,7 @@ class CleanReplayMigrationTest {
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
             "office_remove_witness(uuid)", "office_hp_list()",
-            "admin_create_shop_key(text)", "admin_cancel_shop_key(uuid)", "admin_shop_keys()",
+            "admin_create_shop_key(uuid,text)", "admin_cancel_shop_key(uuid)", "admin_shop_keys()",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",
         )

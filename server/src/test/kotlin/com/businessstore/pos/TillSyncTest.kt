@@ -82,7 +82,7 @@ class TillSyncTest {
                 "refused: this kind of record is not known here yet",
                 "refused: this sale has no items",
                 "refused: this record does not come from a till",
-                "refused: this payment does not say how it was paid",
+                "refused: this payment does not say how the money came in",
                 "refused: the database refused this record (22P02)",
                 "applied",
             ),
@@ -491,13 +491,14 @@ class TillSyncTest {
     fun `only an admin connects or disconnects a shop`() {
         val people = listOf("manager", "cashier").map { office.person(it, it) } + office.person("Former Admin", "admin", active = false)
         for (attempt in listOf(
-            "SELECT public.admin_create_shop_key('Mine')", "SELECT public.admin_shop_keys()",
+            "SELECT public.admin_create_shop_key(gen_random_uuid(), 'Mine')", "SELECT public.admin_shop_keys()",
             "SELECT public.admin_cancel_shop_key(gen_random_uuid())",
         )) {
             for (person in people) office.refused(person, "only an admin", attempt)
             office.refused(null, "permission denied", attempt, role = "anon")
         }
-        office.refused(admin, "enter the name of the shop", "SELECT public.admin_create_shop_key(' ')")
+        office.refused(admin, "enter the name of the shop", "SELECT public.admin_create_shop_key(gen_random_uuid(), ' ')")
+        office.refused(admin, "this request has no ID", "SELECT public.admin_create_shop_key(NULL, 'Mine')")
         office.refused(admin, "this shop key does not exist", "SELECT public.admin_cancel_shop_key(gen_random_uuid())")
         for (role in listOf("anon", "authenticated", "service_role")) {
             office.refused(null, "permission denied", "SELECT count(*) FROM public.shop_keys", role = role)
@@ -560,7 +561,7 @@ class TillSyncTest {
     // Helpers
     // ------------------------------------------------------------------
 
-    private fun newKey(shop: String) = office.value(admin, "SELECT public.admin_create_shop_key(?)", shop)!!
+    private fun newKey(shop: String) = office.value(admin, "SELECT public.admin_create_shop_key(gen_random_uuid(), ?)", shop)!!
 
     private fun answers(vararg events: JsonObject, key: String = this.key): List<JsonObject> = office.asPublic(
         "SELECT r::text FROM jsonb_array_elements(public.till_push(?, ?::jsonb)->'results') r", key, JsonArray(events.toList()).toString(),
