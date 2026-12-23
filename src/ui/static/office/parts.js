@@ -82,6 +82,36 @@ export function openDialog(title, ...content) {
   return dialog;
 }
 
+/**
+ * A form in a dialog, for one decision. `saved` gives the sentence to show afterwards.
+ * Once something was sent, the page behind it shows what the database says now.
+ */
+export function formDialog(app, { title, lines = [], save, saved, ...form }) {
+  let note = '';
+  let sent = false;
+  const dialog = openDialog(title, lines.filter(Boolean).map((line) => el('p', null, line)),
+    saveForm({
+      ...form,
+      save(...request) {
+        sent = true;
+        return save(...request);
+      },
+      saved(result, details) {
+        note = saved(result, details);
+        dialog.close();
+      },
+    }),
+    el('button', { type: 'button', onclick: () => dialog.close() }, 'Go back'));
+  dialog.addEventListener('close', () => sent && app.reload(note));
+}
+
+/** Why somebody decided something. The database wants a reason too. */
+export function readReason(from, what) {
+  const why = from.value.trim();
+  if (why.length < 3) throw new Error(what);
+  return why;
+}
+
 const METHODS = [['cash', 'Cash'], ['mobile_money', 'Mobile money'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];
 export const methodText = (method) => METHODS.find(([value]) => value === method)?.[1] ?? method;
 
