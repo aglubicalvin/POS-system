@@ -12,14 +12,16 @@ const NO_ANSWER = "No answer from the shop's database. Check the internet connec
 
 /**
  * Something to tell the person. `signedOut`: they have to sign in again. `unsure`: the
- * answer got lost, so it isn't known whether this was saved.
+ * answer got lost, so it isn't known whether this was saved. `answered`: the database looked
+ * at it and refused it.
  */
 export class OfficeError extends Error {
-  constructor(message, { signedOut = false, unsure = false } = {}) {
+  constructor(message, { signedOut = false, unsure = false, answered = false } = {}) {
     super(message);
     this.name = 'OfficeError';
     this.signedOut = signedOut;
     this.unsure = unsure;
+    this.answered = answered;
   }
 }
 
@@ -120,7 +122,10 @@ export function createConnection({
       keep(null);
       throw new OfficeError('Please sign in again.', { signedOut: true });
     }
-    if (answer.status >= 400) throw new OfficeError(explain(answer.status, answer.body));
+    if (answer.status >= 400) {
+      // Our functions' own refusals, and details that can't be stored. Others may come before the function was asked.
+      throw new OfficeError(explain(answer.status, answer.body), { answered: /^(P0001|2[23]\w{3})$/.test(answer.body?.code) });
+    }
     return answer.body;
   }
 

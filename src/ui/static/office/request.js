@@ -5,7 +5,8 @@ import { newId } from '../shared/ids.js';
  *
  * Every request has an ID, and the database does the same request only once. When the
  * answer gets lost, the next press sends the same request again, with the details as they
- * were, and so finds out. While `unsure` is true the page keeps the form as it is.
+ * were, and so finds out. Only the database itself can end that: a try that never got to it
+ * says nothing about the first one. While `unsure` is true the page keeps the form as it is.
  *
  * @template Details, Result
  * @param {(id: string, details: Details) => Promise<Result>} save
@@ -21,15 +22,16 @@ export function createRequest(save) {
     /** @param {Details} details */
     run(details) {
       if (running) return running;
-      open ??= { id: newId(), details };
-      const { id, details: asSent } = open;
+      open ??= { id: newId(), details, lost: false };
+      const asked = open;
       running = (async () => {
         try {
-          const result = await save(id, asSent);
+          const result = await save(asked.id, asked.details);
           open = null;
           return result;
         } catch (error) {
-          if (!error?.unsure) open = null;
+          if (error?.unsure) asked.lost = true;
+          if (!asked.lost || error?.answered) open = null;
           throw error;
         } finally {
           running = null;

@@ -1,9 +1,10 @@
 export const IDLE_MS: number;
 
 export class OfficeError extends Error {
-  constructor(message: string, flags?: { signedOut?: boolean; unsure?: boolean });
+  constructor(message: string, flags?: { signedOut?: boolean; unsure?: boolean; answered?: boolean });
   signedOut: boolean;
   unsure: boolean;
+  answered: boolean;
 }
 
 export interface OfficePerson {
