@@ -25,7 +25,7 @@ describe('contractCountdown', () => {
 });
 
 describe('installmentLine', () => {
-  const row = { due_date: '2027-01-29', amount: 107_500, paid_amount: 0, waived_amount: 0, status: 'pending' };
+  const row = { installment_no: 1, due_date: '2027-01-29', amount: 107_500, paid_amount: 0, waived_amount: 0, status: 'pending' };
 
   it('shows an untouched or fully paid installment with its status', () => {
     expect(installmentLine(row)).toBe('2027-01-29 · GHS 1,075.00 · pending');
@@ -39,6 +39,10 @@ describe('installmentLine', () => {
   it('keeps what was waived apart from what was paid', () => {
     expect(installmentLine({ ...row, paid_amount: 500, waived_amount: 107_000, status: 'waived' }))
       .toBe('2027-01-29 · GHS 1,075.00 · GHS 5.00 paid, GHS 1,070.00 waived');
+  });
+
+  it('says when a reversed deposit is what is owed', () => {
+    expect(installmentLine({ ...row, installment_no: 0 })).toBe('2027-01-29 · deposit GHS 1,075.00 · pending');
   });
 });
 

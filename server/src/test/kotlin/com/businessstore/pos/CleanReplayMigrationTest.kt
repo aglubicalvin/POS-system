@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -617,11 +618,11 @@ class CleanReplayMigrationTest {
     @Test
     fun `the check in the set-up guide finds nothing, and names whatever is left open`() = onCleanDatabase { db ->
         val guide = Files.readString(SupabaseMigrations.migrationsDir().resolve("../../SETUP.md")).replace("\r\n", "\n")
-        val check = Regex("```sql\n(select c\\.relname as table_name.*?)```", RegexOption.DOT_MATCHES_ALL)
+        val check = Regex("```sql\n(select c\\.relname as .*?)```", RegexOption.DOT_MATCHES_ALL)
             .find(guide)?.groupValues?.get(1) ?: error("SETUP.md has no check to run")
         assertEquals(emptyList(), strings(db, check))
 
-        for ((mistake, table) in listOf(
+        for ((mistake, name) in listOf(
             "ALTER TABLE public.users DISABLE ROW LEVEL SECURITY" to "users",
             "GRANT SELECT ON public.low_stock_overview TO anon" to "low_stock_overview",
             "GRANT TRUNCATE ON public.sales TO anon" to "sales",
@@ -634,6 +635,10 @@ class CleanReplayMigrationTest {
             "ALTER VIEW public.hire_purchase_overview SET (security_invoker = false)" to "hire_purchase_overview",
             "CREATE MATERIALIZED VIEW public.staff AS SELECT * FROM public.users; GRANT SELECT ON public.staff TO authenticated"
                 to "staff",
+            // The public key can call every function it may run, and some run with the owner's rights.
+            "GRANT EXECUTE ON FUNCTION public.is_supervisor() TO anon" to "is_supervisor()",
+            // PostgreSQL lets everyone run a new function until a migration takes that away.
+            "CREATE FUNCTION public.added_later() RETURNS int LANGUAGE sql AS 'select 1'" to "added_later()",
         )) {
             db.read { conn ->
                 conn.autoCommit = false
@@ -641,7 +646,7 @@ class CleanReplayMigrationTest {
                     conn.createStatement().use { st ->
                         st.execute(mistake)
                         val found = st.executeQuery(check).use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
-                        assertEquals(listOf(table), found, mistake)
+                        assertEquals(listOf(name), found, mistake)
                     }
                 } finally {
                     conn.rollback()
@@ -750,6 +755,46 @@ class CleanReplayMigrationTest {
             )
             assertEquals("470", scalarString(db, "SELECT sum(amount)::text FROM hire_purchase_receipts JOIN payments USING (payment_id)"))
         }
+
+    @Test
+    fun `an older deposit can be reversed, but not what came off the salary, and the rollback never loses a reversal`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            contractFromThePhoneApp(db, admin)
+            apply(db, "0011_hire_purchase_rules.sql")
+            fun reverse(kind: String): String? {
+                val payment = scalarString(db, "SELECT payment_id FROM payments WHERE idempotency_key LIKE '$kind:%'")
+                return callAs(db, admin, "SELECT admin_reverse_hp_payment(gen_random_uuid(), '$payment', 'Typed wrong')")
+            }
+            // The old app recorded an instalment when the employer had taken it off the salary.
+            val refused = assertFailsWith<SQLException> { reverse("hp-installment") }
+            assertTrue("came off the salary" in refused.message.orEmpty(), refused.message)
+            reverse("hp-deposit")
+            val figures = """
+                SELECT concat_ws(' ', c.remaining_balance, c.status, (
+                         SELECT string_agg(installment_no || ': ' || paid_amount || '/' || amount || ' ' || i.status, ', ' ORDER BY installment_no)
+                           FROM hire_purchase_payments i WHERE i.contract_id = c.contract_id AND i.installment_no < 3))
+                  FROM hire_purchase_contracts c
+            """.trimIndent()
+            assertEquals("955 active 0: 100/100 paid, 1: 70/170 pending, 2: 0/170 pending", scalarString(db, figures))
+
+            val stopped = assertFailsWith<SQLException> { apply(db, "0011_hire_purchase_rules.rollback.sql") }
+            assertTrue("nothing was undone" in stopped.message.orEmpty(), stopped.message)
+            assertEquals("955 active 0: 100/100 paid, 1: 70/170 pending, 2: 0/170 pending", scalarString(db, figures))
+        }
+
+    @Test
+    fun `a rollback from 0011 on is one statement, so nothing that runs it can stop half-way`() {
+        val rollbacks = Files.list(SupabaseMigrations.migrationsDir()).use { files ->
+            files.toList().filter { it.fileName.toString().endsWith(".rollback.sql") && it.fileName.toString() >= "0011" }
+        }
+        assertNotEquals(emptyList(), rollbacks)
+        for (file in rollbacks) {
+            val sql = Files.readString(file).lines().filterNot { it.startsWith("--") || it.isBlank() }.joinToString("\n")
+            assertTrue(sql.startsWith("do \$rollback\$") && sql.endsWith("\$rollback\$;"), "${file.fileName} is more than one block")
+            assertEquals(3, sql.split("\$rollback\$").size, "${file.fileName} is more than one block")
+        }
+    }
 
     /** Starts a rollback while somebody's change isn't saved yet. It has to wait for the change, see it and refuse. */
     private fun assertRollbackWaitsFor(db: Database, file: String, who: UUID, change: String) {
@@ -999,7 +1044,7 @@ class CleanReplayMigrationTest {
             "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
             "product_categories", "product_price_audit", "customers", "payroll_deductions",
             "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
-            "hp_settings", "hire_purchase_receipts", "hire_purchase_allocations",
+            "hp_settings", "hire_purchase_receipts", "hire_purchase_allocations", "hire_purchase_reversals",
             "payroll_reports", "payroll_report_lines", "payroll_receipts",
         )
 
@@ -1028,6 +1073,7 @@ class CleanReplayMigrationTest {
             "admin_set_hp_rate(integer)", "admin_quote_hire_purchase(text,bigint,bigint,integer,date)",
             "admin_create_hire_purchase_contract(uuid,uuid,text,bigint,text,bigint,text,text,integer,date,bigint)",
             "admin_record_hp_payment(uuid,uuid,bigint,text,text,date)", "admin_waive_hp_installment(uuid,uuid,text)",
+            "admin_reverse_hp_payment(uuid,text,text)",
             // The phone app's old two. They only say to use the office pages.
             "admin_create_hire_purchase_contract(uuid,text,bigint,bigint,bigint,integer,date)",
             "admin_pay_hire_purchase_installment(uuid)",

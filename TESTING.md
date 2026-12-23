@@ -48,11 +48,11 @@ Counts change with every pull request, so they are in its description, not here.
 | `WireContractTest` | cross-language event fixture |
 | `MoneyTest` | integer arithmetic, rounding |
 | `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
-| `HirePurchaseRulesTest` (22) | interest, schedules, payments, waiving, late payment, who may do what |
+| `HirePurchaseRulesTest` (31) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
 | `PayrollRulesTest` (31) | monthly rows, the employer's report, the review list, payroll money, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (22) | every migration in order, rollbacks, who can reach which table and function |
+| `CleanReplayMigrationTest` (21) | every migration in order, rollbacks, who can reach which table and function |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.

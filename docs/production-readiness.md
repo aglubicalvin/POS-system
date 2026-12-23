@@ -47,8 +47,8 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Triggers | 5 |
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
 | Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
-| Changed by `0011` | 33 tables, all with RLS; 24 policies (23 `TO authenticated`); 31 functions |
-| Changed by `0012` | 36 tables, all with RLS; 7 views; 34 policies (33 `TO authenticated`); 46 functions |
+| Changed by `0011` | 34 tables, all with RLS; 25 policies (24 `TO authenticated`); 35 functions; 6 triggers |
+| Changed by `0012` | 37 tables, all with RLS; 7 views; 35 policies (34 `TO authenticated`); 50 functions; 8 triggers |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -280,7 +280,9 @@ tables.
 Post-apply: `ProbeState` diff against §2, then a read-only REST smoke (admin
 sign-in, payment read, one fault post/deny on a throwaway row, then cleanup).
 
-Rollback: `0009 → 0008 → …` using the `*.rollback.sql` files. **0006 and 0007
+Rollback: `0011 → 0010 → 0009 → …` using the `*.rollback.sql` files. From `0011` on each
+of them is one statement, so it undoes everything or nothing whichever tool runs it, and
+it refuses when records made under its migration would be lost. **0006 and 0007
 have no rollback scripts.** That is not fatal *provided* forward recovery is
 exercised and documented:
 - forward recovery for 0006/0007 = restore the pre-deployment snapshot and replay
