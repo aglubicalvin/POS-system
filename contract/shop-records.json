@@ -1,0 +1,905 @@
+{
+  "note": "Written by scripts/emit-shop-records.ts from the real till code. Read by the server test TillSyncTest.",
+  "books": {
+    "sales": [
+      {
+        "kind": "refund",
+        "status": "completed",
+        "n": 2,
+        "subtotal": 13500,
+        "discount": 0,
+        "tax": 1688,
+        "total": 15188
+      },
+      {
+        "kind": "sale",
+        "status": "completed",
+        "n": 5,
+        "subtotal": 100550,
+        "discount": 50,
+        "tax": 12570,
+        "total": 113120
+      },
+      {
+        "kind": "sale",
+        "status": "refunded",
+        "n": 1,
+        "subtotal": 22500,
+        "discount": 0,
+        "tax": 2813,
+        "total": 25313
+      },
+      {
+        "kind": "sale",
+        "status": "voided",
+        "n": 1,
+        "subtotal": 9000,
+        "discount": 0,
+        "tax": 1125,
+        "total": 10125
+      },
+      {
+        "kind": "void",
+        "status": "completed",
+        "n": 1,
+        "subtotal": 9000,
+        "discount": 0,
+        "tax": 1125,
+        "total": 10125
+      }
+    ],
+    "items": [
+      {
+        "kind": "refund",
+        "quantity": 3,
+        "tax": 1688,
+        "total": 15188
+      },
+      {
+        "kind": "sale",
+        "quantity": 31,
+        "tax": 16508,
+        "total": 148558
+      },
+      {
+        "kind": "void",
+        "quantity": 2,
+        "tax": 1125,
+        "total": 10125
+      }
+    ],
+    "payments": [
+      {
+        "method": "card",
+        "status": "confirmed",
+        "n": 1,
+        "amount": 500
+      },
+      {
+        "method": "cash",
+        "status": "confirmed",
+        "n": 7,
+        "amount": 142995
+      },
+      {
+        "method": "mobile_money",
+        "status": "confirmed",
+        "n": 1,
+        "amount": 15188
+      },
+      {
+        "method": "mobile_money",
+        "status": "failed",
+        "n": 1,
+        "amount": 5063
+      }
+    ],
+    "stock": [
+      {
+        "product_id": "13e4ccdd-9ec9-419f-983b-904085721a69",
+        "quantity": 32
+      },
+      {
+        "product_id": "b0c6d2bd-867d-4abd-bc51-e8938b7812c8",
+        "quantity": 0
+      }
+    ]
+  },
+  "records": [
+    {
+      "eventId": "bddc71b1-9249-4871-b788-a891d8ebb473",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 1,
+      "eventType": "goods_received.created",
+      "aggregateId": "cbd6cdc5-ff77-43b5-853e-63356a340c8d",
+      "payload": {
+        "grnId": "cbd6cdc5-ff77-43b5-853e-63356a340c8d",
+        "supplierId": "dd05d021-1a86-46c8-9643-18e4a9015fc4",
+        "receivedBy": "176bf19f-74c7-4d04-bb6a-a4e78f8ad925",
+        "receivedAt": "2026-12-23T07:55:19.508Z",
+        "reference": "INV-1043",
+        "totalCost": 184000,
+        "lines": [
+          {
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "quantity": 60,
+            "unitCost": 3050
+          },
+          {
+            "productId": "b0c6d2bd-867d-4abd-bc51-e8938b7812c8",
+            "quantity": 2,
+            "unitCost": 500
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.508Z"
+    },
+    {
+      "eventId": "6952e056-a298-4e0c-b0d8-4081848100f4",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 2,
+      "eventType": "shift.opened",
+      "aggregateId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+      "payload": {
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "userId": "775dd60c-d643-440c-af44-1062e32261c7",
+        "openingFloat": 10000,
+        "openedAt": "2026-12-23T07:55:19.512Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.512Z"
+    },
+    {
+      "eventId": "bec7bebe-28f6-4c94-b343-1b7598361222",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 1,
+      "eventType": "shift.opened",
+      "aggregateId": "a72f9181-ed4e-4ebb-8c10-4f37f8f1a817",
+      "payload": {
+        "shiftId": "a72f9181-ed4e-4ebb-8c10-4f37f8f1a817",
+        "userId": "0f505a13-b1b3-4dec-b4e3-3adf55ea6ee5",
+        "openingFloat": 10000,
+        "openedAt": "2026-12-23T07:55:19.513Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.513Z"
+    },
+    {
+      "eventId": "e92608b2-70a0-4d00-88f0-87704f476e9d",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 3,
+      "eventType": "sale.created",
+      "aggregateId": "5a547074-7889-4537-84a7-b883b50e53bb",
+      "payload": {
+        "saleId": "5a547074-7889-4537-84a7-b883b50e53bb",
+        "receiptNumber": "2D316964-20261223-0001",
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "cashierId": "775dd60c-d643-440c-af44-1062e32261c7",
+        "customerRef": null,
+        "currency": "GHS",
+        "createdAt": "2026-12-23T07:55:19.515Z",
+        "clientTotals": {
+          "subtotal": 32250,
+          "discountTotal": 50,
+          "taxTotal": 4031,
+          "total": 36281
+        },
+        "items": [
+          {
+            "itemId": "5a97ceb1-a2fa-40ff-8ea2-5089ad04c06c",
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 7,
+            "unitPrice": 4500,
+            "discount": 50,
+            "taxRateBp": 1250,
+            "tax": 3931,
+            "lineTotal": 35381,
+            "priceSource": "catalog",
+            "overrideBy": null
+          },
+          {
+            "itemId": "d0475a6d-2c89-499f-9d5e-11f2a961ab0c",
+            "productId": "b0c6d2bd-867d-4abd-bc51-e8938b7812c8",
+            "sku": "SOAP-BAR",
+            "name": "Key Soap Bar",
+            "quantity": 1,
+            "unitPrice": 800,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 100,
+            "lineTotal": 900,
+            "priceSource": "catalog",
+            "overrideBy": null
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.515Z"
+    },
+    {
+      "eventId": "60bdfede-9d3f-474b-8012-97d2d7f9b4e1",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 4,
+      "eventType": "payment.updated",
+      "aggregateId": "c5b34bdb-00bc-43f9-be0e-08749479a5ec",
+      "payload": {
+        "paymentId": "c5b34bdb-00bc-43f9-be0e-08749479a5ec",
+        "saleId": "5a547074-7889-4537-84a7-b883b50e53bb",
+        "status": "confirmed",
+        "providerRef": null,
+        "method": "cash",
+        "amount": 36281,
+        "provider": null,
+        "idempotencyKey": "5a547074-7889-4537-84a7-b883b50e53bb:cash",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.520Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.522Z"
+    },
+    {
+      "eventId": "6e4af64e-7e9b-422e-bc11-0e8045772900",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 2,
+      "eventType": "sale.created",
+      "aggregateId": "c0e18a40-7b11-4c2f-a470-cd71164243eb",
+      "payload": {
+        "saleId": "c0e18a40-7b11-4c2f-a470-cd71164243eb",
+        "receiptNumber": "9082B13B-20261223-0001",
+        "shiftId": "a72f9181-ed4e-4ebb-8c10-4f37f8f1a817",
+        "cashierId": "0f505a13-b1b3-4dec-b4e3-3adf55ea6ee5",
+        "customerRef": null,
+        "currency": "GHS",
+        "createdAt": "2026-12-23T07:55:19.522Z",
+        "clientTotals": {
+          "subtotal": 13500,
+          "discountTotal": 0,
+          "taxTotal": 1688,
+          "total": 15188
+        },
+        "items": [
+          {
+            "itemId": "6f582aef-65b3-437c-8dd1-8faa54d3cf87",
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 3,
+            "unitPrice": 4500,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 1688,
+            "lineTotal": 15188,
+            "priceSource": "catalog",
+            "overrideBy": null
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.522Z"
+    },
+    {
+      "eventId": "f758ba89-ccd5-4bf3-aef1-ac69e0785b05",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 5,
+      "eventType": "sale.created",
+      "aggregateId": "12b3d541-080c-4ec1-9131-7833bca52afd",
+      "payload": {
+        "saleId": "12b3d541-080c-4ec1-9131-7833bca52afd",
+        "receiptNumber": "2D316964-20261223-0002",
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "cashierId": "775dd60c-d643-440c-af44-1062e32261c7",
+        "customerRef": null,
+        "currency": "GHS",
+        "createdAt": "2026-12-23T07:55:19.526Z",
+        "clientTotals": {
+          "subtotal": 49500,
+          "discountTotal": 0,
+          "taxTotal": 6188,
+          "total": 55688
+        },
+        "items": [
+          {
+            "itemId": "b625074e-83a8-4890-a79c-f9db1b7c0eaf",
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 11,
+            "unitPrice": 4500,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 6188,
+            "lineTotal": 55688,
+            "priceSource": "catalog",
+            "overrideBy": null
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.526Z"
+    },
+    {
+      "eventId": "1b436097-d4eb-4107-a129-f9557b12012f",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 6,
+      "eventType": "payment.updated",
+      "aggregateId": "a5bfe4cc-c2c3-4c77-a4b7-d99b44121c78",
+      "payload": {
+        "paymentId": "a5bfe4cc-c2c3-4c77-a4b7-d99b44121c78",
+        "saleId": "12b3d541-080c-4ec1-9131-7833bca52afd",
+        "status": "confirmed",
+        "providerRef": "SLIP-1",
+        "method": "card",
+        "amount": 500,
+        "provider": null,
+        "idempotencyKey": "12b3d541-080c-4ec1-9131-7833bca52afd:card",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.529Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.532Z"
+    },
+    {
+      "eventId": "2e70b336-447b-4712-ae19-20133e9d7066",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 7,
+      "eventType": "payment.updated",
+      "aggregateId": "57ceb432-9091-4e04-b2c2-1f918b37c4de",
+      "payload": {
+        "paymentId": "57ceb432-9091-4e04-b2c2-1f918b37c4de",
+        "saleId": "12b3d541-080c-4ec1-9131-7833bca52afd",
+        "status": "confirmed",
+        "providerRef": null,
+        "method": "cash",
+        "amount": 55188,
+        "provider": null,
+        "idempotencyKey": "12b3d541-080c-4ec1-9131-7833bca52afd:cash",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.530Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.535Z"
+    },
+    {
+      "eventId": "e204079f-2619-4bb7-8ec5-161a153a3a2c",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 3,
+      "eventType": "payment.updated",
+      "aggregateId": "ff1a663d-d83e-4622-85ee-81ddb505a6a2",
+      "payload": {
+        "paymentId": "ff1a663d-d83e-4622-85ee-81ddb505a6a2",
+        "saleId": "c0e18a40-7b11-4c2f-a470-cd71164243eb",
+        "status": "confirmed",
+        "providerRef": "MM-1001",
+        "method": "mobile_money",
+        "amount": 15188,
+        "provider": "manual:mtn",
+        "idempotencyKey": "c0e18a40-7b11-4c2f-a470-cd71164243eb:mobile_money",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.525Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.538Z"
+    },
+    {
+      "eventId": "763ae5b7-4a0c-4299-a256-b3592efd8f94",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 4,
+      "eventType": "sale.created",
+      "aggregateId": "6f690066-8e6e-494c-b252-f7cdf2368b35",
+      "payload": {
+        "saleId": "6f690066-8e6e-494c-b252-f7cdf2368b35",
+        "receiptNumber": "9082B13B-20261223-0002",
+        "shiftId": "a72f9181-ed4e-4ebb-8c10-4f37f8f1a817",
+        "cashierId": "0f505a13-b1b3-4dec-b4e3-3adf55ea6ee5",
+        "customerRef": null,
+        "currency": "GHS",
+        "createdAt": "2026-12-23T07:55:19.539Z",
+        "clientTotals": {
+          "subtotal": 800,
+          "discountTotal": 0,
+          "taxTotal": 100,
+          "total": 900
+        },
+        "items": [
+          {
+            "itemId": "29e33ec2-07b0-4efc-94ca-23faad130cf0",
+            "productId": "b0c6d2bd-867d-4abd-bc51-e8938b7812c8",
+            "sku": "SOAP-BAR",
+            "name": "Key Soap Bar",
+            "quantity": 1,
+            "unitPrice": 800,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 100,
+            "lineTotal": 900,
+            "priceSource": "catalog",
+            "overrideBy": null
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.539Z"
+    },
+    {
+      "eventId": "a808f752-d316-4407-93ce-22c8729fc445",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 5,
+      "eventType": "payment.updated",
+      "aggregateId": "a5bd55e2-20b0-46df-83c2-fe247e31ba73",
+      "payload": {
+        "paymentId": "a5bd55e2-20b0-46df-83c2-fe247e31ba73",
+        "saleId": "6f690066-8e6e-494c-b252-f7cdf2368b35",
+        "status": "confirmed",
+        "providerRef": null,
+        "method": "cash",
+        "amount": 900,
+        "provider": null,
+        "idempotencyKey": "6f690066-8e6e-494c-b252-f7cdf2368b35:cash",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.541Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.543Z"
+    },
+    {
+      "eventId": "2ff5cf9f-f6a7-4499-8b1e-0a6c414c9b78",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 8,
+      "eventType": "sale.created",
+      "aggregateId": "a2ce202d-b420-4f3f-b147-0de75766d50a",
+      "payload": {
+        "saleId": "a2ce202d-b420-4f3f-b147-0de75766d50a",
+        "receiptNumber": "2D316964-20261223-0003",
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "cashierId": "775dd60c-d643-440c-af44-1062e32261c7",
+        "customerRef": null,
+        "currency": "GHS",
+        "createdAt": "2026-12-23T07:55:19.543Z",
+        "clientTotals": {
+          "subtotal": 4500,
+          "discountTotal": 0,
+          "taxTotal": 563,
+          "total": 5063
+        },
+        "items": [
+          {
+            "itemId": "ed7c7c2b-51d4-410a-85fb-df7729e27960",
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 1,
+            "unitPrice": 4500,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 563,
+            "lineTotal": 5063,
+            "priceSource": "catalog",
+            "overrideBy": null
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.543Z"
+    },
+    {
+      "eventId": "d3943f90-f2d5-45ac-84de-4e85cce41484",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 9,
+      "eventType": "payment.updated",
+      "aggregateId": "516d4056-36b8-4009-b283-3da3185ead42",
+      "payload": {
+        "paymentId": "516d4056-36b8-4009-b283-3da3185ead42",
+        "saleId": "a2ce202d-b420-4f3f-b147-0de75766d50a",
+        "status": "failed",
+        "providerRef": "MM-1002",
+        "method": "mobile_money",
+        "amount": 5063,
+        "provider": "manual:mtn",
+        "idempotencyKey": "a2ce202d-b420-4f3f-b147-0de75766d50a:mobile_money",
+        "failureReason": "never arrived",
+        "createdAt": "2026-12-23T07:55:19.548Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.551Z"
+    },
+    {
+      "eventId": "035b0f1c-1f4e-435e-8164-62093b503dca",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 10,
+      "eventType": "sale.created",
+      "aggregateId": "eb887764-5057-4395-9795-392f3b8fa3e2",
+      "payload": {
+        "saleId": "eb887764-5057-4395-9795-392f3b8fa3e2",
+        "receiptNumber": "2D316964-20261223-0004",
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "cashierId": "775dd60c-d643-440c-af44-1062e32261c7",
+        "customerRef": null,
+        "currency": "GHS",
+        "createdAt": "2026-12-23T07:55:19.552Z",
+        "clientTotals": {
+          "subtotal": 22500,
+          "discountTotal": 0,
+          "taxTotal": 2813,
+          "total": 25313
+        },
+        "items": [
+          {
+            "itemId": "5390161e-ce3d-430d-8960-4fc4e85af8fc",
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 5,
+            "unitPrice": 4500,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 2813,
+            "lineTotal": 25313,
+            "priceSource": "catalog",
+            "overrideBy": null
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.552Z"
+    },
+    {
+      "eventId": "a13802a0-4f0e-402c-8af6-736e86a508b1",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 11,
+      "eventType": "payment.updated",
+      "aggregateId": "0082f551-a151-495e-b73b-f7c70ed1bbcb",
+      "payload": {
+        "paymentId": "0082f551-a151-495e-b73b-f7c70ed1bbcb",
+        "saleId": "eb887764-5057-4395-9795-392f3b8fa3e2",
+        "status": "confirmed",
+        "providerRef": null,
+        "method": "cash",
+        "amount": 25313,
+        "provider": null,
+        "idempotencyKey": "eb887764-5057-4395-9795-392f3b8fa3e2:cash",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.555Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.557Z"
+    },
+    {
+      "eventId": "a253aa17-66a2-432c-9bc6-9831c55c0ed5",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 12,
+      "eventType": "payment.updated",
+      "aggregateId": "11be3155-976c-4d08-b6bd-7ae496fed444",
+      "payload": {
+        "paymentId": "11be3155-976c-4d08-b6bd-7ae496fed444",
+        "saleId": "8411d207-c272-44ae-8a2b-44f638bfce38",
+        "status": "confirmed",
+        "providerRef": null,
+        "method": "cash",
+        "amount": 5063,
+        "provider": null,
+        "idempotencyKey": "8411d207-c272-44ae-8a2b-44f638bfce38:refund",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.566Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.569Z"
+    },
+    {
+      "eventId": "67c26d90-a088-4204-a1c0-bb486f13cddc",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 13,
+      "eventType": "sale.refunded",
+      "aggregateId": "8411d207-c272-44ae-8a2b-44f638bfce38",
+      "payload": {
+        "refundSaleId": "8411d207-c272-44ae-8a2b-44f638bfce38",
+        "originalSaleId": "eb887764-5057-4395-9795-392f3b8fa3e2",
+        "receiptNumber": "2D316964-20261223-0005",
+        "userId": "176bf19f-74c7-4d04-bb6a-a4e78f8ad925",
+        "reason": "leaking",
+        "createdAt": "2026-12-23T07:55:19.564Z",
+        "refundedTotal": 5063,
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "subtotal": 4500,
+        "discountTotal": 0,
+        "taxTotal": 563,
+        "lines": [
+          {
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 1,
+            "unitPrice": 4500,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 563,
+            "lineTotal": 5063
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.564Z"
+    },
+    {
+      "eventId": "1766f7ba-ff12-47e9-bfbe-75d1d6b28fe7",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 14,
+      "eventType": "payment.updated",
+      "aggregateId": "51cbf84c-e4ff-41a4-93d2-a9cf653a77d9",
+      "payload": {
+        "paymentId": "51cbf84c-e4ff-41a4-93d2-a9cf653a77d9",
+        "saleId": "fb638619-5d08-4a43-892e-bcbd40b6a414",
+        "status": "confirmed",
+        "providerRef": null,
+        "method": "cash",
+        "amount": 10125,
+        "provider": null,
+        "idempotencyKey": "fb638619-5d08-4a43-892e-bcbd40b6a414:refund",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.574Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.576Z"
+    },
+    {
+      "eventId": "8f281bb2-2920-42af-afc3-61b5b3090a8d",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 15,
+      "eventType": "sale.refunded",
+      "aggregateId": "fb638619-5d08-4a43-892e-bcbd40b6a414",
+      "payload": {
+        "refundSaleId": "fb638619-5d08-4a43-892e-bcbd40b6a414",
+        "originalSaleId": "eb887764-5057-4395-9795-392f3b8fa3e2",
+        "receiptNumber": "2D316964-20261223-0006",
+        "userId": "176bf19f-74c7-4d04-bb6a-a4e78f8ad925",
+        "reason": "leaking",
+        "createdAt": "2026-12-23T07:55:19.572Z",
+        "refundedTotal": 10125,
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "subtotal": 9000,
+        "discountTotal": 0,
+        "taxTotal": 1125,
+        "lines": [
+          {
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 2,
+            "unitPrice": 4500,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 1125,
+            "lineTotal": 10125
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.572Z"
+    },
+    {
+      "eventId": "c93344f8-f9e3-4c3a-9e0f-efd68df904dd",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 6,
+      "eventType": "sale.created",
+      "aggregateId": "98642dee-a97a-4b3d-9c1d-f53d880b778d",
+      "payload": {
+        "saleId": "98642dee-a97a-4b3d-9c1d-f53d880b778d",
+        "receiptNumber": "9082B13B-20261223-0003",
+        "shiftId": "a72f9181-ed4e-4ebb-8c10-4f37f8f1a817",
+        "cashierId": "0f505a13-b1b3-4dec-b4e3-3adf55ea6ee5",
+        "customerRef": null,
+        "currency": "GHS",
+        "createdAt": "2026-12-23T07:55:19.578Z",
+        "clientTotals": {
+          "subtotal": 9000,
+          "discountTotal": 0,
+          "taxTotal": 1125,
+          "total": 10125
+        },
+        "items": [
+          {
+            "itemId": "5e5b6006-6b9b-4903-9add-b47332750e59",
+            "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+            "sku": "MILO-400",
+            "name": "Milo Refill 400g",
+            "quantity": 2,
+            "unitPrice": 4500,
+            "discount": 0,
+            "taxRateBp": 1250,
+            "tax": 1125,
+            "lineTotal": 10125,
+            "priceSource": "catalog",
+            "overrideBy": null
+          }
+        ]
+      },
+      "createdAt": "2026-12-23T07:55:19.578Z"
+    },
+    {
+      "eventId": "be8d393c-5ec3-444a-a75f-a3324da4e677",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 7,
+      "eventType": "payment.updated",
+      "aggregateId": "84abca62-2355-439e-a44a-a6b64a5dce97",
+      "payload": {
+        "paymentId": "84abca62-2355-439e-a44a-a6b64a5dce97",
+        "saleId": "98642dee-a97a-4b3d-9c1d-f53d880b778d",
+        "status": "confirmed",
+        "providerRef": null,
+        "method": "cash",
+        "amount": 10125,
+        "provider": null,
+        "idempotencyKey": "98642dee-a97a-4b3d-9c1d-f53d880b778d:cash",
+        "failureReason": null,
+        "createdAt": "2026-12-23T07:55:19.581Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.582Z"
+    },
+    {
+      "eventId": "708c7d8f-a56c-4dac-b91d-bba850723709",
+      "deviceId": "9082b13b-513f-4a4f-9988-339d100ca58e",
+      "seq": 8,
+      "eventType": "sale.voided",
+      "aggregateId": "df7cba6b-86a8-47d4-96fc-09cdac1e571f",
+      "payload": {
+        "voidSaleId": "df7cba6b-86a8-47d4-96fc-09cdac1e571f",
+        "originalSaleId": "98642dee-a97a-4b3d-9c1d-f53d880b778d",
+        "receiptNumber": "9082B13B-20261223-0004",
+        "userId": "176bf19f-74c7-4d04-bb6a-a4e78f8ad925",
+        "reason": "wrong customer",
+        "createdAt": "2026-12-23T07:55:19.583Z",
+        "total": 10125
+      },
+      "createdAt": "2026-12-23T07:55:19.583Z"
+    },
+    {
+      "eventId": "90e459ad-11a7-4b60-8586-1d0d2ef8435f",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 16,
+      "eventType": "stock.movement",
+      "aggregateId": "497356e7-a4b0-4a9c-ad3a-21473d6276f9",
+      "payload": {
+        "movementId": "497356e7-a4b0-4a9c-ad3a-21473d6276f9",
+        "productId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+        "quantityDelta": -4,
+        "reasonCode": "disbursement",
+        "reason": "dented",
+        "userId": "176bf19f-74c7-4d04-bb6a-a4e78f8ad925",
+        "approvalId": null,
+        "occurredAt": "2026-12-23T07:55:19.587Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.587Z"
+    },
+    {
+      "eventId": "69fa4715-a025-4bcb-b531-f8e019f717be",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 17,
+      "eventType": "shift.closed",
+      "aggregateId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+      "payload": {
+        "shiftId": "3983f4cc-17e4-4ede-a48a-d1426139d76b",
+        "userId": "775dd60c-d643-440c-af44-1062e32261c7",
+        "cashCount": 12345,
+        "expected": 111594,
+        "variance": -99249,
+        "closedAt": "2026-12-23T07:55:19.589Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.590Z"
+    },
+    {
+      "eventId": "0a7c355e-a0f9-4d95-859a-3286cda69f34",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 18,
+      "eventType": "user.upserted",
+      "aggregateId": "775dd60c-d643-440c-af44-1062e32261c7",
+      "payload": {
+        "user_id": "775dd60c-d643-440c-af44-1062e32261c7",
+        "full_name": "Akosua Mensah",
+        "role": "cashier",
+        "is_active": 1,
+        "created_at": "2026-12-23T07:55:19.141Z",
+        "updated_at": "2026-12-23T07:55:19.141Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.592Z"
+    },
+    {
+      "eventId": "9156b4f0-53b8-4cfe-b721-fdf59504bdf3",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 19,
+      "eventType": "user.upserted",
+      "aggregateId": "176bf19f-74c7-4d04-bb6a-a4e78f8ad925",
+      "payload": {
+        "user_id": "176bf19f-74c7-4d04-bb6a-a4e78f8ad925",
+        "full_name": "Kwame Boateng",
+        "role": "manager",
+        "is_active": 1,
+        "created_at": "2026-12-23T07:55:19.237Z",
+        "updated_at": "2026-12-23T07:55:19.237Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.592Z"
+    },
+    {
+      "eventId": "71feb3a4-0503-4f0d-8f04-62ba4df06c41",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 20,
+      "eventType": "user.upserted",
+      "aggregateId": "e792a35f-aa62-4367-a1d9-08610f1a02d8",
+      "payload": {
+        "user_id": "e792a35f-aa62-4367-a1d9-08610f1a02d8",
+        "full_name": "Nana Owusu",
+        "role": "admin",
+        "is_active": 1,
+        "created_at": "2026-12-23T07:55:19.310Z",
+        "updated_at": "2026-12-23T07:55:19.310Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.593Z"
+    },
+    {
+      "eventId": "37f990c4-0180-4a8b-8d10-5bb7de5d27e1",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 21,
+      "eventType": "user.upserted",
+      "aggregateId": "0f505a13-b1b3-4dec-b4e3-3adf55ea6ee5",
+      "payload": {
+        "user_id": "0f505a13-b1b3-4dec-b4e3-3adf55ea6ee5",
+        "full_name": "Yaw Addo",
+        "role": "cashier",
+        "is_active": 1,
+        "created_at": "2026-12-23T07:55:19.419Z",
+        "updated_at": "2026-12-23T07:55:19.419Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.593Z"
+    },
+    {
+      "eventId": "995cc4bf-1799-4aa3-9ae9-ed43a94c52fe",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 22,
+      "eventType": "product.upserted",
+      "aggregateId": "9acbe94b-5ca8-43b7-b984-057402c30b60",
+      "payload": {
+        "product_id": "9acbe94b-5ca8-43b7-b984-057402c30b60",
+        "device_id": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+        "sku": "WATER-500",
+        "name": "Sachet Water 500ml",
+        "unit_price": 150,
+        "cost_price": 90,
+        "tax_rate_bp": 0,
+        "low_stock_threshold": 20,
+        "is_active": 1,
+        "version": 1,
+        "created_at": "2026-12-23T07:55:19.413Z",
+        "updated_at": "2026-12-23T07:55:19.413Z",
+        "price_set_at": "2026-12-23T07:55:19.413Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.594Z"
+    },
+    {
+      "eventId": "09f24edd-9e15-42dc-b5a2-78305a9668da",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 23,
+      "eventType": "product.upserted",
+      "aggregateId": "b0c6d2bd-867d-4abd-bc51-e8938b7812c8",
+      "payload": {
+        "product_id": "b0c6d2bd-867d-4abd-bc51-e8938b7812c8",
+        "device_id": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+        "sku": "SOAP-BAR",
+        "name": "Key Soap Bar",
+        "unit_price": 800,
+        "cost_price": 480,
+        "tax_rate_bp": 1250,
+        "low_stock_threshold": 5,
+        "is_active": 1,
+        "version": 1,
+        "created_at": "2026-12-23T07:55:19.416Z",
+        "updated_at": "2026-12-23T07:55:19.416Z",
+        "price_set_at": "2026-12-23T07:55:19.416Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.595Z"
+    },
+    {
+      "eventId": "0298fed2-e12a-4936-ac35-371bd9c4cd1d",
+      "deviceId": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+      "seq": 24,
+      "eventType": "product.upserted",
+      "aggregateId": "13e4ccdd-9ec9-419f-983b-904085721a69",
+      "payload": {
+        "product_id": "13e4ccdd-9ec9-419f-983b-904085721a69",
+        "device_id": "2d316964-1fb9-4e30-a65b-60af8b74ba46",
+        "sku": "MILO-400",
+        "name": "Milo Refill 400g",
+        "unit_price": 4500,
+        "cost_price": 2700,
+        "tax_rate_bp": 1250,
+        "low_stock_threshold": 3,
+        "is_active": 1,
+        "version": 1,
+        "created_at": "2026-12-23T07:55:19.417Z",
+        "updated_at": "2026-12-23T07:55:19.417Z",
+        "price_set_at": "2026-12-23T07:55:19.417Z"
+      },
+      "createdAt": "2026-12-23T07:55:19.595Z"
+    }
+  ]
+}

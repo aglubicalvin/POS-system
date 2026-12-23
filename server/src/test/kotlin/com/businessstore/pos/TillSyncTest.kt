@@ -415,28 +415,25 @@ class TillSyncTest {
     // The till's real records
     // ------------------------------------------------------------------
 
+    /** `npm run contract:emit-shop` writes the file with the real till code. */
     @Test
-    fun `the records in the wire contract arrive with the figures the till expects`() {
-        val contract = Json.parseToJsonElement(File("../contract/events.json").readText()).jsonObject
-        val seed = contract["seed"]!!.jsonObject
-        push(
-            staff(seed.text("cashierId")!!, "cashier"), staff(seed.text("managerId")!!, "manager"),
-            *seed["products"]!!.jsonArray.map { it.jsonObject }.map {
-                product(
-                    it.text("productId")!!, it.text("unitPrice")!!.toLong(), "sku" to it.text("sku"),
-                    "tax_rate_bp" to it.text("taxRateBp")!!.toLong(), "cost_price" to it.text("costPrice")!!.toLong(),
-                )
-            }.toTypedArray(),
+    fun `a day at the tills arrives with the till's own books`() {
+        val day = Json.parseToJsonElement(File("../contract/shop-records.json").readText()).jsonObject
+        val records = day["records"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(List(records.size) { "applied" }, records.chunked(50).flatMap { push(*it.toTypedArray()) })
+        assertEquals(List(records.size) { "duplicate" }, records.chunked(50).flatMap { push(*it.toTypedArray()) })
+
+        val books = day["books"]!!.jsonObject
+        fun same(what: String, sql: String) = assertEquals(
+            books[what]!!.jsonArray.map { row -> row.jsonObject.values.map { it.jsonPrimitive.content } }, office.rows(sql), what,
         )
-        // The till doesn't say yet how a payment was paid; the till's side of the sync adds that.
-        val events = contract["events"]!!.jsonArray.map { it.jsonObject }.filter { it.text("eventType") != "payment.updated" }
-        assertEquals(List(events.size) { "applied" }, push(*events.toTypedArray()))
-        val expected = contract["expectations"]!!.jsonObject
-        assertEquals(
-            listOf(expected.text("saleTotal"), expected.text("saleTotal"), expected.text("saleTaxTotal"), expected.text("receiptNumber"), "synced"),
-            office.row("SELECT total, server_total, tax_total, receipt_number, sync_state FROM sales"),
-        )
-        assertEquals(expected.text("stockOnHandAfter"), office.value("SELECT quantity FROM stock_on_hand WHERE product_id = ?", expected.text("productId")))
+        same("sales", """SELECT kind, status, count(*), sum(subtotal), sum(discount_total), sum(tax_total), sum(total)
+                           FROM sales GROUP BY kind, status ORDER BY kind COLLATE "C", status COLLATE "C" """)
+        same("items", """SELECT s.kind, sum(i.quantity), sum(i.tax), sum(i.line_total)
+                           FROM sale_items i JOIN sales s USING (sale_id) GROUP BY s.kind ORDER BY s.kind COLLATE "C" """)
+        same("payments", """SELECT method, status, count(*), sum(amount)
+                              FROM payments GROUP BY method, status ORDER BY method COLLATE "C", status COLLATE "C" """)
+        same("stock", """SELECT product_id, quantity FROM stock_on_hand ORDER BY product_id COLLATE "C" """)
     }
 
     // ------------------------------------------------------------------
