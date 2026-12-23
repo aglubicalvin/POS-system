@@ -924,6 +924,16 @@ class CleanReplayMigrationTest {
         }
 
     @Test
+    fun `the 0012 rollback waits for a report that is being imported, and then refuses`() =
+        onCleanDatabase(upTo = "0012") { db ->
+            assertRollbackWaitsFor(
+                db, "0012_payroll_deductions.rollback.sql", seedIdentity(db, "admin", supervisor = false),
+                "SELECT admin_import_payroll_report(gen_random_uuid(), to_char(shop_today(), 'YYYY-MM'), 'x', '[{\"staff_number\":\"S-1\",\"amount\":1}]')",
+            )
+            assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_report_lines"))
+        }
+
+    @Test
     fun `0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
