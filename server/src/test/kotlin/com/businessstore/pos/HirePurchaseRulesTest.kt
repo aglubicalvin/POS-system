@@ -429,8 +429,8 @@ class HirePurchaseRulesTest {
         pay(id, 33_333)
         reverse(deposit, "The wallet shows nothing")
 
-        // It was due first, so the monthly payment now pays it first.
-        assertEquals(listOf("33333/50000 pending", "0/33333 pending", "0/33333 pending"), instalments(id).take(3))
+        // What was paid for the first month stays there. Only the deposit is owed again.
+        assertEquals(listOf("0/50000 pending", "33333/33333 paid", "0/33333 pending"), instalments(id).take(3))
         assertEquals(
             listOf("0", "true"),
             office.row(
@@ -444,10 +444,15 @@ class HirePurchaseRulesTest {
         assertEquals("true", shownAsReversed())
         assertEquals("true", office.value("SELECT details->>'deposit' FROM audit_log WHERE action = 'hp.payment_reversed'"))
 
-        // Entered again with its number, as the money it turned out to be.
-        pay(id, 50_000, method = "mobile_money", reference = "MM-9")
+        // Entered again with its number, as the money it turned out to be: it was due first, so
+        // what comes in from now on pays it first.
+        val again = pay(id, 50_000, method = "mobile_money", reference = "MM-9").getValue("payment_id")!!
         assertEquals(listOf("50000/50000 paid", "33333/33333 paid", "0/33333 pending"), instalments(id).take(3))
         assertBooksAgree(id, received = 83_333, waived = 0, balance = 366_667, reversedDeposit = 50_000)
+
+        reverse(again, "The wallet still shows nothing")
+        assertEquals(listOf("0/50000 pending", "33333/33333 paid", "0/33333 pending"), instalments(id).take(3))
+        assertBooksAgree(id, received = 33_333, waived = 0, balance = 416_667, reversed = 50_000, reversedDeposit = 50_000)
     }
 
     @Test
