@@ -207,7 +207,7 @@ PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
 Expected: 34 tables, all with row level security, 6 views, 25 policies,
-35 functions, 6 triggers.
+35 functions, 4 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of
