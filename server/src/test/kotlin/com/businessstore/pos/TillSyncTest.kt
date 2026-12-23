@@ -13,8 +13,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.sql.SQLException
-import java.time.Duration
-import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -308,23 +306,20 @@ class TillSyncTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `the later price wins, from the till or from the office`() {
+    fun `a price from the office counts until the till has it`() {
         push(*morning())
         fun fan() = office.row("SELECT name, unit_price FROM products WHERE product_id = 'fan'")
-        office.rows(admin, "SELECT public.admin_update_product_price('fan', 35000, 'office')")
-
-        push(product("fan", 30_000, "name" to "Fan", "updated_at" to soon()))
-        assertEquals(listOf("Fan", "35000"), fan(), "a till that doesn't say when it set the price leaves the office's alone")
-        push(product("fan", 30_000, "name" to "Fan 16in", "updated_at" to soon(), "price_set_at" to NINE))
+        fun reprice(price: Long) = office.rows(admin, "SELECT public.admin_update_product_price('fan', ?, 'office')", price)
+        reprice(35_000)
+        push(product("fan", 30_000, "name" to "Fan 16in"))
         assertEquals(listOf("Fan 16in", "35000"), fan(), "a new name on the till doesn't bring its old price back")
-        push(product("fan", 32_000, "name" to "Old", "updated_at" to "2026-12-20T09:01:00Z"))
-        assertEquals(listOf("Fan 16in", "35000"), fan())
-        push(product("fan", 33_000, "name" to "Fan 16in", "updated_at" to soon(), "price_set_at" to soon()))
-        assertEquals(listOf("Fan 16in", "33000"), fan())
 
-        push(product("iron", 10_000, "name" to "From a PC with the wrong year", "updated_at" to "2030-01-01T00:00:00Z"))
-        push(product("iron", 10_000, "name" to "Iron", "updated_at" to soon()))
-        assertEquals("Iron", office.value("SELECT name FROM products WHERE product_id = 'iron'"), "a wrong clock doesn't shut out later edits")
+        val seen = pull().lastChangeOf("fan")
+        for (price in listOf(33_000L, 34_000L)) push(product("fan", price, "name" to "Fan", "price_after" to seen))
+        assertEquals(listOf("Fan", "34000"), fan(), "set on the till after it had the office's price")
+        reprice(37_000)
+        push(product("fan", 36_000, "name" to "Fan", "price_after" to seen))
+        assertEquals(listOf("Fan", "37000"), fan(), "the office changed it once more")
         assertEquals(
             listOf("refused: product code IRON is already on another product"),
             push(product("pan", 5_000, "sku" to " IRON ")),
@@ -332,20 +327,15 @@ class TillSyncTest {
     }
 
     @Test
-    fun `a wrong clock on a till doesn't decide which price counts`() {
+    fun `the last edit counts, whatever the till's clock said`() {
         push(*morning())
-        /** The fan as a till sends it whose clock is [hours] ahead, with a price set [minutes] ago. */
-        fun fan(price: Long, hours: Long, minutes: Long): JsonObject {
-            val clock = Instant.now().plus(Duration.ofHours(hours))
-            val set = clock.minus(Duration.ofMinutes(minutes))
-            return JsonObject(product("fan", price, "updated_at" to set, "price_set_at" to set) + ("sentAt" to json(clock)))
-        }
-        fun price() = office.value("SELECT unit_price FROM products WHERE product_id = 'fan'")
-        office.rows(admin, "SELECT public.admin_update_product_price('fan', 35000, 'office')")
-        push(fan(31_000, hours = 1, minutes = 1))
-        assertEquals("35000", price(), "the office's price is the later one")
-        push(fan(33_000, hours = -1, minutes = 0))
-        assertEquals("33000", price(), "the till's price is the later one")
+        push(product("iron", 10_000, "name" to "From a PC with the wrong year", "updated_at" to "2099-01-01T00:00:00Z"))
+        push(product("iron", 12_000, "name" to "Iron", "updated_at" to "2000-01-01T00:00:00Z"))
+        assertEquals(listOf("Iron", "12000"), office.row("SELECT name, unit_price FROM products WHERE product_id = 'iron'"))
+        push(staff("yaw", "cashier", "is_active" to 1, "updated_at" to "2099-01-01T00:00:00Z"))
+        push(staff("yaw", "cashier", "is_active" to 0, "updated_at" to "2000-01-01T00:00:00Z"))
+        assertEquals("false", office.value("SELECT is_active FROM users WHERE user_id = 'yaw'"), "somebody who left")
+        assertEquals("0", office.value("SELECT count(*) FROM products WHERE updated_at > now()"))
     }
 
     @Test
@@ -355,7 +345,7 @@ class TillSyncTest {
         assertEquals(emptyList(), prices(), "the office changed none")
         repeat(2) { office.rows(admin, "SELECT public.admin_update_product_price('fan', ?, 'office')", 35_000L + it) }
         assertEquals(listOf("fan 35001"), prices())
-        push(product("fan", 33_000, "updated_at" to soon(), "price_set_at" to soon()))
+        push(product("fan", 33_000, "price_after" to pull().lastChangeOf("fan")))
         assertEquals(listOf("fan 33000"), prices(), "the till's own price came later")
         office.rows(admin, "SELECT public.admin_update_product_price('fan', 37000, 'office')")
         assertEquals(listOf("fan 37000"), prices())
@@ -517,7 +507,10 @@ class TillSyncTest {
             office.refused(admin, "this request already made a key", "SELECT public.admin_create_shop_key(?, ?)", request, shop)
         }
         assertEquals(emptyList(), push(key = shown))
-        assertEquals("1", office.value("SELECT count(*) FROM audit_log WHERE action = 'shop.connected' AND details->>'shop' = 'Second shop'"))
+        assertEquals(
+            listOf(listOf("shop.connected"), listOf("shop.key_renewed")),
+            office.rows("SELECT action FROM audit_log WHERE entity_id = ? ORDER BY seq", request.toString()),
+        )
     }
 
     @Test
@@ -579,6 +572,10 @@ class TillSyncTest {
     private fun JsonObject.prices(): List<String> =
         this["copy"]!!.jsonObject["prices"]!!.jsonArray.map { it.jsonObject.run { "${text("productId")} ${text("price")}" } }
 
+    /** The office's last change of a price: what a till says once it has taken that price over. */
+    private fun JsonObject.lastChangeOf(product: String): String =
+        this["copy"]!!.jsonObject["prices"]!!.jsonArray.map { it.jsonObject }.single { it.text("productId") == product }.text("changeId")!!
+
     private fun JsonObject.text(name: String): String? = this[name]?.takeIf { it != JsonNull }?.jsonPrimitive?.content
 
     private fun json(value: Any?): JsonElement = when (value) {
@@ -603,9 +600,9 @@ class TillSyncTest {
         goods("fan" to 10, "iron" to 5),
     )
 
-    private fun staff(id: String, role: String) = event(
+    private fun staff(id: String, role: String, vararg more: Pair<String, Any?>) = event(
         "user.upserted", "user_id" to id, "full_name" to id, "role" to role, "pin_hash" to "SECRET", "password_hash" to "SECRET",
-        "is_active" to 1, "created_at" to NINE, "updated_at" to NINE,
+        "is_active" to 1, "created_at" to NINE, "updated_at" to NINE, *more,
     )
 
     /** [more] comes last, so it can change any of the fields. */
@@ -658,8 +655,6 @@ class TillSyncTest {
         "createdAt" to NINE,
     )
 
-    /** A moment from now; the server counts it as now. */
-    private fun soon() = Instant.now().plusSeconds(5).toString()
 
     private fun stock() =
         office.value("SELECT string_agg(product_id || ' ' || quantity, ', ' ORDER BY product_id COLLATE \"C\") FROM stock_on_hand")
