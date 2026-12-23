@@ -1120,13 +1120,49 @@ class CleanReplayMigrationTest {
         }
 
     @Test
-    fun `0015, 0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0016 rolls back to the exact earlier schema, and never loses a photo`() = onCleanDatabase(upTo = "0015") { db ->
+        val manager = seedIdentity(db, "manager", supervisor = false)
+        val before = schemaOf(db)
+        apply(db, "0016_signed_form_photos.sql")
+        val after = schemaOf(db)
+        apply(db, "0016_signed_form_photos.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0016_signed_form_photos.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+
+        seedSignedForm(db, manager)
+        callAs(db, manager, ADD_PHOTO)
+        val refused = assertFailsWith<SQLException> { apply(db, "0016_signed_form_photos.rollback.sql") }
+        assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
+        assertEquals("1", scalarString(db, "SELECT count(*) FROM hire_purchase_form_photos"))
+        // Once it is removed there is nothing left to lose.
+        callAs(db, manager, "SELECT office_remove_form_photo('$SIGNED_FORM')")
+        apply(db, "0016_signed_form_photos.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+    }
+
+    @Test
+    fun `the 0016 rollback waits for a photo that is being saved, and then refuses`() = onCleanDatabase(upTo = "0016") { db ->
+        val manager = seedIdentity(db, "manager", supervisor = false)
+        seedSignedForm(db, manager)
+        assertRollbackWaitsFor(db, "0016_signed_form_photos.rollback.sql", manager, ADD_PHOTO)
+        assertEquals("1", scalarString(db, "SELECT count(*) FROM hire_purchase_form_photos"))
+    }
+
+    private fun seedSignedForm(db: Database, manager: UUID) {
+        db.read { conn -> conn.createStatement().use { it.execute("INSERT INTO customers (customer_id, full_name) VALUES ('$OLD_CUSTOMER', 'Esi')") } }
+        callAs(db, manager, "SELECT office_save_witness('$SIGNED_FORM', '$OLD_CUSTOMER', NULL, 'Abena', NULL, NULL, NULL, '2026-12-01')")
+    }
+
+    @Test
+    fun `0016, 0015, 0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0016_signed_form_photos.rollback.sql")
             apply(db, "0015_payroll_take_back.rollback.sql")
             apply(db, "0014_till_sync.rollback.sql")
             apply(db, "0013_private_details.rollback.sql")
@@ -1172,6 +1208,7 @@ class CleanReplayMigrationTest {
             apply(db, "0013_private_details.sql")
             apply(db, "0014_till_sync.sql")
             apply(db, "0015_payroll_take_back.sql")
+            apply(db, "0016_signed_form_photos.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -1186,6 +1223,8 @@ class CleanReplayMigrationTest {
     }
 
     private companion object {
+        const val SIGNED_FORM = "33333333-3333-4333-8333-333333333333"
+        const val ADD_PHOTO = "SELECT office_save_form_photo('$SIGNED_FORM', '/9j/4AAQ')" // begins like every JPEG
         /** Tables a signed-in user may read; each one's rules decide the rows. */
         val APP_TABLES = listOf(
             "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
@@ -1231,6 +1270,7 @@ class CleanReplayMigrationTest {
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
             "office_remove_witness(uuid)", "office_hp_list()",
+            "office_open_form_photo(uuid)", "office_remove_form_photo(uuid)", "office_save_form_photo(uuid,text)",
             "admin_create_shop_key(uuid,text)", "admin_cancel_shop_key(uuid)", "admin_shop_keys()",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",
@@ -1239,7 +1279,7 @@ class CleanReplayMigrationTest {
         const val OLD_CUSTOMER = "7b1f0e52-6f6c-4b7e-9d53-0c1c5a0a0010"
 
         /** Nobody signed in reaches these: only functions that check who asks, and log it. */
-        val ONLY_THROUGH_FUNCTIONS = listOf("customer_private_details", "hire_purchase_witnesses", "shop_keys")
+        val ONLY_THROUGH_FUNCTIONS = listOf("customer_private_details", "hire_purchase_form_photos", "hire_purchase_witnesses", "shop_keys")
 
         /** All that the public key opens. Both ask for the shop's secret first. */
         val TILL_FUNCTIONS = listOf("till_pull(text,timestamp with time zone,text)", "till_push(text,jsonb)")
