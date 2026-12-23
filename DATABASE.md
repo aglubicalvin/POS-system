@@ -2,7 +2,7 @@
 
 PostgreSQL 18 (Supabase). Canonical DDL: `server/src/main/resources/db/schema.sql`
 (recorded as migration `0000 baseline_schema`). Admin extensions live in
-`supabase/migrations/0001`–`0014`. The till uses a parallel SQLite dialect in
+`supabase/migrations/0001`–`0015`. The till uses a parallel SQLite dialect in
 `src/db/schema.ts`; the two are kept field-identical by `tests/schema.test.ts`.
 
 Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views,
@@ -12,7 +12,8 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
 measured on a project). `0011` adds 4 tables, 4 policies, 24 functions and a trigger;
 `0012` adds 4 tables, 1 view, 12 policies, 18 functions and 4 triggers;
-`0013` adds 2 tables, 14 functions and 1 trigger; `0014` adds 1 table and 19 functions.
+`0013` adds 2 tables, 14 functions and 1 trigger; `0014` adds 1 table and 19 functions;
+`0015` adds 1 table, 1 policy and 1 function.
 
 ## 1. Table structures
 
@@ -57,6 +58,7 @@ measured on a project). `0011` adds 4 tables, 4 policies, 24 functions and a tri
 | `payroll_report_lines` | `line_id` | Staff number, name and amount as reported; matched, for review, set aside or paid |
 | `payroll_receipts` | `request_id` | Money from the employer: day, bank number, what the transfer brought in, what these lines are of it, who recorded it |
 | `payroll_transfer_corrections` | `request_id` | Each time the whole amount of a bank transfer was put right: from, to, why, by whom |
+| `payroll_take_backs` | `request_id` | Each time the money of a line was taken back: how much, from which receipt, why, by whom |
 | `hire_purchase_contracts` | `contract_id` | Product and its name when sold, rate, tax, interest, total, deposit, duration, balance, status |
 | `hire_purchase_payments` | `hp_payment_id` | Installment schedule: due, paid and waived amounts of each |
 | `hire_purchase_receipts` | `payment_id` → `payments` | Money received on a contract: which day, who recorded it, request ID, the payroll line it came from |
@@ -152,6 +154,7 @@ erDiagram
 | `0012_payroll_deductions` | one deduction per customer per month from the instalments, the employer's report, review list, payroll money, read access for managers; the phone app no longer writes `payroll_deductions` | yes, until the first report is imported |
 | `0013_private_details` | Ghana card, district or station and witnesses in tables nobody opens directly, masked lists, every view and change logged, also changes to a customer | yes, while no private detail is saved |
 | `0014_till_sync` | the two functions of the till servers and the shop's secret; the dashboard leaves out voided sales and takes a refund's profit back | yes; the tills' records stay |
+| `0015_payroll_take_back` | an admin takes back a payroll line that was recorded by mistake, with all its payments | yes, until the first line is taken back |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in
