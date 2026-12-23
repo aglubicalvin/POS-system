@@ -25,9 +25,9 @@
 --
 -- Contracts that already exist keep their figures, with a rate and interest of 0,
 -- and what they were paid before is listed with the rest. Open payroll deductions
--- on their sales are closed, the one for the whole balance above all: 0012 makes one
--- per month. The two functions the phone app used refuse from now on: they know no
--- interest.
+-- on their sales are closed, the one for the whole balance above all, each with a line
+-- in the log: 0012 makes one per month. The two functions the phone app used refuse
+-- from now on: they know no interest.
 --
 -- Apply order: after 0010. Rollback: 0011_hire_purchase_rules.rollback.sql.
 

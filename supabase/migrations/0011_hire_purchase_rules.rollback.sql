@@ -6,10 +6,15 @@
 -- made with the new rules: the old tables have nowhere to keep them. Restore a
 -- backup or fix forward then.
 --
--- Older contracts get the payroll deductions that 0011 closed back as they were. Those
--- that went two months late under 0011 are active again, because the old functions take
--- no payment on a defaulted one. The activity log keeps its rows and gets one for each
--- of these. The monthly rate is lost.
+-- The payroll deductions that 0011 closed are open again, each with the status it had
+-- then. Contracts that went two months late under 0011 are active again, because the
+-- old functions take no payment on a defaulted one. The activity log keeps its rows and
+-- gets one for each of these. The monthly rate is lost.
+--
+-- It can't know what nobody logged: a deduction whose status someone changed by hand in
+-- the meantime, or one that someone added by hand for the same balance. So look through
+-- the open deductions afterwards. A contract that someone had called defaulted by hand
+-- before 0011, and that 0011 made active, stays active.
 -- Instalments someone had marked 'overdue' by hand before 0011 stay 'pending'.
 
 do $$
@@ -38,7 +43,7 @@ begin
       jsonb_build_object('from', 'defaulted', 'to', 'active', 'reason', 'migration 0011 rolled back'), null);
   end loop;
 
-  -- Closed by 0011 and by nobody since: the last line about it says so, and what it was.
+  -- What 0011 closed: the last line in the log about it says so, and what it was.
   for v in
     select d.deduction_id, last_line.details ->> 'from' as was
       from public.payroll_deductions d

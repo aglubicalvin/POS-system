@@ -31,9 +31,11 @@ the E2E script).
 
 ## 4. Unit tests (till + admin app)
 
-- Root: **15 files, 109 passed, 1 skipped** — money, checkout, inventory, stock,
+Counts change with every pull request, so they are in its description, not here.
+
+- Root: money, checkout, inventory, stock,
   sync, ordering, catalog producer, receipts, UI, schema parity, MoMo till flow.
-- `admin-mobile`: **29 passed** — summary formatting, product management, auth gate
+- `admin-mobile`: summary formatting, product management, auth gate
   (pure modules; screens are not rendered in tests).
 
 ## 5. API and integration tests (Kotlin, embedded PostgreSQL)
@@ -52,7 +54,7 @@ the E2E script).
 | `CleanReplayMigrationTest` (18) | every migration in order, rollbacks, who can reach which table and function |
 | `ToolchainSmokeTest` | build sanity |
 
-Run: `cd server && ./gradlew test` (21 classes, 0 failures on the last full run).
+Run: `cd server && ./gradlew test`.
 
 ## 6. End-to-end tests
 
