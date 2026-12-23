@@ -1,4 +1,4 @@
-import { expect, heading, KOFI, open, shop, test } from './office-fixture.ts';
+import { expect, heading, KOFI, open, receipt, shop, test } from './office-fixture.ts';
 import { test as base } from './fixture.ts';
 
 /** The office pages in a real browser: hire purchase, the rate and the shop keys. */
@@ -38,9 +38,16 @@ test('a cashier stays out, and a manager can look but not make or set anything',
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
   await page.goto(`${till.base}/office#new`);
   await expect(page.getByText('Only an admin can open this page.')).toBeVisible();
+  // The database shows a manager what money paid, not how it came in.
+  office.rows.hire_purchase_receipts = [
+    { ...receipt('p1'), payments: null },
+    { ...receipt('p2', {}, { amount: 5_000, was_deposit: false, reason: 'Typed in twice' }), payments: null },
+  ];
   await page.goto(`${till.base}/office#contract/${KOFI}`);
   await expect(heading(page, 'Kofi Boateng: TV 32 inch')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Record|Waive/ })).toHaveCount(0);
+  const received = page.getByRole('region', { name: 'Money received' });
+  await expect(received.getByRole('row')).toHaveText([/Received/, /GHS 325\.00.*Instalments/, /GHS 50\.00.*Instalments.*Reversed, not counted: Typed in twice/]);
+  await expect(page.getByRole('button', { name: /Record|Waive|Reverse/ })).toHaveCount(0);
   expect(office.callsOf('hp_refresh_status')).toEqual([]);
 });
 
@@ -112,6 +119,43 @@ test('mobile money counts only once it was seen, and a lost answer never records
   const [first, second, ...more] = office.callsOf('admin_record_hp_payment');
   expect(more).toEqual([]);
   expect(first).toMatchObject({ p_contract_id: KOFI, p_amount: 32_500, p_method: 'mobile_money', p_reference: 'MM-1' });
+  expect(second).toEqual(first);
+});
+
+test('money that never came is reversed once, with a reason, and stays in the list', async ({ page, till, office }) => {
+  shop(office);
+  const wrong = { method: 'mobile_money', provider_ref: 'MM-1' };
+  Object.assign(office.rows.hire_purchase_overview![0]!, { deposit: 50_000, deposit_reversed: true });
+  office.rows.hire_purchase_payments!.push({ ...office.rows.hire_purchase_payments![0]!, hp_payment_id: 'the-deposit', installment_no: 0, amount: 50_000 });
+  office.rows.hire_purchase_receipts = [
+    receipt('p1', wrong),
+    receipt('p2', { method: 'payroll_deduction' }),
+    receipt('p3', { amount: 50_000 }, { amount: 50_000, was_deposit: true, reason: 'Never came' }),
+  ];
+  office.functions.admin_reverse_hp_payment = ({ p_reason }) => {
+    office.rows.hire_purchase_receipts![0] = receipt('p1', wrong, { amount: 32_500, was_deposit: false, reason: p_reason });
+  };
+  office.loseAnswerOf.push('admin_reverse_hp_payment');
+  await open(page, till, office, 'admin', `#contract/${KOFI}`);
+  await expect(page.locator('.office-facts')).toContainText('GHS 500.00, reversed');
+  await expect(page.getByRole('button', { name: 'Waive deposit' })).toBeVisible();
+  const received = page.getByRole('region', { name: 'Money received' });
+  await expect(received.getByRole('row').nth(3)).toContainText('Reversed, not counted: Never came');
+  // Money that came off a salary, or is already reversed, has no button.
+  await expect(received.getByRole('button')).toHaveCount(1);
+  await received.getByRole('button', { name: 'Reverse GHS 325.00' }).click();
+
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Reverse it' }).click();
+  await expect(dialog.getByText('Say why the payment is reversed.')).toBeVisible();
+  await dialog.getByLabel('Why').fill('Never reached the wallet');
+  await dialog.getByRole('button', { name: 'Reverse it' }).click();
+  await dialog.getByRole('button', { name: 'Ask again' }).click();
+  await expect(page.getByText('GHS 325.00 is reversed.')).toBeVisible();
+  await expect(received.getByRole('row').nth(1)).toContainText('Reversed, not counted: Never reached the wallet');
+  const [first, second, ...more] = office.callsOf('admin_reverse_hp_payment');
+  expect(more).toEqual([]);
+  expect(first).toEqual({ p_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), p_payment_id: 'p1', p_reason: 'Never reached the wallet' });
   expect(second).toEqual(first);
 });
 

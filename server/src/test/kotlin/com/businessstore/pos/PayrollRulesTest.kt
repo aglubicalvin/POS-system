@@ -430,6 +430,23 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `reversing a deposit opens no month that was already covered`() {
+        val contract = contract(esi, 6_000, months = 2, deposit = 1_000)
+        val deposit = office.value("SELECT payment_id FROM hire_purchase_receipts")!!
+        byHand(contract, 500)
+        report("S-1" to 2_000L)
+        markPaid(line("S-1", 2_000), total = 2_000)
+        assertEquals(listOf("2500", "0", "2000", "paid"), month(esi))
+
+        reverse(deposit)
+        assertEquals(listOf("2500", "0", "2000", "paid"), month(esi), "the customer owes the deposit, not the employer")
+        assertEquals(listOf("0/1000 pending", "2500/2500 paid", "0/2500 pending"), instalments(esi))
+        byHand(contract, 1_000)
+        assertEquals(listOf("1000/1000 paid", "2500/2500 paid", "0/2500 pending"), instalments(esi))
+        assertBooksAgree()
+    }
+
+    @Test
     fun `payroll money can't be reversed like money paid by hand`() {
         contract(esi, 390_000, months = 12)
         report("S-1" to 32_500L)

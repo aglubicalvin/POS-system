@@ -200,6 +200,13 @@ language sql volatile set search_path = '' as $$
   select pg_advisory_xact_lock(hashtextextended('payroll', 0));
 $$;
 
+-- The ID of the payment that a report line makes on a contract. It comes from the two, so
+-- the same line can never be booked twice on one contract.
+create function public.payroll_booking_id(p_line_id uuid, p_contract_id uuid) returns uuid
+language sql stable set search_path = '' as $$
+  select md5(p_line_id::text || p_contract_id::text)::uuid;
+$$;
+
 -- What each line of a report is, before anything is saved. The preview and the
 -- import both ask here, so they can't differ. A person's lines are compared as a whole
 -- with the newest report of the month that has them.
@@ -432,7 +439,8 @@ begin
     select x.hp_payment_id, x.amount - x.paid_amount - x.waived_amount as owed, x.waived_amount > 0 as is_waived
       from public.hire_purchase_payments x
      where x.contract_id = v_contract_id and x.status = 'pending'
-     order by coalesce(x.deduction_id = v_deduction_id, false) desc, x.due_date, x.installment_no
+     order by coalesce(x.deduction_id = v_deduction_id, false) desc,
+              x.installment_no = 0 and x.created_at > v_recorded_at, x.due_date, x.installment_no
   loop
     exit when v_left = 0;
     v_take := least(v_left, i.owed);
@@ -778,8 +786,7 @@ begin
        order by s.contract_id
     loop
       perform public.hp_lock_contract(part.contract_id);
-      -- The ID comes from the line, so one line can never be booked twice.
-      perform public.hp_receive(part.contract_id, md5(l.line_id::text || part.contract_id::text)::uuid,
+      perform public.hp_receive(part.contract_id, public.payroll_booking_id(l.line_id, part.contract_id),
         part.amount, 'payroll_deduction', v_reference, p_received_on, l.line_id);
     end loop;
     update public.payroll_report_lines x set state = 'paid', receipt_id = p_request_id where x.line_id = l.line_id;
@@ -953,6 +960,7 @@ revoke execute on function
   public.payroll_schedule_instalment(),
   public.staff_key(text),
   public.payroll_lock(),
+  public.payroll_booking_id(uuid, uuid),
   public.payroll_check_lines(text, jsonb),
   public.payroll_refresh_months(uuid[]),
   public.payroll_instalments_changed(),
