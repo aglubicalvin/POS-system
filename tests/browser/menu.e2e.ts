@@ -135,10 +135,16 @@ test('37. every existing screen opens from the menu, and tabs with no backend sa
   await expect(tab(page, 'Cash-up & Z-reports')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#till-view main')).toBeHidden();
 
+  // Their data comes from the office, and this till isn't connected to one.
+  for (const name of ['Customers', 'Hire purchase', 'Payroll deductions']) {
+    await tab(page, name).click();
+    await expect(page.locator('.till-page h1')).toHaveText(name);
+    await expect(page.locator('.till-page')).toContainText("This till isn't connected to the office yet.");
+    await expect(page.locator('.till-page button, .till-page input, .till-page select')).toHaveCount(0);
+  }
+  await expect(menu(page)).toContainText('Not connected to the office');
+
   for (const [tabName, title] of [
-    ['Customers', 'Customers'],
-    ['Hire purchase', 'Hire purchase'],
-    ['Payroll deductions', 'Payroll deductions'],
     ['Suppliers', 'Suppliers'],
     ['Activity log', 'Activity log'],
     ['Tills & devices', 'Tills & devices'],
@@ -149,10 +155,6 @@ test('37. every existing screen opens from the menu, and tabs with no backend sa
     await expect(page.locator('.till-page')).toContainText('Not available in the till yet');
     // No working-looking buttons on a page with no backend.
     await expect(page.locator('.till-page button, .till-page input, .till-page select')).toHaveCount(0);
-  }
-  for (const column of ['Name of staff', 'Staff no.', 'District / station', 'Telephone', 'Item', 'Brand', 'Qty', 'Unit price', 'Interest', 'Total amount', 'Duration', 'Status']) {
-    await tab(page, 'Hire purchase').click();
-    await expect(page.locator('.till-page th', { hasText: column }).first()).toBeVisible();
   }
 
   await tab(page, 'Sell').click();
@@ -276,6 +278,7 @@ test('39. no blue colour is left on any new-look screen (the logo image aside)',
   await page.click('#report-close');
 
   await tab(page, 'Hire purchase').click();
+  await expect(page.locator('.till-page .till-notice')).toBeVisible();
   await sweep('hire purchase');
   await tab(page, 'Products').click();
   await sweep('manage');
