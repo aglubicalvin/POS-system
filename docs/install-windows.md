@@ -64,7 +64,7 @@ the full-screen till window (step 5), which each till PC sets up for itself.
    Then open **Business Store Till** on the desktop. On the other till PCs, an
    admin pairs the till there, once, with their PIN.
 
-5. Connect the shop to Supabase, for the office pages and to send its records there:
+6. Connect the shop to Supabase, for the office pages and to send its records there:
 
    ```powershell
    cd C:\BusinessStore\pos

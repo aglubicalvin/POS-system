@@ -47,14 +47,41 @@ describe('an employer\'s report', () => {
   });
 
   it('never guesses an amount or a staff number it can\'t read', () => {
-    const { lines, problems } = read('Staff ID;Name;Deduction\nS-1;Kofi;325,00\nS-2;Esi;-40.00\nS-3;Yaa;\n1.00123E+11;Ama;10.00\nS-5;Adu;0\n');
+    const { lines, problems } = read('Staff ID;Name;Deduction\nS-1;Kofi;325,00\nS-2;Esi;-40.00\nS-3;Yaa;\n1.00123E+11;Ama;10.00\nS-5;Adu;0\n1,00123E+11;Efua;10.00\n');
     expect(problems).toEqual([
       'Line 2 (S-1): "325,00" is not an amount like 325.00.',
       'Line 3 (S-2): "-40.00" is not an amount like 325.00.',
       'Line 4 (S-3): there is no amount. Write 0.00 if nothing was deducted.',
       'Line 5: Excel shortened the staff number to "1.00123E+11". Format that column as text and save the file again.',
+      'Line 7: Excel shortened the staff number to "1,00123E+11". Format that column as text and save the file again.',
     ]);
     expect(lines).toEqual([{ staff_number: 'S-5', full_name: 'Adu', amount: 0 }]);
+  });
+
+  it('refuses a row that a comma without quotes has torn apart', () => {
+    const torn = (line: number, columns: number) => `Line ${line} has ${columns} columns instead of 3. `
+      + 'A name or an amount with a comma in it needs quotes around it: save the list as CSV from Excel again.';
+    const { lines, problems } = read('Staff No,Name,Amount\n00456,Ama Owusu,1,250.00\n00123,Mensah, Kofi,2,325.00\nS-3,Yaa,40.00,,\nS-4,Adu\n');
+    expect(problems).toEqual([torn(2, 4), torn(3, 5), 'Line 5 (S-4): there is no amount. Write 0.00 if nothing was deducted.']);
+    expect(lines).toEqual([{ staff_number: 'S-3', full_name: 'Yaa', amount: 4_000 }]);
+    // Without column names, no line may have more columns than another.
+    const rows = readReport(bytes('S-1,Kofi,1,250.00\nS-2,Esi,325.00'));
+    expect(reportLines(rows, { header: -1, staff: 0, name: 1, amount: 2 }).problems).toEqual([torn(1, 4)]);
+  });
+
+  it('knows a row of totals wherever the word stands', () => {
+    const { lines, left, problems } = read('Staff No,Name,Amount\nS-1,Kofi,325.00\nDept A Total,,325.00\nSubtotal,,325.00\n1,GRAND TOTALS,325.00\n');
+    expect(problems).toEqual([]);
+    expect(lines.map((l) => l.staff_number)).toEqual(['S-1']);
+    expect(left.slice(1)).toEqual(['Line 3: Dept A Total, 325.00', 'Line 4: Subtotal, 325.00', 'Line 5: 1, GRAND TOTALS, 325.00']);
+  });
+
+  it('lets somebody choose when two columns could be the one', () => {
+    const rows = readReport(bytes('Staff No,Name,Loan amount,Deduction\nS-1,Kofi,3900.00,325.00'));
+    expect(guessColumns(rows)).toEqual({ header: 0, staff: 0, name: 1, amount: -1 });
+    expect(() => reportLines(rows, guessColumns(rows))).toThrow('Choose which column');
+    expect(reportLines(rows, { ...guessColumns(rows), amount: 3 }).lines).toEqual([{ staff_number: 'S-1', full_name: 'Kofi', amount: 32_500 }]);
+    expect(guessColumns(readReport(bytes('Staff No,Payroll No,Amount\n1,2,3.00')))).toEqual({ header: 0, staff: -1, name: -1, amount: 2 });
   });
 
   it('takes any separator, also next to commas in amounts', () => {

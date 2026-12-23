@@ -29,6 +29,7 @@ beforeEach(async () => {
       customer_id: ESI, ghana_card: 'GHA-*******89-0', has_district_station: true,
       witnesses: [{ witness_id: newUuid(), contract_id: contract.contract_id, full_name: 'K*** M***', phone: '*******654', ghana_card: null, has_address: true, form_signed_on: '2026-12-20', form_checked_by: 'Kofi Manager' }],
     }],
+    prices: [],
   };
   await supabase.start();
   shop = await startShop({}, {

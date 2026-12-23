@@ -1,6 +1,7 @@
 import { initials } from '../brand/side-menu.js';
 import { mounted } from '../brand/brand-bar.js';
 import { el, fill } from '../shared/dom.js';
+import { isUnsure, LOST_ENTRY } from '../shared/parts.js';
 import { createConnection } from './connection.js';
 import { contractPage } from './contract.js';
 import { contractsPage } from './contracts.js';
@@ -35,10 +36,13 @@ const [login, office, content, message, problem] = ['login-view', 'office-view',
 /** @type {import('./connection.js').OfficeConnection} */
 let connection;
 let showing = 0;
+/** A form went away before its lost answer was found out, and nobody was told yet. */
+let lost = false;
 
 /** Nothing that was on the page stays there once somebody has signed out. */
 function showLogin(why = '') {
   showing += 1;
+  lost ||= isUnsure();
   for (const dialog of document.querySelectorAll('dialog')) dialog.remove();
   content.replaceChildren();
   $('till-menu').replaceChildren();
@@ -46,7 +50,7 @@ function showLogin(why = '') {
   avatar('');
   office.hidden = true;
   login.hidden = false;
-  problem.textContent = why;
+  problem.textContent = lost ? `${why} ${LOST_ENTRY}` : why;
   $('login-email').focus();
 }
 
@@ -57,6 +61,7 @@ function avatar(name) {
 
 /** Shows the page the address names, with what the database says now. */
 async function show(note = '') {
+  lost ||= isUnsure();
   const person = connection.person();
   if (!person) {
     const why = connection.idle() ? 'You were signed out after 15 minutes without use.' : '';
@@ -81,7 +86,8 @@ async function show(note = '') {
   avatar(person.name);
   document.title = `${page.title} · Office`;
   showMenu($('till-menu'), { person, current: name, signOut });
-  message.textContent = note;
+  message.textContent = lost ? `${note} ${LOST_ENTRY}`.trim() : note;
+  lost = false;
   content.replaceChildren(el('p', { class: 'till-muted' }, 'Loading…'));
   try {
     if (page.admin && person.role !== 'admin') throw new Error('Only an admin can open this page.');
@@ -155,6 +161,8 @@ async function start() {
   }
   $('login-form').addEventListener('submit', signIn);
   window.addEventListener('hashchange', () => show());
+  // The browser asks first, before the page goes together with an entry like that.
+  window.addEventListener('beforeunload', (event) => isUnsure() && event.preventDefault());
   watchUse();
   await show();
 }

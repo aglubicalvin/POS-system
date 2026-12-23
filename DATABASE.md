@@ -50,7 +50,7 @@ measured on a project). `0011` adds 4 tables, 4 policies, 24 functions and a tri
 | `product_price_audit` | `audit_id` | Old/new price, changed_by, reason |
 | `customers` | `customer_id` uuid | Staff number, company, phone, payment preference |
 | `customer_private_details` | `customer_id` | Ghana card number, district or station; reached only through functions that log it |
-| `hire_purchase_witnesses` | `witness_id` | One per contract: name, phone, Ghana card, address, when the paper form was signed; reached the same way |
+| `hire_purchase_witnesses` | `witness_id` | One per contract: name, phone, Ghana card, address, when the paper form was signed; a removed one keeps only its ID; reached the same way |
 | `shop_keys` | `key_id` | Till servers that may send records: name, a hash of the secret, when it last called; reached only through functions |
 | `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came off the salary for it, and whether that makes it part paid or paid |
 | `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |

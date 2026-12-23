@@ -60,7 +60,7 @@ function shopsSection(app, shops) {
         if (!name.value.trim()) throw new Error('Enter the name of the shop.');
         return name.value.trim();
       },
-      save: (_, shopName) => app.connection.call('admin_create_shop_key', { p_shop_name: shopName }),
+      save: (id, shopName) => app.connection.call('admin_create_shop_key', { p_request_id: id, p_shop_name: shopName }),
       saved: (key, shopName) => showKey(app, shopName, key),
     }));
 }

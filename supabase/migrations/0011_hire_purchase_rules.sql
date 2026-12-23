@@ -111,7 +111,7 @@ create table public.hire_purchase_receipts (
   request_id  uuid not null unique,
   received_on date not null,
   recorded_by uuid references public.profiles (id), -- null for money from before this migration
-  recorded_at timestamptz not null default now()
+  recorded_at timestamptz not null default clock_timestamp() -- not now(), which is before it waited for the contract
 );
 create index hire_purchase_receipts_contract_idx on public.hire_purchase_receipts (contract_id, received_on);
 
@@ -440,7 +440,10 @@ begin
   if p_monthly_rate_bp is null or p_monthly_rate_bp not between 0 and 10000 then
     raise exception 'the monthly rate must be between 0%% and 100%%';
   end if;
-  select s.monthly_rate_bp into v_old from public.hp_settings s for update;
+  -- One at a time, also the first time, when there is no row to lock yet: the log says what
+  -- each rate replaced.
+  perform pg_advisory_xact_lock(hashtextextended('hp_rate', 0));
+  select s.monthly_rate_bp into v_old from public.hp_settings s;
   if v_old = p_monthly_rate_bp then return; end if;
   insert into public.hp_settings (monthly_rate_bp, updated_by) values (p_monthly_rate_bp, auth.uid())
   on conflict (only_row) do update
@@ -500,10 +503,17 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('hp_contract:' || p_request_id::text, 0));
   select * into v_existing from public.hire_purchase_contracts c where c.request_id = p_request_id;
   if found then
-    if (v_existing.customer_id, v_existing.product_id, v_existing.quantity, v_existing.deposit,
+    if (v_existing.customer_id, v_existing.product_id, v_existing.quantity, v_existing.brand, v_existing.deposit,
         v_existing.duration_months, v_existing.start_date, v_existing.total_amount)
        is distinct from
-       (p_customer_id, p_product_id, p_quantity, p_deposit, p_months, p_start_date, p_expected_total) then
+       (p_customer_id, p_product_id, p_quantity, nullif(trim(p_brand), ''), p_deposit,
+        p_months, p_start_date, p_expected_total)
+       or exists (
+         select 1 from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
+          where r.request_id = p_request_id
+            and (p.method, coalesce(p.provider_ref, ''))
+                is distinct from (p_deposit_method, coalesce(trim(p_deposit_reference), ''))
+       ) then
       raise exception 'this request already made a different contract';
     end if;
     return v_existing.contract_id;
@@ -707,7 +717,7 @@ $$;
 -- again, and the payments that still count are put on the instalments anew: a hole in the
 -- schedule would make a customer late who isn't. A deposit is not in the schedule, so it
 -- becomes instalment 0, owed from the day the contract started. Whoever calls this has
--- checked that this payment may be reversed, and holds the contract.
+-- checked who asks and why, holds the contract, and knows that this payment still counts.
 create function public.hp_reverse_payment(p_request_id uuid, p_payment_id text, p_reason text) returns void
 language plpgsql set search_path = '' as $$
 declare
@@ -723,7 +733,6 @@ begin
     from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
    where r.payment_id = p_payment_id;
   v_contract := public.hp_lock_contract(v.contract_id);
-  if public.hp_is_reversed(p_payment_id) then raise exception 'this payment is already reversed'; end if;
   if v_contract.status = 'cancelled' then raise exception 'this contract is cancelled'; end if;
   -- It can be on the provider's statement and still be on the wrong contract, so the log says
   -- so. Nobody matches it at the same moment, and afterwards nobody can.
@@ -732,8 +741,8 @@ begin
   insert into public.hire_purchase_reversals (payment_id, request_id, amount, was_deposit, reason, reversed_by)
   values (p_payment_id, p_request_id, v.amount, v.is_deposit, p_reason, auth.uid());
   if v.is_deposit then
-    insert into public.hire_purchase_payments (contract_id, installment_no, due_date, amount, status)
-    values (v.contract_id, 0, v_contract.start_date, v.amount, 'pending');
+    insert into public.hire_purchase_payments (contract_id, installment_no, due_date, amount, status, created_at)
+    values (v.contract_id, 0, v_contract.start_date, v.amount, 'pending', clock_timestamp());
   end if;
   update public.hire_purchase_contracts c
      set remaining_balance = c.remaining_balance + v.amount, updated_at = now()
@@ -805,6 +814,7 @@ begin
     end if;
     return public.hp_payment_answer(p_payment_id) - 'paid';
   end if;
+  if public.hp_is_reversed(p_payment_id) then raise exception 'this payment is already reversed'; end if;
   -- The phone app used to record an instalment when it had come off the salary.
   if v.method = 'payroll_deduction' or v.provider = 'payroll' then
     raise exception 'this money came off the salary, so it can''t be reversed here';

@@ -19,17 +19,24 @@ export function readReport(bytes) {
 
 const STAFF = /\b(staff|employee|emp|personnel|payroll|service)\b.*\b(no|num|number|id|code)\b/i;
 const AMOUNT = /amount|deduct/i;
+const TOTAL = /(\b|sub|grand)[ -]*totals?\b/i;
 
-/** Which row holds the column names, and what each column holds, when the names say so. */
+/**
+ * Which row holds the column names, and what each column holds, when the names say so. When
+ * two columns could be the one (a loan's amount and the deduction), somebody has to choose.
+ */
 export function guessColumns(rows) {
-  const find = (cells, pattern) => cells.findIndex((cell) => pattern.test(cell));
-  const header = rows.slice(0, 20).findIndex(({ cells }) => {
-    const staff = find(cells, STAFF);
-    return staff >= 0 && find(cells, AMOUNT) >= 0 && find(cells, AMOUNT) !== staff;
+  const kinds = rows.slice(0, 20).map(({ cells }) => {
+    const all = (pattern) => cells.flatMap((cell, column) => (pattern.test(cell) ? [column] : []));
+    const staff = all(STAFF);
+    return { staff, amount: all(AMOUNT).filter((column) => !staff.includes(column)) };
   });
+  const header = kinds.findIndex(({ staff, amount }) => staff.length > 0 && amount.length > 0);
   if (header < 0) return { header, staff: -1, name: -1, amount: -1 };
-  const { cells } = rows[header];
-  return { header, staff: find(cells, STAFF), name: find(cells, /\bname/i), amount: find(cells, AMOUNT) };
+  const only = (columns) => (columns.length === 1 ? columns[0] : -1);
+  return {
+    header, staff: only(kinds[header].staff), name: rows[header].cells.findIndex((cell) => /\bname/i.test(cell)), amount: only(kinds[header].amount),
+  };
 }
 
 const amountOf = (text) => parseGhs(text.replace(/^\s*(GHS|GH¢|GH₵|¢|₵)/i, ''));
@@ -37,20 +44,27 @@ const amountOf = (text) => parseGhs(text.replace(/^\s*(GHS|GH¢|GH₵|¢|₵)/i,
 export function reportLines(rows, { header, staff, name, amount }) {
   if (staff < 0 || amount < 0 || staff === amount) throw new Error('Choose which column holds the staff number and which the amount.');
   const cell = (row, column) => (row.cells[column] ?? '').trim();
-  const isTotal = (text) => /^(grand|sub)?[ -]*total/i.test(text);
+  const isTotal = (row) => TOTAL.test(cell(row, staff)) || TOTAL.test(cell(row, name));
+  const isGood = (row) => cell(row, staff) !== '' && amountOf(cell(row, amount)) !== null;
+  const width = (row) => row.cells.findLastIndex((text) => text.trim() !== '') + 1;
   // Without column names, whatever stands above the first good line is a heading.
-  const start = header >= 0 ? header + 1 : rows.findIndex((row) => cell(row, staff) && amountOf(cell(row, amount)) !== null);
+  const start = header >= 0 ? header + 1 : rows.findIndex(isGood);
+  const columns = header >= 0 ? width(rows[header]) : Math.min(...rows.filter(isGood).map(width));
 
   const [lines, left, problems] = [[], [], []];
   rows.forEach((row, index) => {
     const number = cell(row, staff);
-    if (start < 0 || index < start || !number || isTotal(number)) {
+    if (start < 0 || index < start || !number || isTotal(row)) {
       left.push(`Line ${row.line}: ${row.cells.map((text) => text.trim()).filter(Boolean).join(', ')}`);
       return;
     }
     const typed = cell(row, amount);
     const pesewas = amountOf(typed);
-    if (/^\d(\.\d+)?E\+?\d+$/i.test(number)) {
+    if (width(row) > columns) {
+      // A comma without quotes moves everything after it, so what stands under "Amount" is something else.
+      problems.push(`Line ${row.line} has ${width(row)} columns instead of ${columns}. `
+        + 'A name or an amount with a comma in it needs quotes around it: save the list as CSV from Excel again.');
+    } else if (/^\d([.,]\d+)?E\+?\d+$/i.test(number)) {
       problems.push(`Line ${row.line}: Excel shortened the staff number to "${number}". Format that column as text and save the file again.`);
     } else if (!typed) {
       problems.push(`Line ${row.line} (${number}): there is no amount. Write 0.00 if nothing was deducted.`);

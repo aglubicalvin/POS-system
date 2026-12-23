@@ -23,7 +23,7 @@ import { refundSale, voidSale } from '../src/domain/sales.ts';
 import { Sealer } from '../src/domain/sealed-payload.ts';
 import { closeShift, openShift } from '../src/domain/shifts.ts';
 import { createUser } from '../src/domain/users.ts';
-import type { SyncEvent } from '../src/sync/client.ts';
+import type { ShopRecord } from '../src/sync/shop-client.ts';
 import { ShopSync } from '../src/sync/shop-sync.ts';
 import { seedStore, STORE_ID } from '../tests/helpers.ts';
 
@@ -96,13 +96,13 @@ const person = readCustomerEntry({
 });
 queueCustomerEntry(db, sealer, { entry: person, deviceId: second.deviceId, enteredBy: second.cashier.user_id, approvedBy: manager.user_id });
 
-const records: SyncEvent[] = [];
+const records: ShopRecord[] = [];
 const till = new ShopSync(db, {
   push: async (events) => {
     records.push(...events);
     return { at: new Date().toISOString(), results: events.map(({ eventId }) => ({ eventId, status: 'applied' as const })) };
   },
-  pull: async () => ({ at: new Date().toISOString(), stock: [], prices: [], copyId: '', copy: null }),
+  pull: async () => ({ at: new Date().toISOString(), stock: [], copyId: '', copy: null }),
 }, { deviceId: first.deviceId, sealer });
 await till.syncNow();
 if (till.status().toSend !== 0) throw new Error(`not everything was sent: ${JSON.stringify(till.status())}`);

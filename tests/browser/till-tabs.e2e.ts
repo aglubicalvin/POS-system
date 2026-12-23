@@ -30,6 +30,7 @@ const test = base.extend<{ supabase: FakeSupabase }>({
         deduction({ customer_id: YAA, full_name: 'Yaa Asante', staff_number: '00123', due: 12_500, received_amount: 20_000, state: 'part_paid' }),
         deduction({ customer_id: KWEKU, full_name: 'Kweku Mensah', staff_number: '00777', due: 32_500, received_amount: 0, state: 'review' }),
         deduction({ customer_id: KWEKU, full_name: 'Kweku Mensah', staff_number: '00777', deduction_month: '2026-01', due: 0, received_amount: 32_500, state: 'paid' }),
+        deduction({ customer_id: YAA, full_name: 'Yaa Asante', staff_number: '00123', deduction_month: '2026-01', due: 0, received_amount: 0, state: 'nothing_due' }),
       ],
       customers: [
         { customer_id: KWEKU, staff_number: '00777', full_name: 'Kweku Mensah', company: 'GES', phone: '*******111', is_active: true },
@@ -40,6 +41,7 @@ const test = base.extend<{ supabase: FakeSupabase }>({
         customer_id: YAA, ghana_card: 'GHA-*******89-0', has_district_station: true,
         witnesses: [{ witness_id: newUuid(), contract_id: null, full_name: 'K*** M***', phone: null, ghana_card: null, has_address: true, form_signed_on: '2026-12-20', form_checked_by: 'Kofi Manager' }],
       }],
+      prices: [],
     };
     await supabase.start();
     await use(supabase);
@@ -93,8 +95,9 @@ test('a manager reads the payroll deductions of each month', async ({ page, till
   await expect(rows(page, 'Due this month').filter({ hasText: 'Kweku' })).toContainText('Needs a decision');
   await expect(content(page)).toContainText('GHS 450.00');
   await content(page).getByLabel('Month').selectOption({ label: 'Jan 2026' });
-  await expect(rows(page, 'Due this month')).toHaveCount(1);
-  await expect(rows(page, 'Due this month')).toContainText('Paid');
+  await expect(rows(page, 'Due this month')).toHaveCount(2);
+  await expect(rows(page, 'Due this month').filter({ hasText: 'Kweku' }).locator('td').last()).toHaveText('Paid');
+  await expect(rows(page, 'Due this month').filter({ hasText: 'Yaa' }).locator('td').last()).toHaveText('Nothing due: already paid or waived');
   await expect(table(page, 'Due this month').locator('a, button, input')).toHaveCount(0);
 });
 

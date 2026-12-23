@@ -23,16 +23,18 @@ export function importCard(app, month, people, counted) {
   let asked = 0;
 
   async function choose() {
+    const mine = (asked += 1);
     [rows, ready] = [null, null];
-    asked += 1;
     fill(columns);
     fill(preview);
     const [picked] = file.files;
     if (!picked) return;
     try {
-      rows = readReport(await picked.arrayBuffer());
+      const bytes = await picked.arrayBuffer();
+      if (mine !== asked) return; // another file was chosen meanwhile
+      rows = readReport(bytes);
     } catch (error) {
-      return fill(preview, el('p', { role: 'alert' }, error.message));
+      return mine === asked && fill(preview, el('p', { role: 'alert' }, error.message));
     }
     const guess = guessColumns(rows);
     const named = rows[Math.max(guess.header, 0)].cells;
@@ -107,7 +109,7 @@ export function importCard(app, month, people, counted) {
       button: 'Import it',
     }),
     save: (id, { name, lines }) => app.connection.call('admin_import_payroll_report', { p_request_id: id, p_month: month, p_file_name: name, p_lines: lines }),
-    // Without a report_id the lines were there already: the first answer got lost.
+    // Without a report_id somebody else imported the same lines meanwhile.
     saved: (answer, { name }) => app.reload(`${name} is imported.${answer.report_id ? ` ${split(answer.matched, answer.review)}` : ''}`),
     // Somebody may have imported or decided something meanwhile.
     refused: () => rows && check(),

@@ -199,6 +199,29 @@ describe('a button that saves', () => {
     expect(sent[1]).toEqual(sent[0]);
   });
 
+  it('asks the same again until the database itself has answered it', async () => {
+    const answers: Answer[] = [
+      'lost', { status: 429, body: { message: 'Too many requests' } }, { status: 401 },
+      { status: 405, body: { code: '25006', message: 'cannot execute INSERT in a read-only transaction' } },
+      { status: 403, body: { code: '42501', message: 'only an admin may do this' } },
+      { status: 400, body: { code: 'P0001', message: 'only GHS 25.00 is still owed' } },
+    ];
+    const shop = office({ answer: ({ path }) => (path.includes('rpc') ? answers.shift() : path.includes('refresh_token') ? 'lost' : undefined) });
+    await shop.signIn();
+    const request = createRequest((id: string, details: object) => shop.connection.call('admin_record_hp_payment', { p_request_id: id, ...details }));
+    const sent = () => shop.asked.filter(({ path }) => path.includes('rpc')).map(({ body }) => body);
+    while (answers.length > 1) {
+      await expect(request.run({ p_amount: answers.length })).rejects.toThrow();
+      expect(request.unsure).toBe(true);
+    }
+    await expect(request.run({ p_amount: 0 })).rejects.toThrow('Only GHS 25.00 is still owed.');
+    expect(request.unsure).toBe(false);
+    expect(sent()).toEqual(Array(6).fill(sent()[0]));
+
+    await request.run({ p_amount: 0 });
+    expect(sent().at(-1).p_request_id).not.toBe(sent()[0].p_request_id);
+  });
+
   it('starts a new request after an answer, a refusal included', async () => {
     const ids: string[] = [];
     const request = createRequest(async (id: string) => { ids.push(id); if (ids.length === 1) throw new Error('refused'); });

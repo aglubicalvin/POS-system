@@ -1848,8 +1848,11 @@ function serveStatic(res: ServerResponse, relative: string): void {
   // Brand packs only through /brand-pack/ (the active pack's own logos): check the
   // resolved path, so "..", "." and backslashes cannot reach brands/ another way.
   // Upper and lower case are the same folder on Windows.
-  const inside = relativePath(resolve(STATIC_DIR), file).split(/[\\/]/)[0] ?? '';
-  if (inside.toLowerCase() === 'brands') return respondJson(res, 404, { error: 'not found' });
+  const inside = relativePath(resolve(STATIC_DIR), file).toLowerCase();
+  const [folder] = inside.split(/[\\/]/);
+  if (folder === 'brands') return respondJson(res, 404, { error: 'not found' });
+  // The office page only as serveOffice sends it: with its content security policy.
+  if (folder === 'office' && inside.endsWith('.html')) return respondJson(res, 404, { error: 'not found' });
   try {
     const content = readFileSync(file);
     const ext = relative.slice(relative.lastIndexOf('.'));
