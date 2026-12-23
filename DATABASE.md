@@ -10,8 +10,8 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 68 UNIQUE constraints, 0 sequences, 0 tables without a primary key.**
 `0010` adds one policy (21) and turns on row level security for the 14 tables that
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
-measured on a project). `0011` adds 4 tables, 4 policies, 23 functions and a trigger;
-`0012` adds 4 tables, 1 view, 12 policies, 17 functions and 4 triggers;
+measured on a project). `0011` adds 4 tables, 4 policies, 24 functions and a trigger;
+`0012` adds 4 tables, 1 view, 12 policies, 18 functions and 4 triggers;
 `0013` adds 2 tables, 14 functions and 1 trigger; `0014` adds 1 table and 19 functions.
 
 ## 1. Table structures
