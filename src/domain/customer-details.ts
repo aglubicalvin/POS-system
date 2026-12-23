@@ -8,7 +8,7 @@ import type { Sealer } from './sealed-payload.ts';
 /**
  * Customers, their private details and witnesses, typed in at a till after a manager approved
  * it. They belong to the office: the till sends them there, keeps them sealed until then, and
- * forgets them once the office has them. What comes back is masked.
+ * forgets them once the office's copy shows them. What comes back is masked.
  *
  * The rules are those of the database (migrations 0013 and 0014), checked here as well so the
  * person who types hears it at once, also without internet.
