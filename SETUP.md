@@ -207,8 +207,8 @@ CHECK_URL=jdbc:postgresql://<host>:5432/postgres CHECK_USER=… CHECK_PASS=… \
 PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
-Expected: 37 tables, all with row level security, 7 views, 35 policies,
-50 functions, 8 triggers.
+Expected: 38 tables, all with row level security, 7 views, 37 policies,
+52 functions, 8 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of

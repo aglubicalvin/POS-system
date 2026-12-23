@@ -11,7 +11,7 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 `0010` adds one policy (21) and turns on row level security for the 14 tables that
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
 measured on a project). `0011` adds 4 tables, 4 policies, 23 functions and a trigger;
-`0012` adds 3 tables, 1 view, 11 policies, 15 functions and 2 triggers.
+`0012` adds 4 tables, 1 view, 12 policies, 17 functions and 4 triggers.
 
 ## 1. Table structures
 
