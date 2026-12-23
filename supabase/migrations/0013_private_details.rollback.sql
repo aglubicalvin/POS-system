@@ -7,6 +7,9 @@
 
 do $$
 begin
+  -- Whoever is saving one right now finishes first, so nothing is missed. Every change to
+  -- these details starts with a lock on its customer.
+  lock table public.customers in access exclusive mode;
   if exists (select 1 from public.customer_private_details
               where ghana_card is not null or district_station is not null)
      or exists (select 1 from public.hire_purchase_witnesses) then
@@ -19,6 +22,7 @@ drop trigger customers_log_change on public.customers;
 drop function public.customers_log_change();
 drop function public.office_hp_list();
 drop function public.office_private_details_masked(uuid);
+drop function public.office_remove_witness(uuid);
 drop function public.office_save_witness(uuid, uuid, uuid, text, text, text, text, date);
 drop function public.office_save_private_details(uuid, text, text);
 drop function public.office_read_private_details(uuid);

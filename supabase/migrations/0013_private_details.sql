@@ -195,7 +195,9 @@ begin
    where x.customer_id = excluded.customer_id;
   if not found then raise exception 'this witness belongs to another customer'; end if;
   perform public.office_audit('hp.witness_saved', 'hire_purchase_witness', p_witness_id::text, jsonb_build_object(
-    'customer_id', p_customer_id, 'contract_id', w.contract_id, 'fields', v_changed), p_actor);
+    'customer_id', p_customer_id, 'contract_id', w.contract_id, 'fields', v_changed)
+    || case when 'form_signed_on' = any (v_changed) then jsonb_build_object('checked_by', w.form_checked_by) else '{}' end,
+    p_actor);
 end;
 $$;
 
@@ -290,13 +292,37 @@ begin
 end;
 $$;
 
+-- For a witness who was saved on the wrong contract, or by mistake. The paper form stays.
+create function public.office_remove_witness(p_witness_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_customer_id uuid;
+  v_contract_id uuid;
+begin
+  if not public.is_manager() then
+    raise exception 'only a manager or an admin may remove a witness' using errcode = '42501';
+  end if;
+  select w.customer_id into v_customer_id from public.hire_purchase_witnesses w where w.witness_id = p_witness_id;
+  perform 1 from public.customers c where c.customer_id = v_customer_id for no key update;
+  delete from public.hire_purchase_witnesses w where w.witness_id = p_witness_id returning w.contract_id into v_contract_id;
+  if not found then return; end if; -- pressed twice
+  perform public.office_audit('hp.witness_removed', 'hire_purchase_witness', p_witness_id::text,
+    jsonb_build_object('customer_id', v_customer_id, 'contract_id', v_contract_id));
+end;
+$$;
+
 create function public.office_private_details_masked(p_customer_id uuid default null) returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_list jsonb;
 begin
   if not public.is_manager() then
     raise exception 'only a manager or an admin may see this list' using errcode = '42501';
   end if;
-  return public.private_details_masked(p_customer_id);
+  v_list := public.private_details_masked(p_customer_id);
+  perform public.office_audit('customer.private_listed', 'customer', p_customer_id::text,
+    jsonb_build_object('customers', jsonb_array_length(v_list)));
+  return v_list;
 end;
 $$;
 
@@ -365,6 +391,7 @@ revoke execute on function
   public.office_read_private_details(uuid),
   public.office_save_private_details(uuid, text, text),
   public.office_save_witness(uuid, uuid, uuid, text, text, text, text, date),
+  public.office_remove_witness(uuid),
   public.office_private_details_masked(uuid),
   public.office_hp_list(),
   public.customers_log_change()
@@ -374,6 +401,7 @@ grant execute on function
   public.office_read_private_details(uuid),
   public.office_save_private_details(uuid, text, text),
   public.office_save_witness(uuid, uuid, uuid, text, text, text, text, date),
+  public.office_remove_witness(uuid),
   public.office_private_details_masked(uuid),
   public.office_hp_list()
 to authenticated;

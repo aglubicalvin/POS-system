@@ -56,7 +56,7 @@ an MCP SDK in `package.json`, `admin-mobile/package.json` or `build.gradle.kts`.
 { "tool": "probe_state", "arguments": { "project": "verify" } }
 // response
 { "tables": 38, "views": 7, "policies": 34, "policies_to_authenticated": 33,
-  "functions": 59, "triggers": 6, "migrations": ["0000", "0001", "…", "0013"] }
+  "functions": 60, "triggers": 6, "migrations": ["0000", "0001", "…", "0013"] }
 ```
 
 ## 7. Error handling and logging

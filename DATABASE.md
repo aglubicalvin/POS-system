@@ -12,7 +12,7 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
 measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
 `0012` adds 3 tables, 1 view, 10 policies, 15 functions and 2 triggers;
-`0013` adds 2 tables, 13 functions and 1 trigger.
+`0013` adds 2 tables, 14 functions and 1 trigger.
 
 ## 1. Table structures
 
