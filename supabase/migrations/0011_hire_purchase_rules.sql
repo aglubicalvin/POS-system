@@ -388,10 +388,12 @@ end;
 $$;
 
 -- The only place that changes a contract's status: paid off, two months late, or
--- active. One that was paid off is owed again when a payment is reversed. It writes what the figures and the calendar already say, so the log
--- names nobody. It skips a contract that someone is changing at this moment, because
--- that change ends with this too. An admin may run it; a later migration also runs
--- it for the tills, with nobody signed in.
+-- active. It writes what the figures and the calendar already say, so the log
+-- names nobody. A paid-off contract opens again when a payment on it is reversed, but
+-- not when all contracts are looked at: someone may have closed it by hand. It skips
+-- a contract that someone is changing at this moment, because that change ends with
+-- this too. An admin may run it; a later migration also runs it for the tills, with
+-- nobody signed in.
 create function public.hp_refresh_status(p_contract_id uuid default null) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -412,7 +414,7 @@ begin
                     when public.hp_late_state(o.due_date, public.shop_today()) = 'defaulted' then 'defaulted'
                     else 'active' end as new_status
       ) s
-     where c.status in ('active', 'defaulted', 'completed')
+     where (c.status in ('active', 'defaulted') or (c.status = 'completed' and p_contract_id is not null))
        and c.status <> s.new_status
        and (p_contract_id is null or c.contract_id = p_contract_id)
      for update of c skip locked

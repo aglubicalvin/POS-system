@@ -39,7 +39,7 @@ measured on a project). `0011` adds 4 tables, 4 policies, 23 functions and a tri
 | `pending_events` | (`device_id`,`seq`) | Buffered gap events |
 | `rejected_events` | (`device_id`,`seq`) | Permanently invalid payloads |
 
-### Admin extensions (12)
+### Admin extensions (13)
 
 | Table | Key | Purpose |
 | --- | --- | --- |
