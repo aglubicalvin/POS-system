@@ -19,6 +19,8 @@
 
 do $$
 begin
+  -- Whoever is making or paying a contract right now finishes first, so nothing is missed.
+  lock table public.hire_purchase_contracts in access exclusive mode;
   if exists (select 1 from public.hire_purchase_contracts where request_id is not null)
      or exists (select 1 from public.hire_purchase_receipts where recorded_by is not null)
      or exists (select 1 from public.hire_purchase_payments where waive_request_id is not null) then
