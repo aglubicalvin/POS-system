@@ -92,6 +92,8 @@ import { paymentLabel } from '../print/print-service.ts';
  *                                configured provider (idempotent; 503 without one)
  *   GET  /api/payments/:id     — cashier's status poll; verifying a pending MoMo
  *                                attempt against the provider's verdict
+ * Pages: `/` is the till. `/office` is for managers and admins and talks to the shop's
+ * database itself (see office-page.ts).
  *
  * Not in this slice yet (see docs/roadmap.md): voids/refunds, receipt printing,
  * cash-up, push webhooks on the till host (the Kotlin server is the webhook

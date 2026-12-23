@@ -312,6 +312,23 @@ record has an ID, so one that is sent twice is saved once.
 - If the PC is stolen or sold, an admin cancels its key. It stops working at once.
 - To stop sending, take `sync` out of `till.config.json` and restart the till server.
 
+### The office pages
+
+`/office` on the till server, for managers and admins: hire purchase, private details, the
+interest rate and the shop keys. They work as soon as `till.config.json` knows the project
+(step 1 above), and they need internet.
+
+- **Who gets in:** an account under Authentication → Users in Supabase, with a row in
+  `profiles` that is active and has the role `admin` or `manager`. The phone app's admin
+  signs in with the same e-mail and password. A till PIN doesn't work there.
+- **Use them on the server PC** (`http://127.0.0.1:8787/office`). They open on the other PCs
+  too, but there the page comes over the shop network without protection: somebody on that
+  network could change it and catch the password. The page says so.
+- Nothing is saved on the PC but the sign-in, in that browser tab. It ends after 15
+  minutes without use, when the tab closes, or with **Sign out**.
+- The first time, an admin sets the interest rate under Settings: no contract can be made
+  before that.
+
 ## 8. AI agents and MCP
 
 No agents or MCP servers are used at runtime or required for setup. Conventions

@@ -15,7 +15,7 @@ Supabase with database-enforced authorization.
   admin reconciliation that refuses reference/amount mismatches.
 - **Customers, payroll, hire purchase** — staff-number-based customers, monthly
   deductions matched to the employer's report, contracts with interest, installment schedules, part payments and
-  late status.
+  late status. Managers and admins work in the **office pages**, in any browser.
 - **Catalog management** — price, category and media edits with a price audit
   trail; admin-only, enforced in SQL.
 - **Faults and approvals** — supervisor-only lifecycle with a payment-blocking
@@ -207,6 +207,12 @@ npm run till:restore
 - **Importing the shop's data:** admins import products and opening stock
   from CSV under **Manage**, with a preview first. Templates, examples and
   steps: [docs/import/README.md](docs/import/README.md).
+
+**In the office** (managers and admins, needs internet): open `http://127.0.0.1:8787/office`
+on the server PC and sign in with the e-mail and password of the phone app. Hire purchase:
+the list in the paper form's columns, new contracts, payments, waiving, the customer's and
+witness's private details; for admins also the interest rate and the shop keys. The sign-in
+belongs to that browser tab and ends after 15 minutes without use. Setup: `SETUP.md` §7.
 
 ## Running in development and production
 

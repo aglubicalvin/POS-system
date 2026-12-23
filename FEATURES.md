@@ -14,7 +14,7 @@ and correspond to `docs/roadmap.md`.
 | F5 | Till auth | PIN login bound to device, Argon2id, lockout | P0 | M | done |
 | F6 | Admin auth | Supabase session + RLS `is_admin()`, SecureStore | P0 | M | done |
 | F7 | Customers & payroll | records, one deduction per month, employer's report with a review list, private details for managers and admins, purchase summary | P1 | M | database done; office pages next |
-| F8 | Hire purchase | contracts with interest, schedule, part payments, late status, waiving | P1 | L | database done; office pages next |
+| F8 | Hire purchase | contracts with interest, schedule, part payments, late status, waiving | P1 | L | database and office pages done; the till's list next |
 | F9 | MoMo reconciliation | idempotent RPC, mismatch refusal | P1 | M | done |
 | F10 | Faults & approvals | supervisor lifecycle, payment blocking, queue | P1 | L | done |
 | F11 | Reporting | daily sales, stock, review queue, discrepancies, dashboard | P1 | M | done |

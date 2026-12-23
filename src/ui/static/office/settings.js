@@ -1,4 +1,5 @@
 import { el, timeText } from '../shared/dom.js';
+import { moneyLong } from '../shared/money.js';
 import { ask, field, input, openDialog, saveForm, table } from './parts.js';
 import { parsePercent, percent } from './rate.js';
 
@@ -28,7 +29,7 @@ function rateSection(app, rate) {
       },
       check: (basisPoints) => ask({
         title: `Use ${percent(basisPoints)} a month for new contracts?`,
-        lines: [`An item of GHS 1,000.00 over 10 months then costs GHS ${(basisPoints / 100 * 100).toLocaleString('en', { minimumFractionDigits: 2 })} in interest.`],
+        lines: [`An item of GHS 1,000.00 over 10 months then costs ${moneyLong(basisPoints * 100)} in interest.`],
         button: 'Use this rate',
       }),
       save: (_, basisPoints) => app.connection.call('admin_set_hp_rate', { p_monthly_rate_bp: basisPoints }),

@@ -40,6 +40,10 @@ Counts change with every pull request, so they are in its description, not here.
 - `contract/shop-records.json` is a whole day as the till sends it, made by
   `npm run contract:emit-shop`. `TillSyncTest` puts it through the real `till_push` and
   compares the books.
+- Office pages: signing in, idle sign-out and lost answers (`tests/office-connection.test.ts`),
+  what the till server gives out (`tests/office-page.test.ts`). In a real browser, with a
+  stand-in for Supabase that refuses calls the migrations don't know:
+  `tests/browser/office.e2e.ts`, at 1280 and 360 pixels.
 - `admin-mobile`: summary formatting, product management, auth gate
   (pure modules; screens are not rendered in tests).
 
