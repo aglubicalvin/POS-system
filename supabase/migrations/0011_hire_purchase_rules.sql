@@ -602,7 +602,9 @@ begin
     select x.hp_payment_id, x.amount - x.paid_amount - x.waived_amount as owed, x.waived_amount > 0 as is_waived
       from public.hire_purchase_payments x
      where x.contract_id = v_contract_id and x.status = 'pending'
-     order by x.due_date, x.installment_no
+     -- Oldest first. A reversed deposit (number 0) is owed from the start, but only what comes
+     -- in from then on pays it: what had paid the months before stays there.
+     order by x.installment_no = 0 and x.created_at > v_recorded_at, x.due_date, x.installment_no
   loop
     exit when v_left = 0;
     v_take := least(v_left, i.owed);
