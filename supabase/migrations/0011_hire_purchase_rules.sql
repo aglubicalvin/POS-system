@@ -440,7 +440,10 @@ begin
   if p_monthly_rate_bp is null or p_monthly_rate_bp not between 0 and 10000 then
     raise exception 'the monthly rate must be between 0%% and 100%%';
   end if;
-  select s.monthly_rate_bp into v_old from public.hp_settings s for update;
+  -- One at a time, also the first time, when there is no row to lock yet: the log says what
+  -- each rate replaced.
+  perform pg_advisory_xact_lock(hashtextextended('hp_rate', 0));
+  select s.monthly_rate_bp into v_old from public.hp_settings s;
   if v_old = p_monthly_rate_bp then return; end if;
   insert into public.hp_settings (monthly_rate_bp, updated_by) values (p_monthly_rate_bp, auth.uid())
   on conflict (only_row) do update
@@ -500,10 +503,17 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('hp_contract:' || p_request_id::text, 0));
   select * into v_existing from public.hire_purchase_contracts c where c.request_id = p_request_id;
   if found then
-    if (v_existing.customer_id, v_existing.product_id, v_existing.quantity, v_existing.deposit,
+    if (v_existing.customer_id, v_existing.product_id, v_existing.quantity, v_existing.brand, v_existing.deposit,
         v_existing.duration_months, v_existing.start_date, v_existing.total_amount)
        is distinct from
-       (p_customer_id, p_product_id, p_quantity, p_deposit, p_months, p_start_date, p_expected_total) then
+       (p_customer_id, p_product_id, p_quantity, nullif(trim(p_brand), ''), p_deposit,
+        p_months, p_start_date, p_expected_total)
+       or exists (
+         select 1 from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
+          where r.request_id = p_request_id
+            and (p.method, coalesce(p.provider_ref, ''))
+                is distinct from (p_deposit_method, coalesce(trim(p_deposit_reference), ''))
+       ) then
       raise exception 'this request already made a different contract';
     end if;
     return v_existing.contract_id;
