@@ -571,11 +571,11 @@ class CleanReplayMigrationTest {
     @Test
     fun `the check in the set-up guide finds nothing, and names whatever is left open`() = onCleanDatabase { db ->
         val guide = Files.readString(SupabaseMigrations.migrationsDir().resolve("../../SETUP.md")).replace("\r\n", "\n")
-        val check = Regex("```sql\n(select c\\.relname as table_name.*?)```", RegexOption.DOT_MATCHES_ALL)
+        val check = Regex("```sql\n(select c\\.relname as .*?)```", RegexOption.DOT_MATCHES_ALL)
             .find(guide)?.groupValues?.get(1) ?: error("SETUP.md has no check to run")
         assertEquals(emptyList(), strings(db, check))
 
-        for ((mistake, table) in listOf(
+        for ((mistake, name) in listOf(
             "ALTER TABLE public.users DISABLE ROW LEVEL SECURITY" to "users",
             "GRANT SELECT ON public.low_stock_overview TO anon" to "low_stock_overview",
             "GRANT TRUNCATE ON public.sales TO anon" to "sales",
@@ -588,6 +588,10 @@ class CleanReplayMigrationTest {
             "ALTER VIEW public.hire_purchase_overview SET (security_invoker = false)" to "hire_purchase_overview",
             "CREATE MATERIALIZED VIEW public.staff AS SELECT * FROM public.users; GRANT SELECT ON public.staff TO authenticated"
                 to "staff",
+            // The public key can call every function it may run, and some run with the owner's rights.
+            "GRANT EXECUTE ON FUNCTION public.is_supervisor() TO anon" to "is_supervisor()",
+            // PostgreSQL lets everyone run a new function until a migration takes that away.
+            "CREATE FUNCTION public.added_later() RETURNS int LANGUAGE sql AS 'select 1'" to "added_later()",
         )) {
             db.read { conn ->
                 conn.autoCommit = false
@@ -595,7 +599,7 @@ class CleanReplayMigrationTest {
                     conn.createStatement().use { st ->
                         st.execute(mistake)
                         val found = st.executeQuery(check).use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
-                        assertEquals(listOf(table), found, mistake)
+                        assertEquals(listOf(name), found, mistake)
                     }
                 } finally {
                     conn.rollback()
