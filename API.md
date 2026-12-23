@@ -105,6 +105,9 @@ without a sign-in are **refused** (`0010`).
 | `customers` | POST, PATCH | admin (the phone app's form) |
 | `faults` | POST, PATCH | supervisor; a fault sent for approval adds its `approval_queues` row |
 
+`customer_private_details` and `hire_purchase_witnesses` can't be read or written directly
+by anyone, the service key included: only through the `office_` functions below.
+
 Since `0010` nothing else can be written directly, not even by an admin. Prices,
 payments, contracts, instalments and payroll change only through the functions below, which
 check the change and keep the balances in step.
@@ -145,6 +148,11 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_correct_payroll_transfer` | `(text, bigint, bigint, text)` | The whole amount of a bank transfer was typed wrong: correct it from that amount to the right one, with a reason. Never below what is recorded, and refused if somebody corrected it meanwhile |
 | `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
 | `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |
+| `office_read_private_details` | `(uuid) → jsonb` | One customer's Ghana card, district or station and witnesses, in full; manager or admin; each call goes in the activity log |
+| `office_save_private_details` | `(uuid, text, text)` | Save the Ghana card and the district or station; `null` leaves a field, an empty text removes it; manager or admin |
+| `office_save_witness` | `(uuid, uuid, uuid, text, text, text, text, date)` | A witness, before or after the contract is made; manager or admin |
+| `office_private_details_masked` | `(uuid = null) → jsonb` | The same details masked, for lists; manager or admin |
+| `office_hp_list` | `() → jsonb` | Every contract with the paper form's columns, district or station in full; manager or admin; each call goes in the activity log |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
 
 ```json

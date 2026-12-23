@@ -49,6 +49,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
 | Changed by `0011` | 33 tables, all with RLS; 24 policies (23 `TO authenticated`); 31 functions |
 | Changed by `0012` | 36 tables, all with RLS; 7 views; 34 policies (33 `TO authenticated`); 46 functions |
+| Changed by `0013` | 38 tables, all with RLS; 59 functions |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -127,8 +128,8 @@ Found later (2026-12-22, by reading the SQL):
   the public key, any view that skips the access rules, and any table that signed-in
   users can change when only a function should. Run it on every project after applying
   the migrations.
-- **Still open:** from the phone app an admin can change a customer's staff number with
-  nothing in the activity log. The customer details migration replaces that form.
+- Fixed by `0013_private_details`: every change to a customer, from any screen, goes in
+  the activity log, with the old and the new staff number.
 
 ### 4.1 `profiles_self_read` — precise semantics
 
@@ -189,6 +190,10 @@ Access: admin-only through RLS (`customers_admin_all`), never reachable by anon
 (verified). Not written to logs by the E2E or the server's structured logging.
 Retention and masking (e.g. last 4 digits for display) are **undecided**, which
 is why this blocks GO rather than being accepted silently.
+
+Ghana card numbers, districts or stations and witness details (`0013`) are kept apart:
+no role can open their tables, lists show them masked, and every opening is logged. How
+long to keep them is **undecided** too.
 
 ### 4.5 Audit-log retention — classification: **production blocker until decided**
 

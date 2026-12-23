@@ -122,6 +122,7 @@ adjustments require an approval record.
 | Price override / large stock adjustment | no | yes | yes | yes |
 | Read sales/products/stock/payments/audit | on till only | on till only | yes | yes |
 | Customer, payroll, hire-purchase data | no | read only, and notes on payroll lines | yes | yes |
+| Ghana card, district or station, witness | no | in the office, each opening logged | the same | the same |
 | Fault post/escalate/deny/close | no | no | **yes only** | read only |
 | Price/category/media writes | no | no | yes | yes |
 
