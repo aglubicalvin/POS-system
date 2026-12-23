@@ -892,6 +892,9 @@ class CleanReplayMigrationTest {
             // 10.00 over 4 months the old way, one month paid, and 5.00 over 2 months under 0011.
             asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 2, 500, 0, 4, current_date)")
             asAdmin("SELECT admin_pay_hire_purchase_installment((SELECT hp_payment_id FROM hire_purchase_payments ORDER BY due_date LIMIT 1))")
+            // And 6.00 over 2 months, all paid: the old app lowered its single row to 0.
+            val settled = asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 1, 600, 0, 2, current_date)")!!
+            repeat(2) { asAdmin("SELECT admin_pay_hire_purchase_installment((${instalmentsOf(settled)} LIMIT 1 OFFSET $it))") }
             apply(db, "0011_hire_purchase_rules.sql")
             asAdmin("SELECT admin_set_hp_rate(0)")
             asAdmin(
@@ -904,7 +907,8 @@ class CleanReplayMigrationTest {
             // The first month: 2.50 of the new contract. Then 2.50 + 2.50, 2.50 and 2.50.
             assertEquals("250 pending, 500 pending, 250 pending, 250 pending", scalarString(db, "$rows WHERE from_schedule"))
             assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_deductions WHERE status = 'cancelled'"), "the old single row")
-            assertEquals("700", scalarString(db, "SELECT total_payroll_deductions::text FROM customer_purchase_summary"))
+            // 7.00 by hand, 2.50 for the part-paid contract and 6.00 for the settled one.
+            assertEquals("1550", scalarString(db, "SELECT total_payroll_deductions::text FROM customer_purchase_summary"))
 
             apply(db, "0012_payroll_deductions.rollback.sql")
             assertEquals(before, scalarString(db, rows))
@@ -1015,7 +1019,8 @@ class CleanReplayMigrationTest {
             "admin_pay_hire_purchase_installment(uuid)",
             "admin_preview_payroll_report(text,jsonb)", "admin_import_payroll_report(uuid,text,text,jsonb)",
             "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
-            "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "office_note_payroll_line(uuid,text)",
+            "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(text,bigint,text)",
+            "office_note_payroll_line(uuid,text)",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",
         )

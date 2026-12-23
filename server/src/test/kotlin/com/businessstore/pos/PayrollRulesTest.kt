@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test
 import java.sql.SQLException
 import java.util.Random
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -205,6 +206,54 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a line that was replaced waits for a decision again once nothing counts for its month`() {
+        contract(esi, 390_000, months = 12)
+        val lines = listOf(32_500L, 32_000L, 31_000L).map { report("S-1" to it); line("S-1", it) }
+        val (first, second, third) = lines
+        fun count(line: UUID) = decide(line, count = true, note = "The corrected report")
+        fun states() = lines.map(::state)
+
+        count(second)
+        count(second) // pressed twice
+        assertEquals(listOf("set_aside", "matched", "review"), states())
+        count(third)
+        discard("The wrong file", of = second)
+        assertEquals(listOf("set_aside", "set_aside", "matched"), states(), "the third one still counts")
+        discard("Also the wrong file", of = third)
+        assertEquals(listOf("review", "set_aside", "set_aside"), states())
+        assertEquals("the line that replaced this one no longer counts", lines().first().last())
+        assertEquals(listOf("32500", "32500", "0", "review"), month(esi))
+
+        // The same when an admin changes a decision, and not for a report that is gone.
+        count(first)
+        report("S-1" to 30_000L)
+        val fourth = line("S-1", 30_000)
+        count(fourth)
+        decide(fourth, count = false, note = "The first one was right")
+        assertEquals(listOf("review", "set_aside"), listOf(first, fourth).map(::state))
+        count(fourth)
+        decide(first, count = false, note = "The last one is right")
+        discard("Not this one either", of = fourth)
+        assertEquals("set_aside", state(first), "an admin set this one aside, no other line did")
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `one staff number never counts for two customers in one month`() {
+        contract(esi, 390_000, months = 12)
+        contract(kojo, 6_000, months = 2)
+        report("S-1" to 32_500L)
+        report("S-1" to 3_000L)
+        val (hers, his) = listOf(32_500L, 3_000L).map { line("S-1", it) }
+        val before = everything()
+        refusedDecision("staff number S-1 already counts for Esi Customer this month", his, count = true, customer = kojo)
+        assertEquals(before, everything())
+        decide(hers, count = false, note = "This was Kojo's")
+        decide(his, count = true, note = "He has her old number", customer = kojo)
+        assertEquals(listOf("set_aside", "matched"), listOf(hers, his).map(::state))
+    }
+
+    @Test
     fun `a report that makes no sense is refused and leaves nothing behind`() {
         val before = everything()
         refusedReport("this month has not started yet", "S-1" to 1L, month = monthsFrom(1))
@@ -346,16 +395,17 @@ class PayrollRulesTest {
         report("S-1" to 32_500L, "123" to 3_000L)
 
         // GHS 400.00 came in: two lists, and GHS 45.00 that is recorded by hand.
-        markPaid(line("S-1", 32_500), total = 40_000)
+        markPaid(line("S-1", 32_500), total = 35_499)
         refusedPaid(
             "add up to GHS 30.00, but the transfer brought in GHS 354.99 and GHS 325.00 of it is already recorded",
             line("123", 3_000), total = 35_499, reference = " bnk-1 ",
         )
+        office.rows(admin, CORRECT, "BNK-1", 40_000L, "Typed wrong")
         markPaid(line("123", 3_000), total = 40_000)
         office.refused(admin, "only GHS 45.00 of this transfer is not recorded yet", BY_TRANSFER, UUID.randomUUID(), contract, 4_501L, "bnk-1")
         office.rows(admin, BY_TRANSFER, UUID.randomUUID(), contract, 4_500L, "bnk-1")
         val nothingLeft = "only GHS 0.00 of this transfer is not recorded yet"
-        office.refused(admin, nothingLeft, BY_TRANSFER, UUID.randomUUID(), contract, 1L, "BNK-1")
+        office.refused(admin, nothingLeft, BY_TRANSFER, UUID.randomUUID(), contract(esi, 1_000, months = 1), 1L, "BNK-1")
         office.refused(
             admin, nothingLeft,
             "SELECT public.admin_create_hire_purchase_contract(?, ?, ?, 1, NULL, 1, 'bank_transfer', 'BNK-1', 3, public.shop_today(), 1000)",
@@ -369,6 +419,54 @@ class PayrollRulesTest {
         decide(line("S-1", 1_000), count = true, note = "Late money")
         refusedPaid("GHS 10.00 of it is already recorded", line("S-1", 1_000), total = 1_999, reference = "BNK-2")
         markPaid(line("S-1", 1_000), total = 2_000, reference = "BNK-2")
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `by hand, a payroll transfer goes on each contract once`() {
+        val (first, second) = List(2) { contract(esi, 390_000, months = 12) }
+        report("S-1" to 65_000L)
+        markPaid(line("S-1", 65_000), total = 80_000)
+        // Two admins with the same bank statement, or one who tries again after a lost answer.
+        val answers = together(
+            { office.rows(admin, BY_TRANSFER, UUID.randomUUID(), first, 3_500L, "BNK-1") },
+            { office.rows(admin, BY_TRANSFER, UUID.randomUUID(), first, 3_500L, " bnk-1") },
+        )
+        val refused = answers.filterIsInstance<SQLException>().map { it.message.orEmpty() }
+        assertEquals(1, refused.size, "$answers")
+        assertTrue("GHS 35.00 of this transfer is already recorded by hand on this contract" in refused.single(), refused.single())
+        office.rows(admin, BY_TRANSFER, UUID.randomUUID(), second, 3_500L, "BNK-1") // the rest is for the other one
+        assertEquals("708000", office.value("SELECT sum(remaining_balance) FROM hire_purchase_contracts"))
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `a transfer has one total, and only a correction with a reason changes it`() {
+        contract(esi, 390_000, months = 12)
+        contract(kojo, 6_000, months = 2)
+        report("S-1" to 32_500L, "123" to 3_000L)
+        markPaid(line("S-1", 32_500), total = 400_000) // one zero too many
+        val before = everything()
+        refusedPaid("this transfer was recorded with GHS 4,000.00 before", line("123", 3_000), total = 40_000)
+        fun refusedCorrection(reason: String, total: Long?, why: String? = "Typed wrong", reference: String = "BNK-1") =
+            office.refused(admin, reason, CORRECT, reference, total, why)
+        refusedCorrection("say why", 40_000, why = " ")
+        refusedCorrection("GHS 325.00 of this transfer is already recorded", 32_499)
+        refusedCorrection("GHS 325.00 of this transfer is already recorded", null)
+        refusedCorrection("no payroll money has transaction number BNK-2", 40_000, reference = "BNK-2")
+        assertEquals(before, everything())
+
+        repeat(2) { office.rows(admin, CORRECT, " bnk-1 ", 40_000L, "Typed wrong") }
+        markPaid(line("123", 3_000), total = 40_000)
+        assertEquals(
+            listOf(listOf("BNK-1", "400000", "40000", "Typed wrong", admin.toString())),
+            office.rows(
+                """
+                SELECT details->>'reference', details->>'from', details->>'to', details->>'reason', actor_id
+                  FROM audit_log WHERE action = 'payroll.transfer_corrected'
+                """.trimIndent(),
+            ),
+        )
         assertBooksAgree()
     }
 
@@ -451,6 +549,42 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a contract made while payroll money is recorded takes no part in it`() {
+        val old = contract(esi, 390_000, months = 12)
+        report("S-1" to 33_500L)
+        val line = line("S-1", 33_500)
+        decide(line, count = true, note = "GHS 10.00 extra")
+        // Locked out of turn, the new contract could have made two admins wait for each other.
+        val (new, marked) = office.signedIn(admin) { conn ->
+            conn.autoCommit = false
+            val new = conn.createStatement().use { st ->
+                st.executeQuery(
+                    """
+                    SELECT public.admin_create_hire_purchase_contract(
+                      gen_random_uuid(), '$esi', '${office.product(12_000)}', 1, NULL, 0, 'cash', NULL, 12, $START, 12000)
+                    """.trimIndent(),
+                ).use { it.next(); UUID.fromString(it.getString(1)) }
+            }
+            val marking = CompletableFuture.supplyAsync { runCatching { markPaid(line, total = 33_500) } }
+            repeat(100) {
+                if (office.value(WAITING_TO_MARK) == "0") Thread.sleep(100)
+            }
+            check(office.value(WAITING_TO_MARK) == "1") { "the month's row is in use, so this should wait" }
+            conn.commit()
+            conn.autoCommit = true
+            new to marking.get()
+        }
+        marked.getOrThrow()
+        assertEquals(
+            listOf("0", "33500"),
+            listOf(new, old).map {
+                office.value("SELECT coalesce(sum(amount), 0) FROM hire_purchase_receipts JOIN payments USING (payment_id) WHERE contract_id = ?", it)
+            },
+        )
+        assertBooksAgree()
+    }
+
+    @Test
     fun `one transfer recorded as payroll and by hand at the same moment counts once`() {
         val contract = contract(esi, 390_000, months = 12)
         repeat(8) { round ->
@@ -504,6 +638,7 @@ class PayrollRulesTest {
                 "SELECT public.admin_resolve_payroll_line('$line', true, 'mine')",
                 "SELECT public.admin_discard_payroll_report(gen_random_uuid(), 'mine')",
                 "SELECT public.admin_mark_payroll_paid(gen_random_uuid(), '{$line}', public.shop_today(), 'B', 20000)",
+                "SELECT public.admin_correct_payroll_transfer('B', 20000, 'mine')",
             )) {
                 office.refused(person, "only an admin", attempt)
                 office.refused(null, "permission denied", attempt, role = "anon")
@@ -599,8 +734,8 @@ class PayrollRulesTest {
         office.refused(admin, reason, IMPORT, request, month, json(*lines))
     }
 
-    private fun discard(reason: String) {
-        office.rows(admin, DISCARD, reason)
+    private fun discard(reason: String, of: UUID? = null) {
+        if (of == null) office.rows(admin, DISCARD, reason) else office.rows(admin, DISCARD_OF, of, reason)
     }
 
     private fun decide(line: UUID, count: Boolean, note: String?, customer: UUID? = null) {
@@ -719,8 +854,7 @@ class PayrollRulesTest {
             "payroll payments the bank receipts don't know" to "SELECT ($payroll) - coalesce(sum(total), 0) FROM payroll_receipts",
             "bank transfers that brought in more than the bank shows" to
                 """
-                SELECT count(*) FROM (SELECT DISTINCT ON (upper(reference)) * FROM payroll_receipts ORDER BY upper(reference), recorded_at DESC) r
-                 WHERE transfer_total < (
+                SELECT count(*) FROM payroll_receipts r WHERE transfer_total < (
                   SELECT sum(p.amount) FROM payments p
                    WHERE p.method IN ('bank_transfer', 'payroll_deduction') AND upper(p.provider_ref) = upper(r.reference))
                 """,
@@ -736,7 +870,11 @@ class PayrollRulesTest {
         const val START = "(public.shop_today() - interval '1 month')::date"
         const val IMPORT = "SELECT public.admin_import_payroll_report(?, ?, 'report.csv', ?::jsonb)"
         const val DISCARD = "SELECT public.admin_discard_payroll_report((SELECT report_id FROM payroll_reports WHERE discarded_at IS NULL), ?)"
+        const val DISCARD_OF = "SELECT public.admin_discard_payroll_report((SELECT report_id FROM payroll_report_lines WHERE line_id = ?), ?)"
         const val DECIDE = "SELECT public.admin_resolve_payroll_line(?, ?, ?, ?)"
+        const val CORRECT = "SELECT public.admin_correct_payroll_transfer(?, ?, ?)"
+        const val WAITING_TO_MARK =
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%admin_mark_payroll_paid%' AND pid <> pg_backend_pid()"
         const val NOTE = "SELECT public.office_note_payroll_line(?, ?)"
         const val BY_HAND = "SELECT public.admin_record_hp_payment(?, ?, ?, 'cash', NULL, public.shop_today())"
         const val BY_TRANSFER = "SELECT public.admin_record_hp_payment(?, ?, ?, 'bank_transfer', ?, public.shop_today())"
