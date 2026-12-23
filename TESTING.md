@@ -59,13 +59,13 @@ Counts change with every pull request, so they are in its description, not here.
 | `WireContractTest` | cross-language event fixture |
 | `MoneyTest` | integer arithmetic, rounding |
 | `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
-| `HirePurchaseRulesTest` (22) | interest, schedules, payments, waiving, late payment, who may do what |
+| `HirePurchaseRulesTest` (34) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
 | `TillSyncTest` (16) | what the tills send: once each, in any order, two tills at once, one bad record, totals, stock, who may call |
 | `PrivateDetailsTest` (12) | Ghana cards, districts and witnesses: who sees them, masks, the activity log |
-| `PayrollRulesTest` (31) | monthly rows, the employer's report, the review list, payroll money, who may do what |
+| `PayrollRulesTest` (42) | monthly rows, the employer's report, the review list, payroll money, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (25) | every migration in order, rollbacks, who can reach which table and function |
+| `CleanReplayMigrationTest` (28) | every migration in order, rollbacks, who can reach which table and function |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.
