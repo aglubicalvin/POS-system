@@ -208,7 +208,7 @@ PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
 Expected: 41 tables, all with row level security, 7 views, 37 policies,
-85 functions, 9 triggers.
+87 functions, 9 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of
@@ -239,6 +239,8 @@ from pg_proc p
 where p.pronamespace = 'public'::regnamespace
   and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)
   and has_function_privilege('anon', p.oid, 'EXECUTE')
+  -- The tills call these two with the public key. They open nothing without the shop's secret.
+  and p.proname not in ('till_push', 'till_pull')
 order by 1;
 ```
 
