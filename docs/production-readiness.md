@@ -47,7 +47,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Triggers | 5 |
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
 | Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
-| Changed by `0011` | 34 tables, all with RLS; 25 policies (24 `TO authenticated`); 35 functions; 4 triggers (the state probe counts each one once since `6d7ee15`; counted that way, the 5 above are 3) |
+| Changed by `0011` | 34 tables, all with RLS; 25 policies (24 `TO authenticated`); 36 functions; 4 triggers (the state probe counts each one once since `6d7ee15`; counted that way, the 5 above are 3) |
 | Changed by `0012` | 38 tables, all with RLS; 7 views; 37 policies (36 `TO authenticated`); 52 functions; 8 triggers |
 | Scheduled jobs | none in this repo's migrations |
 
