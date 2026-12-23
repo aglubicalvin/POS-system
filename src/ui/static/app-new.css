@@ -1211,7 +1211,9 @@
   --menu-now: var(--menu-open);
 }
 
-[data-ui='new'] body.till-menu-folded {
+/* Folded, or open over the page on a narrow screen: the page leaves room for the strip only. */
+[data-ui='new'] body.till-menu-folded,
+[data-ui='new'] body.till-menu-over {
   --menu-now: var(--menu-folded);
 }
 
