@@ -10,6 +10,8 @@
 
 do $$
 begin
+  -- An import that is going on finishes first, so nothing is missed.
+  lock table public.payroll_reports in access exclusive mode;
   if exists (select 1 from public.payroll_reports) then
     raise exception 'payroll reports imported with the 0012 rules would be lost: nothing was undone';
   end if;
