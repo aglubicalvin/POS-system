@@ -550,14 +550,14 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `the public key reaches no table, no view and no function`() = onCleanDatabase { db ->
+    fun `the public key reaches no table and no view, and only the two functions of the tills`() = onCleanDatabase { db ->
         val supervisor = seedIdentity(db, "admin", supervisor = true)
         val (saleId, paymentId) = seedSaleAndPayment(db)
         postFault(db, supervisor, saleId, paymentId)
 
         assertEquals(emptyList(), rightsOf(db, "anon"), "rights the public key still holds")
         // PostgreSQL lets everyone run a new function, so each migration has to take that away.
-        assertEquals(emptyList(), functionsFor(db, "anon"), "functions the public key can run")
+        assertEquals(TILL_FUNCTIONS, functionsFor(db, "anon"), "functions the public key can run")
         // And the refusals are real. `users` holds the staff PIN hashes.
         assertRefused(db, "anon", null, "SELECT pin_hash FROM public.users")
         assertRefused(db, "anon", null, "UPDATE public.users SET role = 'admin'")
@@ -969,13 +969,27 @@ class CleanReplayMigrationTest {
         }
 
     @Test
-    fun `0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0014 rolls back to the exact earlier schema, and reapplies`() = onCleanDatabase(upTo = "0013") { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val before = schemaOf(db)
+        apply(db, "0014_till_sync.sql")
+        val after = schemaOf(db)
+        callAs(db, admin, "SELECT admin_create_shop_key('Shop')")
+        apply(db, "0014_till_sync.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0014_till_sync.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+    }
+
+    @Test
+    fun `0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0014_till_sync.rollback.sql")
             apply(db, "0013_private_details.rollback.sql")
             apply(db, "0012_payroll_deductions.rollback.sql")
             apply(db, "0011_hire_purchase_rules.rollback.sql")
@@ -1017,6 +1031,7 @@ class CleanReplayMigrationTest {
             apply(db, "0011_hire_purchase_rules.sql")
             apply(db, "0012_payroll_deductions.sql")
             apply(db, "0013_private_details.sql")
+            apply(db, "0014_till_sync.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -1075,6 +1090,7 @@ class CleanReplayMigrationTest {
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
             "office_remove_witness(uuid)", "office_hp_list()",
+            "admin_create_shop_key(text)", "admin_cancel_shop_key(uuid)", "admin_shop_keys()",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",
         )
@@ -1082,7 +1098,10 @@ class CleanReplayMigrationTest {
         const val OLD_CUSTOMER = "7b1f0e52-6f6c-4b7e-9d53-0c1c5a0a0010"
 
         /** Nobody signed in reaches these: only functions that check who asks, and log it. */
-        val ONLY_THROUGH_FUNCTIONS = listOf("customer_private_details", "hire_purchase_witnesses")
+        val ONLY_THROUGH_FUNCTIONS = listOf("customer_private_details", "hire_purchase_witnesses", "shop_keys")
+
+        /** All that the public key opens. Both ask for the shop's secret first. */
+        val TILL_FUNCTIONS = listOf("till_pull(text,timestamp with time zone,text)", "till_push(text,jsonb)")
 
         /** The tables that had no access rules before 0010. */
         val LOCKED_BY_0010 = listOf(
