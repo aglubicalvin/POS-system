@@ -457,7 +457,9 @@ class HirePurchaseRulesTest {
         pay(id, 157_000)
         office.rows(admin, WAIVE, UUID.randomUUID(), instalment(id, 2), "Staff died")
         assertEquals(
-            listOf("hp.rate_set", "hp.contract_made", "hp.payment_recorded", "hp.instalment_waived", "hp.status_changed"),
+            listOf(
+                "customer.added", "hp.rate_set", "hp.contract_made", "hp.payment_recorded", "hp.instalment_waived", "hp.status_changed",
+            ),
             office.rows("SELECT action FROM audit_log WHERE device_id = 'office' ORDER BY seq").map { it.single() },
         )
         assertEquals(
