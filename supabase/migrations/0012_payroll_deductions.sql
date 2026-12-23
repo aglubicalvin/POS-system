@@ -11,11 +11,12 @@
 --     line goes to the review list with the reason. Nothing is adjusted by itself;
 --   - importing the same report again changes nothing. What a later report of the same
 --     month says differently about a person goes to the review list. Counting it replaces
---     what counted for that customer's month before, and is refused once that is paid;
+--     what counted for that customer's month before, and is refused once that is paid.
+--     When it stops counting, what it replaced waits for a decision again;
 --   - money counts as received only when an admin marks matched lines as paid, with the
 --     day it came in and the bank's transaction number;
---   - one bank transfer can be recorded in parts, from several reports and by hand, but
---     never for more than it brought in;
+--   - one bank transfer can be recorded in parts, from several reports and by hand (once
+--     per contract), but never for more than it brought in;
 --   - what came in is what is recorded. It pays that month's instalments first, then
 --     older ones, then the next ones. What is missing stays on the month it was due.
 --
@@ -53,7 +54,19 @@ alter table public.hire_purchase_payments
   add column deduction_id uuid references public.payroll_deductions (deduction_id);
 create index hire_purchase_payments_deduction_idx on public.hire_purchase_payments (deduction_id);
 
+-- What came in before. A row added by hand says it itself. The old app lowered the row of
+-- a contract with every instalment it recorded, so there the payments say it.
 update public.payroll_deductions set received_amount = amount where status = 'paid';
+update public.payroll_deductions d
+   set received_amount = old.amount
+  from (
+    select distinct on (x.sale_id) x.deduction_id, p.amount
+      from public.payroll_deductions x
+      join (select sale_id, sum(amount)::bigint as amount from public.payments
+             where idempotency_key like 'hp-installment:%' and status = 'confirmed' group by sale_id) p using (sale_id)
+     order by x.sale_id, coalesce(x.notes = 'Hire-purchase financed balance', false) desc, x.created_at, x.deduction_id
+  ) old
+ where d.deduction_id = old.deduction_id;
 
 with months as (
   insert into public.payroll_deductions (customer_id, deduction_month, amount, status, from_schedule)
@@ -102,7 +115,8 @@ create table public.payroll_reports (
 create index payroll_reports_month_idx on public.payroll_reports (deduction_month);
 
 -- One row each time money from the employer is marked as received. total is what those
--- lines are, transfer_total what the whole bank transfer brought in.
+-- lines are, transfer_total what the whole bank transfer brought in: the same on every row
+-- with its transaction number.
 create table public.payroll_receipts (
   request_id     uuid primary key,
   received_on    date not null,
@@ -128,8 +142,10 @@ create table public.payroll_report_lines (
   decided_by   uuid references public.profiles (id),
   decided_at   timestamptz,
   receipt_id   uuid references public.payroll_receipts (request_id),
+  replaced     boolean not null default false, -- set aside because another line counts instead
   check (state in ('review', 'set_aside') or (deduction_id is not null and amount > 0)),
-  check ((state = 'paid') = (receipt_id is not null))
+  check ((state = 'paid') = (receipt_id is not null)),
+  check (state = 'set_aside' or not replaced)
 );
 create index payroll_report_lines_report_idx on public.payroll_report_lines (report_id);
 create index payroll_report_lines_deduction_idx on public.payroll_report_lines (deduction_id);
@@ -237,9 +253,16 @@ begin
 end;
 $$;
 
--- A month's status and what came in for it, from its report lines.
+-- A month's status and what came in for it, from its report lines. Once nothing counts for
+-- it any more, the lines that were replaced wait for a decision again.
 create function public.payroll_refresh_deduction(p_deduction_id uuid) returns void
 language sql set search_path = '' as $$
+  update public.payroll_report_lines l
+     set state = 'review', reason = 'the line that replaced this one no longer counts',
+         replaced = false, note = null, decided_by = null, decided_at = null
+   where l.deduction_id = p_deduction_id and l.replaced
+     and not exists (select 1 from public.payroll_report_lines x
+                      where x.deduction_id = p_deduction_id and x.state in ('matched', 'paid'));
   update public.payroll_deductions d
      set received_amount = x.received,
          status       = case when x.waiting then 'processed' when x.received > 0 then 'paid' else 'pending' end,
@@ -262,7 +285,7 @@ language sql stable set search_path = '' as $$
 $$;
 
 -- As 0011 made it, except that a transfer from the employer can be on more than one
--- payment. The trigger below adds those up.
+-- payment. The trigger below watches those.
 create or replace function public.hp_check_reference(p_method text, p_reference text) returns text
 language plpgsql set search_path = '' as $$
 declare
@@ -288,15 +311,24 @@ begin
 end;
 $$;
 
--- Money recorded by hand or as a deposit, from a transfer that paid a payroll report too.
+-- Money recorded by hand or as a deposit, from a transfer that paid a payroll report too:
+-- once per contract, because a second time it is most likely the same money, and never
+-- more than the transfer brought in.
 create function public.payroll_check_transfer() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
-  v_left bigint;
+  v_left   bigint;
+  v_before bigint;
 begin
   select r.transfer_total - public.payroll_transfer_recorded(r.reference) into v_left
-    from public.payroll_receipts r where upper(r.reference) = upper(trim(new.provider_ref))
-   order by r.recorded_at desc limit 1;
+    from public.payroll_receipts r where upper(r.reference) = upper(trim(new.provider_ref)) limit 1;
+  if v_left is null then return null; end if;
+  select p.amount into v_before from public.payments p
+   where p.sale_id = new.sale_id and p.method = new.method and p.payment_id <> new.payment_id and p.status <> 'failed'
+     and upper(trim(p.provider_ref)) = upper(trim(new.provider_ref)) limit 1;
+  if v_before is not null then
+    raise exception '% of this transfer is already recorded by hand on this contract', public.ghs_text(v_before);
+  end if;
   if v_left < 0 then
     raise exception 'only % of this transfer is not recorded yet', public.ghs_text(v_left + new.amount);
   end if;
@@ -443,8 +475,8 @@ declare
   v_deduction_id uuid;
   v_owed         bigint;
   v_received     bigint;
+  v_other        text;
   v_replaced     uuid[];
-  v_months       uuid[];
 begin
   if not public.is_admin() then raise exception 'only an admin may decide about a payroll line' using errcode = '42501'; end if;
   perform public.payroll_lock();
@@ -472,17 +504,25 @@ begin
     returning d.deduction_id into v_deduction_id;
     -- What another report counts for this customer's month, or under this staff number, is
     -- the same money: it must not count as well.
-    select sum(l.amount) filter (where l.state = 'paid'), array_agg(l.line_id), array_agg(l.deduction_id)
-      into v_received, v_replaced, v_months
-      from public.payroll_report_lines l join public.payroll_reports r using (report_id)
+    select sum(l.amount) filter (where l.state = 'paid'), array_agg(l.line_id),
+           min(c.full_name) filter (where l.deduction_id <> v_deduction_id)
+      into v_received, v_replaced, v_other
+      from public.payroll_report_lines l
+      join public.payroll_reports r using (report_id)
+      join public.payroll_deductions d using (deduction_id)
+      join public.customers c on c.customer_id = d.customer_id
      where r.deduction_month = v_report.deduction_month and l.report_id <> v_line.report_id and l.state in ('matched', 'paid')
        and (l.deduction_id = v_deduction_id or public.staff_key(l.staff_number) = public.staff_key(v_line.staff_number));
     if v_received is not null then
       raise exception '% was already received from another report of this month: set this line aside, and record a difference by hand',
         public.ghs_text(v_received);
     end if;
+    if v_other is not null then
+      raise exception 'staff number % already counts for % this month: set that line aside first', v_line.staff_number, v_other;
+    end if;
     update public.payroll_report_lines l
-       set state = 'set_aside', note = 'Replaced by another report of this month', decided_by = auth.uid(), decided_at = now()
+       set state = 'set_aside', replaced = true, note = 'Replaced by another report of this month',
+           decided_by = auth.uid(), decided_at = now()
      where l.line_id = any (v_replaced);
   end if;
 
@@ -490,10 +530,10 @@ begin
      set state        = case when p_count_it then 'matched' else 'set_aside' end,
          customer_id  = v_customer_id,
          deduction_id = case when p_count_it then v_deduction_id else l.deduction_id end,
-         note = v_note, decided_by = auth.uid(), decided_at = now()
+         replaced = false, note = v_note, decided_by = auth.uid(), decided_at = now()
    where l.line_id = p_line_id;
   perform public.payroll_refresh_deduction(m.deduction_id)
-     from (select distinct unnest(v_months || array[v_line.deduction_id, v_deduction_id]) as deduction_id) m
+     from (select distinct unnest(array[v_line.deduction_id, v_deduction_id]) as deduction_id) m
     where m.deduction_id is not null;
   perform public.office_audit(case when p_count_it then 'payroll.line_counted' else 'payroll.line_set_aside' end,
     'payroll_report_line', p_line_id::text, jsonb_build_object(
@@ -520,7 +560,7 @@ begin
    where r.report_id = p_report_id and r.discarded_at is null
   returning r.deduction_month into v_month;
   if not found then raise exception 'report not found, or already discarded'; end if;
-  update public.payroll_report_lines l set state = 'set_aside' where l.report_id = p_report_id;
+  update public.payroll_report_lines l set state = 'set_aside', replaced = false where l.report_id = p_report_id;
   perform public.payroll_refresh_deduction(d.deduction_id)
      from (select distinct l.deduction_id from public.payroll_report_lines l
             where l.report_id = p_report_id and l.deduction_id is not null) d;
@@ -530,7 +570,8 @@ end;
 $$;
 
 -- The employer's money is in the bank. p_transfer_total is the whole transfer, as the bank
--- shows it. The next list may need what is left of it, so the answer says how much that is.
+-- shows it: the same for every list it pays. The next list may need what is left of it, so
+-- the answer says how much that is.
 create function public.admin_mark_payroll_paid(
   p_request_id uuid, p_line_ids uuid[], p_received_on date, p_reference text, p_transfer_total bigint
 ) returns jsonb
@@ -541,7 +582,9 @@ declare
   v_lines      bigint;
   v_total      bigint;
   v_recorded   bigint;
+  v_before     bigint;
   v_month      text;
+  v_contracts  uuid[];
   v_owed       bigint;
   v_payment_id text;
   l            record;
@@ -577,11 +620,19 @@ begin
 
   -- Contracts, then the transaction number, then the months: every function takes them in
   -- this order, and the activity log last, so nobody waits for someone who waits for them.
-  perform 1 from public.hire_purchase_contracts c
-    where c.customer_id in (select d.customer_id from public.payroll_report_lines x
-                              join public.payroll_deductions d using (deduction_id) where x.line_id = any (p_line_ids))
-    order by c.contract_id for update;
+  -- A contract that somebody makes meanwhile isn't locked, so this money can't go to it.
+  select array_agg(k.contract_id) into v_contracts from (
+    select c.contract_id from public.hire_purchase_contracts c
+     where c.customer_id in (select d.customer_id from public.payroll_report_lines x
+                               join public.payroll_deductions d using (deduction_id) where x.line_id = any (p_line_ids))
+     order by c.contract_id for update
+  ) k;
   perform pg_advisory_xact_lock(hashtextextended('payment_reference:bank_transfer:' || upper(v_reference), 0));
+  select r.transfer_total into v_before from public.payroll_receipts r where upper(r.reference) = upper(v_reference) limit 1;
+  if v_before <> p_transfer_total then
+    raise exception 'this transfer was recorded with % before: look at the bank, and correct that first if it was wrong',
+      public.ghs_text(v_before);
+  end if;
   v_recorded := public.payroll_transfer_recorded(v_reference);
   if v_recorded + v_total > p_transfer_total then
     raise exception 'these lines add up to %, but the transfer brought in % and % of it is already recorded',
@@ -602,7 +653,8 @@ begin
      order by x.staff_number, x.amount, x.line_id
   loop
     select coalesce(sum(c.remaining_balance), 0) into v_owed
-      from public.hire_purchase_contracts c where c.customer_id = l.customer_id and c.status in ('active', 'defaulted');
+      from public.hire_purchase_contracts c
+     where c.customer_id = l.customer_id and c.contract_id = any (v_contracts) and c.status in ('active', 'defaulted');
     if l.amount > v_owed then
       raise exception '%: % came in but only % is still owed. Set that line aside, and record what is owed by hand',
         l.full_name, public.ghs_text(l.amount), public.ghs_text(v_owed);
@@ -619,7 +671,8 @@ begin
               select i.contract_id, i.due_date, i.installment_no, i.amount - i.paid_amount - i.waived_amount as owed,
                      coalesce(i.deduction_id = l.deduction_id, false) as this_month
                 from public.hire_purchase_payments i join public.hire_purchase_contracts c using (contract_id)
-               where c.customer_id = l.customer_id and c.status in ('active', 'defaulted') and i.status = 'pending'
+               where c.customer_id = l.customer_id and c.contract_id = any (v_contracts)
+                 and c.status in ('active', 'defaulted') and i.status = 'pending'
             ) o
         ) s
        group by s.contract_id
@@ -640,6 +693,31 @@ begin
     'lines', v_lines, 'total', v_total, 'received_on', p_received_on, 'reference', v_reference,
     'transfer_total', p_transfer_total));
   return jsonb_build_object('lines', v_lines, 'total', v_total, 'left', p_transfer_total - v_recorded - v_total);
+end;
+$$;
+
+-- The whole amount of a transfer was typed wrong.
+create function public.admin_correct_payroll_transfer(p_reference text, p_transfer_total bigint, p_reason text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_reference text := trim(p_reference);
+  v_reason    text := trim(p_reason);
+  v_receipt   public.payroll_receipts%rowtype;
+  v_recorded  bigint;
+begin
+  if not public.is_admin() then raise exception 'only an admin may correct a bank transfer' using errcode = '42501'; end if;
+  if v_reason is null or length(v_reason) < 3 then raise exception 'say why'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('payment_reference:bank_transfer:' || upper(v_reference), 0));
+  select * into v_receipt from public.payroll_receipts r where upper(r.reference) = upper(v_reference) limit 1;
+  if not found then raise exception 'no payroll money has transaction number %', v_reference; end if;
+  if v_receipt.transfer_total = p_transfer_total then return; end if;
+  v_recorded := public.payroll_transfer_recorded(v_reference);
+  if p_transfer_total is null or p_transfer_total < v_recorded then
+    raise exception '% of this transfer is already recorded: enter the whole amount that the bank shows', public.ghs_text(v_recorded);
+  end if;
+  update public.payroll_receipts r set transfer_total = p_transfer_total where upper(r.reference) = upper(v_reference);
+  perform public.office_audit('payroll.transfer_corrected', 'payroll_receipt', v_receipt.request_id::text, jsonb_build_object(
+    'reference', v_receipt.reference, 'from', v_receipt.transfer_total, 'to', p_transfer_total, 'reason', v_reason));
 end;
 $$;
 
@@ -762,6 +840,7 @@ revoke execute on function
   public.admin_resolve_payroll_line(uuid, boolean, text, uuid),
   public.admin_discard_payroll_report(uuid, text),
   public.admin_mark_payroll_paid(uuid, uuid[], date, text, bigint),
+  public.admin_correct_payroll_transfer(text, bigint, text),
   public.office_note_payroll_line(uuid, text)
 from public, anon, authenticated, service_role;
 
@@ -772,5 +851,6 @@ grant execute on function
   public.admin_resolve_payroll_line(uuid, boolean, text, uuid),
   public.admin_discard_payroll_report(uuid, text),
   public.admin_mark_payroll_paid(uuid, uuid[], date, text, bigint),
+  public.admin_correct_payroll_transfer(text, bigint, text),
   public.office_note_payroll_line(uuid, text)
 to authenticated;

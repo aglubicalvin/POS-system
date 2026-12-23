@@ -140,8 +140,9 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_create_hire_purchase_contract` (7 arguments), `admin_pay_hire_purchase_installment` | the phone app's old two | Refuse since `0011`: they know no interest |
 | `admin_preview_payroll_report` | `(text, jsonb) → jsonb` | What each line of the employer's report would be; saves nothing |
 | `admin_import_payroll_report` | `(uuid, text, text, jsonb) → jsonb` | Save a month's report: exact lines match, the rest go to the review list. Moves no money |
-| `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; needs a reason |
-| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left |
+| `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; needs a reason. What it replaces comes back to the review list once it no longer counts |
+| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left, or if its whole amount is not the one from before |
+| `admin_correct_payroll_transfer` | `(text, bigint, text)` | The whole amount of a bank transfer was typed wrong: correct it, with a reason. Never below what is recorded |
 | `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
 | `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |

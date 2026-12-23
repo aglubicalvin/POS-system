@@ -50,6 +50,7 @@ drop function public.admin_import_payroll_report(uuid, text, text, jsonb);
 drop function public.admin_resolve_payroll_line(uuid, boolean, text, uuid);
 drop function public.admin_discard_payroll_report(uuid, text);
 drop function public.admin_mark_payroll_paid(uuid, uuid[], date, text, bigint);
+drop function public.admin_correct_payroll_transfer(text, bigint, text);
 drop function public.office_note_payroll_line(uuid, text);
 drop function public.payroll_check_lines(text, jsonb);
 drop function public.payroll_refresh_deduction(uuid);
