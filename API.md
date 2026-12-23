@@ -206,8 +206,7 @@ With the public key and the shop's secret, and no sign-in. A wrong or cancelled 
 // POST /rest/v1/rpc/till_push
 { "p_secret": "shop_…",
   "p_events": [{ "eventId": "…", "deviceId": "…", "seq": 12, "eventType": "sale.created",
-                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z",
-                 "sentAt": "2026-12-29T09:15:04.000Z" }] }
+                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z" }] }
 // 200 → { "at": "…", "results": [{ "eventId": "…", "status": "applied", "serverTotal": 10050, … }] }
 ```
 
@@ -222,9 +221,11 @@ The server works out every sale again. If its total differs, the sale is saved a
 made it and marked for review. So is a sale that brought in more money than it cost, or from
 which more came back than was sold.
 
-A price can be changed on the till and in the office, and the later change counts. `sentAt` is
-the till's clock when it sends, so that a wrong one doesn't decide. The copy lists the price
-that counts for every item the office ever changed, and the till takes it over.
+A price can be changed on the till and in the office. The office's change counts until the till
+has it, and no clock decides. The copy lists, for every item the office ever changed, the price
+that counts and the office's last change (`changeId`). The till takes both over, and names that
+change as `price_after` when it sends the product. If the office has changed the price again
+since, the office's price stays.
 
 Validation summary: amounts are positive bigints; references are matched exactly;
 fault denials require `denial_reason`; fault transitions are guarded by trigger;
