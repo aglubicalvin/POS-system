@@ -66,10 +66,13 @@ export class ShopError extends Error {
   override name = 'ShopError';
   /** The HTTP status, or 0 when no answer came. */
   readonly status: number;
+  /** Supabase answered, but doesn't know the shop key: there is none yet, or it was cancelled. */
+  readonly unknownShop: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, unknownShop = false) {
     super(message);
     this.status = status;
+    this.unknownShop = unknownShop;
   }
 
   /** The records that were sent may be the reason, so it's worth sending fewer at a time. */
@@ -124,7 +127,7 @@ export class ShopClient {
     } catch {
       throw new ShopError(timeout.aborted ? 'Supabase took too long to answer' : 'no internet, or Supabase can\'t be reached', 0);
     }
-    if (!response.ok) throw new ShopError(inPlainWords(response.status, body), response.status);
+    if (!response.ok) throw refusal(response.status, body);
     try {
       return JSON.parse(body);
     } catch {
@@ -133,7 +136,8 @@ export class ShopClient {
   }
 }
 
-function inPlainWords(status: number, body: string): string {
+/** Why Supabase refused, in plain words. */
+function refusal(status: number, body: string): ShopError {
   let answer: { code?: unknown; message?: unknown } = {};
   try {
     answer = (JSON.parse(body) ?? {}) as typeof answer;
@@ -141,9 +145,11 @@ function inPlainWords(status: number, body: string): string {
     // Not from the database: a proxy, or a page that says the project is paused.
   }
   // Our own function says it best: "this shop is not connected: …".
-  if (status === 401 && answer.code === 'PT401') return String(answer.message);
-  if (status === 401 || status === 403) return 'Supabase doesn\'t accept the public key: check "sync" in till.config.json';
-  if (status === 404) return 'this Supabase project can\'t take the shop\'s records yet: check the address in till.config.json, and that migration 0014 is applied';
-  if (status === 429) return 'Supabase asks to slow down';
-  return `Supabase answered ${status}${typeof answer.message === 'string' ? `: ${answer.message.slice(0, 200)}` : ''}`;
+  if (status === 401 && answer.code === 'PT401') return new ShopError(String(answer.message), status, true);
+  if (status === 401 || status === 403) return new ShopError('Supabase doesn\'t accept the public key: check "sync" in till.config.json', status);
+  if (status === 404) {
+    return new ShopError('this Supabase project can\'t take the shop\'s records yet: check the address in till.config.json, and that migration 0014 is applied', status);
+  }
+  if (status === 429) return new ShopError('Supabase asks to slow down', status);
+  return new ShopError(`Supabase answered ${status}${typeof answer.message === 'string' ? `: ${answer.message.slice(0, 200)}` : ''}`, status);
 }

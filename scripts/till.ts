@@ -65,8 +65,9 @@ if (backups) {
 } else {
   console.log('No backup folder set: add backupDir to till.config.json (see README).');
 }
-const sync = config.sync
-  ? new ShopSync(db, new ShopClient(config.sync), {
+const shopKey = config.sync?.shopKey;
+const sync = config.sync && shopKey
+  ? new ShopSync(db, new ShopClient({ ...config.sync, shopKey }), {
       ...(config.deviceId ? { deviceId: config.deviceId } : {}),
       log: (message) => console.log(`${new Date().toISOString()} ${message}`),
     })
@@ -75,7 +76,7 @@ if (sync) {
   console.log(`Sending the shop's records to ${config.sync!.url}`);
   sync.start();
 } else {
-  console.log('Not connected to Supabase: this shop\'s records stay on this PC (see "Connect the till" in SETUP.md).');
+  console.log(`${config.sync ? 'No shop key yet' : 'Not connected to Supabase'}: this shop's records stay on this PC (see "Connect the till" in SETUP.md).`);
 }
 const stop = () => void till.close().then(async () => {
   backups?.stop();

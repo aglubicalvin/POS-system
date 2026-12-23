@@ -55,12 +55,14 @@ describe('till.config.json connection to Supabase', () => {
   };
   const token = (role: string) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.x`;
 
-  it('reads all three, or is not connected at all', () => {
+  it('reads all three; without a shop key the office pages still know the project', () => {
     expect(load(good)).toEqual(good);
     expect(load({ ...good, url: `${good.url}/` })).toEqual(good);
     expect(load(undefined)).toBeUndefined();
     expect(load({ ...good, shopKey: '' }, { TILL_SYNC_SHOP_KEY: good.shopKey })).toEqual(good);
-    expect(() => load({ url: good.url })).toThrow('sync.publicKey and sync.shopKey');
+    expect(() => load({ url: good.url })).toThrow('sync.publicKey');
+    // Enough for the office pages, where an admin then makes the shop key.
+    expect(load({ url: good.url, publicKey: good.publicKey })).toEqual({ url: good.url, publicKey: good.publicKey });
   });
 
   it('refuses a service key, which would open the whole database', () => {
