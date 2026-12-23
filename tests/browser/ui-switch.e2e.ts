@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { createProduct } from '../../src/domain/products.ts';
+import { createUser } from '../../src/domain/users.ts';
 import { expect, login, PIN, test } from './fixture.ts';
 
 /**
@@ -81,4 +83,49 @@ test('in the new look, every dialog fits a phone-width screen', async ({ page, t
   // A dialog on a hidden screen measures 0 by 0 and would pass for nothing.
   expect(sizes.filter((box) => box.right - box.left < 200)).toEqual([]);
   expect(sizes.filter((box) => box.left < 0 || box.right > 360)).toEqual([]);
+});
+
+test('in the new look, no field or button of the Manage and report dialogs is cut off on a phone-width screen', async ({ page, till }) => {
+  // A drop-down wants to be as wide as its longest line.
+  createProduct(till.db, {
+    deviceId: till.deviceId,
+    sku: 'COOKER-75',
+    name: 'Stainless Steel Pressure Cooker 7.5 Litres with Glass Lid',
+    unitPrice: 45_000,
+    costPrice: 30_000,
+    taxRateBp: 0,
+    lowStockThreshold: 1,
+  });
+  createUser(till.db, { deviceId: till.deviceId, fullName: 'Nana Akua Boatemaa Owusu-Ansah Sarpong Mensah', role: 'cashier', pin: '4444' });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${till.base}/?ui=new`);
+  await login(page, till, 'Esi Admin', PIN.admin);
+
+  for (const [button, name, filled] of [
+    ['#manage', 'manage', '#stock-product option'],
+    ['#sales-report', 'report', '#report-cashier option'],
+  ] as const) {
+    // The button may be inside a closed menu; what it opens is the same.
+    await page.locator(button).dispatchEvent('click');
+    await expect(page.locator(`#${name}-dialog`)).toBeVisible();
+    await expect(page.locator(filled).filter({ hasText: /Pressure Cooker|Boatemaa/ })).toHaveCount(1);
+    const { checked, cutOff } = await page.locator(`#${name}-dialog`).evaluate((dialog: any) => {
+      const style = (globalThis as any).getComputedStyle(dialog);
+      const box = dialog.getBoundingClientRect();
+      const left = box.left + parseFloat(style.paddingLeft);
+      const right = box.left + dialog.clientWidth - parseFloat(style.paddingRight);
+      const fields = [...dialog.querySelectorAll('input, select, button')].filter((field: any) => field.getClientRects().length > 0);
+      return {
+        checked: fields.length,
+        cutOff: fields
+          .map((field: any) => ({ id: String(field.id || field.textContent), box: field.getBoundingClientRect() }))
+          .filter((field: any) => field.box.left < left - 1 || field.box.right > right + 1)
+          .map((field: any) => `${field.id} ${Math.round(field.box.left)} to ${Math.round(field.box.right)}, the dialog has ${Math.round(left)} to ${Math.round(right)}`),
+      };
+    });
+    expect(checked).toBeGreaterThan(name === 'manage' ? 20 : 4);
+    expect(cutOff).toEqual([]);
+    await page.click(`#${name}-close`);
+  }
 });
