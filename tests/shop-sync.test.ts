@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { get, run, type Db } from '../src/db/db.ts';
+import { all, get, run, type Db } from '../src/db/db.ts';
 import { checkout } from '../src/domain/checkout.ts';
+import { queueCustomerEntry, readCustomerEntry } from '../src/domain/customer-details.ts';
+import { newUuid } from '../src/domain/ids.ts';
 import { confirmPayment, createPayment } from '../src/domain/payments.ts';
 import { updateProduct } from '../src/domain/products.ts';
+import { Sealer } from '../src/domain/sealed-payload.ts';
 import { ShopSync, type ShopSyncOptions } from '../src/sync/shop-sync.ts';
 import { FakeSupabase, SHOP_KEY } from './helpers/fake-supabase.ts';
 import { onHand, seedShopDb } from './helpers/shop.ts';
@@ -203,6 +206,40 @@ describe('sending the shop\'s records', () => {
     const calls = supabase.bodies.length;
     await aWhile();
     expect(supabase.bodies).toHaveLength(calls);
+  });
+});
+
+describe('customers typed in at a till', () => {
+  const type = (sealer: Sealer, more: Record<string, unknown> = {}) => queueCustomerEntry(db, sealer, {
+    entry: readCustomerEntry({ requestId: newUuid(), fullName: 'Esi Addo', ghanaCard: 'GHA1234567890', ...more }),
+    deviceId: shop.tills[1]!.deviceId, enteredBy: shop.tills[1]!.cashier.user_id, approvedBy: shop.manager.user_id,
+  });
+  const kept = () => all<{ payload: string; status: string }>(db, "SELECT payload, status FROM outbox WHERE aggregate_type = 'customer' ORDER BY rowid");
+
+  it('are opened only to be sent, and nothing of them stays on the till', async () => {
+    const sealer = new Sealer(SHOP_KEY);
+    const customerId = type(sealer);
+    supabase.judge = (event) => (event.eventType === 'customer.private_saved' ? { status: 'refused', reason: 'no' } : undefined);
+    const till = sync({ sealer });
+    await till.syncNow();
+    expect(supabase.savedOf('customer.added')[0]!.payload).toMatchObject({ customerId, fullName: 'Esi Addo' });
+    expect(kept(), 'what is not saved yet stays, sealed').toEqual([{ payload: '{}', status: 'acked' }, { payload: expect.stringMatching(/^\{"sealed":"/), status: 'failed' }]);
+    supabase.judge = () => undefined;
+    await till.retry();
+    expect(supabase.savedOf('customer.private_saved')[0]!.payload).toMatchObject({ customerId, ghanaCard: 'GHA-123456789-0' });
+    expect(kept().map((row) => row.payload)).toEqual(['{}', '{}']);
+  });
+
+  it('after the shop key changed they are not sent as something nobody can read, but named to the manager', async () => {
+    type(new Sealer(`shop_${'0'.repeat(64)}`));
+    const sale = sell(0);
+    const till = sync({ sealer: new Sealer(SHOP_KEY) });
+    await till.syncNow();
+    expect(arrived('sale.created')).toEqual([sale]);
+    expect(supabase.bodies.join()).not.toContain('sealed');
+    expect(till.problems()).toMatchObject(Array(2).fill({
+      what: 'Customer details', refused: true, canRemove: true, reason: 'typed in before the shop key changed: remove it here and type it in again',
+    }));
   });
 });
 
