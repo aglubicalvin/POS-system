@@ -191,6 +191,26 @@ test('an answer that got lost: pressing again finds out, and the customer is sav
   await expect.poll(() => supabase.savedOf('customer.added').length).toBe(1);
 });
 
+test('a refusal after a lost answer is an answer: the form can be put right', async ({ page, till, supabase }) => {
+  await open(page, till, 'Kofi Manager', PIN.manager, 'Customers');
+  await content(page).getByRole('button', { name: 'New customer' }).click();
+  await content(page).getByLabel('Customer\'s name').fill('Efua Sarpong');
+  await content(page).getByLabel('Staff number').fill('777'); // that is Kweku's
+  let calls = 0;
+  await page.route('**/api/shop/customers', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    calls += 1;
+    return calls === 1 ? route.abort() : route.fallback();
+  });
+  await content(page).getByRole('button', { name: 'Save' }).click();
+  await content(page).getByRole('button', { name: 'Ask again' }).click();
+  await expect(content(page).getByRole('alert')).toHaveText('Staff number 00777 is Kweku Mensah. Open that customer in the list instead.');
+  await content(page).getByLabel('Staff number').fill('00888');
+  await content(page).getByRole('button', { name: 'Save' }).click();
+  await expect(content(page).getByRole('status')).toContainText('Efua Sarpong is saved.');
+  await expect.poll(() => supabase.savedOf('customer.added').length).toBe(1);
+});
+
 test('everybody sees when the till last synced; what the office refused is for managers, who can try it again', async ({ page, till, supabase }) => {
   await open(page, till, 'Ama Cashier', PIN.cashier);
   await expect(menu(page).getByText(/^Last synced \d\d:\d\d$/)).toBeVisible();
