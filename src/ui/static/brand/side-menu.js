@@ -4,6 +4,9 @@
  * fold with a chevron; long sections show three tabs and "Show N more"; the
  * open tab is marked with aria-current="page". The fold and section choices
  * are remembered per user on this till (localStorage "till-menu:<userId>").
+ * On narrow screens (NARROW) the full menu lies over the page instead of beside
+ * it: it starts folded, closes on a tab, a tap outside it or Escape, and opening
+ * it there is not remembered.
  *
  * It owns no till behaviour. The till's existing buttons (Find sale, Unconfirmed
  * MoMo, Sales report, Manage, Discount limit, Log out) are moved into the menu
@@ -100,6 +103,9 @@ export const SECTIONS = [
 ];
 
 const SHOWN_BEFORE_MORE = 3;
+
+/** Too narrow for the open menu to stand beside the page. The styles follow the class set here. */
+const NARROW = '(max-width: 767.98px)';
 
 /** The sections and tabs a role sees, with what shows before "Show N more". */
 export function menuFor(role, state) {
@@ -298,6 +304,10 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
   let user = null;
   let state = readMenuState(null);
   let current = 'sell';
+  // On a narrow screen `openOver` says whether the menu is open; `state.folded` stays the wide screen's choice.
+  const narrow = win.matchMedia(NARROW);
+  let openOver = false;
+  const isFolded = () => (narrow.matches ? !openOver : state.folded);
   const badges = {};
 
   const storageKey = () => `till-menu:${user ? user.userId : '*'}`;
@@ -338,6 +348,7 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
 
   function render() {
     const refocus = focusKey(doc.activeElement);
+    const folded = isFolded();
     const sections = menuFor(user ? user.role : 'cashier', state);
     const listItem = (item) => {
       const li = doc.createElement('li');
@@ -365,7 +376,7 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     scroll.className = 'till-menu-scroll';
     for (const section of sections) {
       // Folded to icons: the top section only.
-      if (state.folded && section.title) continue;
+      if (folded && section.title) continue;
       if (!section.title) {
         const ul = doc.createElement('ul');
         ul.className = 'till-section till-section-top';
@@ -428,9 +439,16 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
       if (!placed.has(button)) spare.append(button);
     }
     nav.replaceChildren(scroll, spare);
-    if (refocus) nav.querySelector(refocus)?.focus();
-    doc.body.classList.toggle('till-menu-folded', state.folded);
-    menuButton.setAttribute('aria-expanded', String(!state.folded));
+    if (refocus) {
+      nav.querySelector(refocus)?.focus();
+      // Folded away with its section: the menu button brings it back.
+      if (!nav.contains(doc.activeElement)) menuButton.focus();
+    }
+    doc.body.classList.toggle('till-menu-folded', folded);
+    doc.body.classList.toggle('till-menu-over', openOver);
+    // The page under the open menu takes no taps and no keyboard focus.
+    tillView.inert = openOver;
+    menuButton.setAttribute('aria-expanded', String(!folded));
     showPage();
   }
 
@@ -459,8 +477,11 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     folding = [];
     nav.style.width = '';
     tillView.style.paddingLeft = '';
-    state.folded = folded;
-    saveState();
+    if (narrow.matches) openOver = !folded;
+    else {
+      state.folded = folded;
+      saveState();
+    }
     render();
     const M = motion(doc);
     if (!M) return;
@@ -474,8 +495,11 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
       tillView.style.paddingLeft = '';
     };
     nav.style.width = `${from}px`;
-    tillView.style.paddingLeft = `${from}px`;
-    folding = [M.animate(nav, { width: `${to}px` }, spring), M.animate(tillView, { paddingLeft: `${to}px` }, spring)];
+    folding = [M.animate(nav, { width: `${to}px` }, spring)];
+    if (!narrow.matches) {
+      tillView.style.paddingLeft = `${from}px`;
+      folding.push(M.animate(tillView, { paddingLeft: `${to}px` }, spring));
+    }
     Promise.all(folding).then(clear, clear);
   }
 
@@ -504,7 +528,33 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     render();
   }
 
-  menuButton.addEventListener('click', () => setFolded(!state.folded));
+  menuButton.addEventListener('click', () => setFolded(!isFolded()));
+  // Over the page, a tab or a tap outside also puts the menu away. In the capture
+  // phase, so it is folded before a tab opens its dialog: closing the dialog then
+  // returns the focus to something still on the screen.
+  doc.addEventListener(
+    'click',
+    (event) => {
+      if (!openOver || menuButton.contains(event.target)) return;
+      if (!nav.contains(event.target) || event.target.closest('.till-tab')) setFolded(true);
+    },
+    true,
+  );
+  doc.addEventListener(
+    'keydown',
+    (event) => {
+      if (!openOver || event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFolded(true);
+      menuButton.focus();
+    },
+    true,
+  );
+  narrow.addEventListener('change', () => {
+    openOver = false;
+    if (user) render();
+  });
   nav.addEventListener('click', (event) => {
     const target = event.target.closest('button');
     if (!target) return;
@@ -542,6 +592,7 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     onUser(user);
     if (visible) {
       loadState();
+      openOver = false;
       current = 'sell';
       render();
       refreshBadges();

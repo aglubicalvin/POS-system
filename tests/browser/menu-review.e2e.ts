@@ -117,3 +117,165 @@ test('49. on a phone-width screen the scan box keeps a usable width and no banne
   await tab(page, 'Customers').click();
   expect((await page.locator('.brand-bar').boundingBox())!.height).toBeLessThan(80);
 });
+
+/* ------------------------------------------ narrow screens: over the page */
+
+/** New look, on a till whose user last left the menu open. */
+const leftOpen = (page: Page) =>
+  page.addInitScript(() => {
+    localStorage.setItem('till-ui', 'new');
+    // What the user does in the test is saved under their own key, which counts before this one.
+    localStorage.setItem('till-menu:*', JSON.stringify({ folded: false, more: { records: true, admin: true, stock: true } }));
+  });
+
+const PHONE = { width: 360, height: 800 };
+const menuButton = (page: Page) => page.locator('.brand-bar .brand-menu-button');
+const menuWidth = async (page: Page) => (await menu(page).boundingBox())!.width;
+/** How far the page can be scrolled sideways, in pixels. */
+const sideways = (page: Page) =>
+  page.evaluate(() => {
+    const { document: doc, innerWidth } = globalThis as any;
+    return (doc.documentElement.scrollWidth - innerWidth) as number;
+  });
+
+async function openMenu(page: Page): Promise<void> {
+  await menuButton(page).click();
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(() => menuWidth(page)).toBeGreaterThan(250);
+}
+
+async function expectFolded(page: Page, why?: string): Promise<void> {
+  await expect(menuButton(page), why).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(() => menuWidth(page), why).toBeLessThan(90);
+}
+
+test('50. on a phone the open menu lies over the page: the page keeps its place and never scrolls sideways', async ({ page, till }) => {
+  await newLook(page);
+  await page.setViewportSize(PHONE);
+  await login(page, till, 'Esi Admin', PIN.admin);
+  for (const name of ['Sell', 'Customers', 'Hire purchase', 'Payroll deductions']) {
+    await tab(page, name).click();
+    const content = page.locator(name === 'Sell' ? '#till-view main' : '.till-page');
+    expect(await sideways(page), `${name}, menu folded`).toBeLessThanOrEqual(0);
+    const before = await content.boundingBox();
+
+    await openMenu(page);
+    expect(await sideways(page), `${name}, menu open`).toBeLessThanOrEqual(0);
+    expect(await content.boundingBox(), `${name}: the page stays where it was`).toEqual(before);
+    const onTop = await page.evaluate(() => Boolean((globalThis as any).document.elementFromPoint(200, 400)?.closest('.till-menu')));
+    expect(onTop, `${name}: the menu is on top`).toBe(true);
+
+    await menuButton(page).click();
+    await expectFolded(page, name);
+  }
+});
+
+test('51. on a phone the menu starts folded, whatever was saved, and opening it there is not remembered', async ({ page, till }) => {
+  await leftOpen(page);
+  await page.setViewportSize(PHONE);
+  await login(page, till, 'Esi Admin', PIN.admin);
+  await expectFolded(page, 'after logging in');
+  await openMenu(page);
+  await menu(page).getByRole('button', { name: 'Records' }).click();
+  await page.reload();
+  await expectFolded(page, 'after a reload');
+
+  // On a wide screen the same user's own choice still stands, both ways.
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(menu(page).getByRole('button', { name: 'Records' })).toHaveAttribute('aria-expanded', 'false');
+  await menuButton(page).click();
+  await expectFolded(page, 'folded on a wide screen');
+  await page.setViewportSize(PHONE);
+  await openMenu(page);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await expectFolded(page, 'back on the wide screen');
+});
+
+test('52. on a phone the open menu closes on a tab and on Escape, and the page behind it takes no focus', async ({ page, till }) => {
+  await newLook(page);
+  await page.setViewportSize(PHONE);
+  await login(page, till, 'Esi Admin', PIN.admin);
+
+  // A page tab.
+  await openMenu(page);
+  await tab(page, 'Customers').click();
+  await expectFolded(page, 'after the Customers tab');
+  await expect(page.locator('.till-page h1')).toHaveText('Customers');
+
+  // One of the till's own buttons: its dialog opens, and closing it returns to the menu button.
+  await openMenu(page);
+  await tab(page, 'Products').click();
+  await expectFolded(page, 'after the Products tab');
+  await expect(page.locator('#manage-dialog')).toHaveJSProperty('open', true);
+  await page.locator('#manage-close').click();
+  await expect(menuButton(page)).toBeFocused();
+
+  // A tab that opens Manage at one of its forms.
+  await openMenu(page);
+  await tab(page, 'Goods received').click();
+  await expectFolded(page, 'after the Goods received tab');
+  await expect(page.locator('#manage-dialog')).toHaveJSProperty('open', true);
+  await page.locator('#manage-close').click();
+
+  // Section headings and "Show less" are not tabs: the menu stays open.
+  await openMenu(page);
+  await menu(page).getByRole('button', { name: 'Stock' }).click();
+  await menu(page).locator('button[data-more="records"]').click();
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+
+  // Tab and Shift+Tab stay off the page that the menu covers.
+  await tab(page, 'Sell').focus();
+  await page.keyboard.press('Shift+Tab');
+  expect(await page.evaluate(() => Boolean((globalThis as any).document.activeElement.closest('#till-view')))).toBe(false);
+
+  await menu(page).getByRole('button', { name: 'Records' }).focus();
+  await page.keyboard.press('Escape');
+  await expectFolded(page, 'after Escape');
+  await expect(menuButton(page)).toBeFocused();
+});
+
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true });
+
+  test('53. on a phone a tap outside the open menu closes it, and does nothing to the page below', async ({ page, till }) => {
+    await newLook(page);
+    await page.setViewportSize(PHONE);
+    await login(page, till, 'Esi Admin', PIN.admin);
+    const product = (await page.locator('#catalog .product', { hasText: 'Key Soap' }).boundingBox())!;
+    const spot = { x: 330, y: product.y + product.height / 2 };
+    expect(spot.x, 'the spot is on the product').toBeLessThan(product.x + product.width);
+
+    await openMenu(page);
+    await page.touchscreen.tap(spot.x, spot.y);
+    await expectFolded(page, 'after a tap on the page');
+    await expect(page.locator('#cart-lines')).not.toContainText('Key Soap');
+
+    // The same tap without the menu does sell the product.
+    await page.touchscreen.tap(spot.x, spot.y);
+    await expect(page.locator('#cart-lines')).toContainText('Key Soap');
+
+    // The banner above the menu is outside it too: the scan box can be used at once.
+    await openMenu(page);
+    await page.locator('#product-search').tap();
+    await expectFolded(page, 'after a tap on the scan box');
+    await expect(page.locator('#product-search')).toBeFocused();
+  });
+});
+
+test('54. from 768 pixels up the open menu still stands beside the page, and every page fits', async ({ page, till }) => {
+  await leftOpen(page);
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await login(page, till, 'Esi Admin', PIN.admin);
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  for (const name of ['Sell', 'Customers', 'Hire purchase', 'Payroll deductions']) {
+    await tab(page, name).click();
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+    const content = (await page.locator(name === 'Sell' ? '#till-view main' : '.till-page').boundingBox())!;
+    expect(content.x, `${name} starts beside the menu`).toBeGreaterThanOrEqual(270);
+    expect(await sideways(page), name).toBeLessThanOrEqual(0);
+  }
+
+  await page.setViewportSize({ width: 767, height: 1024 });
+  await expectFolded(page, 'one pixel narrower');
+});
