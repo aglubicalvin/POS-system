@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { formatPeso } from '@/lib/summary';
-import { listMobileMoneyPayments, updatePaymentReconciliation, type MobileMoneyPayment as Payment, type PaymentReconciliationResult } from '@/lib/phase43';
+import { listMobileMoneyPayments, mobileMoneyState, updatePaymentReconciliation, type MobileMoneyPayment as Payment, type PaymentReconciliationResult } from '@/lib/phase43';
 
 export default function PaymentsScreen() {
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -38,7 +38,7 @@ export default function PaymentsScreen() {
     {payments.map((payment) => {
       const result = results[payment.payment_id];
       return <View key={payment.payment_id} style={styles.card}>
-        <Text style={styles.paymentTitle}>{formatPeso(Number(payment.amount))} · {payment.reversed === null ? payment.status.toUpperCase() : 'REVERSED, not counted'}</Text>
+        <Text style={styles.paymentTitle}>{formatPeso(Number(payment.amount))} · {mobileMoneyState(payment)}</Text>
         <Text style={styles.muted}>Sale {payment.sale_id} · {payment.provider ?? 'provider not assigned'} · {payment.provider_ref ?? 'no provider reference'}</Text>
         <Text style={styles.muted}>Created {new Date(payment.created_at).toLocaleString()}{payment.reconciled_at ? ` · reconciled ${new Date(payment.reconciled_at).toLocaleString()}` : ''}</Text>
         {payment.reversed !== null ? <Text style={styles.muted}>Reversed: {payment.reversed}</Text> : <>

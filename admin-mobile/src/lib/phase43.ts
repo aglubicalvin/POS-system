@@ -246,15 +246,28 @@ export interface MobileMoneyPayment {
   created_at: string;
   /** Why a hire purchase payment was taken back, or null. A reversed payment counts nowhere. */
   reversed: string | null;
+  /** The till paid this back to the customer, for a refund: money that went out. */
+  paid_back: boolean;
+}
+
+/** What a payment is headed with. Only money that came in may read as if it did. */
+export function mobileMoneyState({ status, reversed, paid_back }: Pick<MobileMoneyPayment, 'status' | 'reversed' | 'paid_back'>): string {
+  if (reversed !== null) return 'REVERSED, not counted';
+  return paid_back ? 'PAID BACK to the customer' : status.toUpperCase();
 }
 
 export async function listMobileMoneyPayments(): Promise<MobileMoneyPayment[]> {
   const { data, error } = await client().from('payments')
-    .select('payment_id,sale_id,amount,status,provider,provider_ref,reconciled_at,created_at,hire_purchase_receipts(hire_purchase_reversals(reason))')
+    .select('payment_id,sale_id,amount,status,provider,provider_ref,reconciled_at,created_at,sales(kind),hire_purchase_receipts(hire_purchase_reversals(reason))')
     .eq('method', 'mobile_money').order('created_at', { ascending: false }).limit(500);
   if (error) throw new Error(`MoMo status query failed: ${error.message}`);
-  type Row = Omit<MobileMoneyPayment, 'reversed'> & { hire_purchase_receipts: Embedded<{ hire_purchase_reversals: Embedded<{ reason: string }> }> };
-  return ((data ?? []) as unknown as Row[]).map(({ hire_purchase_receipts, ...payment }) => ({
-    ...payment, reversed: single(single(hire_purchase_receipts)?.hire_purchase_reversals)?.reason ?? null,
+  type Row = Omit<MobileMoneyPayment, 'reversed' | 'paid_back'> & {
+    sales: Embedded<{ kind: string }>;
+    hire_purchase_receipts: Embedded<{ hire_purchase_reversals: Embedded<{ reason: string }> }>;
+  };
+  return ((data ?? []) as unknown as Row[]).map(({ sales, hire_purchase_receipts, ...payment }) => ({
+    ...payment,
+    reversed: single(single(hire_purchase_receipts)?.hire_purchase_reversals)?.reason ?? null,
+    paid_back: single(sales)?.kind === 'refund',
   }));
 }

@@ -13,7 +13,7 @@ drop function public.till_push(text, jsonb);
 drop function public.till_pull(text, timestamptz, text);
 drop function public.till_apply(jsonb);
 drop function public.till_customer(text, jsonb);
-drop function public.till_product(text, jsonb, timestamptz);
+drop function public.till_product(text, jsonb);
 drop function public.till_staff(jsonb);
 drop function public.till_shift(text, text, jsonb);
 drop function public.till_stock_change(text, jsonb);
