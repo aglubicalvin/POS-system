@@ -150,6 +150,15 @@ describe('calling the database from the office pages', () => {
     expect(await told(404, { code: 'PGRST202', message: 'Could not find the function' })).toBe('The shop\'s database could not do this (PGRST202).');
   });
 
+  it('saves a row by its own ID, so the same row again adds nothing', async () => {
+    const shop = office({ answer: ({ path }) => (path.startsWith('/rest/v1/customers') ? 'lost' : undefined) });
+    await shop.signIn();
+    await expect(shop.connection.save('customers', { customer_id: 'c-1', full_name: 'Esi' })).rejects.toMatchObject({ unsure: true });
+    expect(shop.asked.at(-1)).toMatchObject({
+      path: '/rest/v1/customers', method: 'POST', headers: { prefer: 'resolution=merge-duplicates,return=minimal' }, body: { customer_id: 'c-1', full_name: 'Esi' },
+    });
+  });
+
   it('reads long lists to the end', async () => {
     const shop = office({
       answer: ({ path }) => {
