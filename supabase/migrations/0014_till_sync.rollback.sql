@@ -4,7 +4,11 @@
 --
 -- The tills go on selling and keep what they could not send. After 0014 is applied again,
 -- every shop needs a new secret, and records that were sent before are recognised.
+--
+-- All of it is one statement, so whatever runs this file undoes everything or nothing.
 
+do $rollback$
+begin
 drop function public.till_push(text, jsonb);
 drop function public.till_pull(text, timestamptz, text);
 drop function public.till_apply(jsonb);
@@ -84,3 +88,5 @@ select
   coalesce(g.gross_profit, 0) as gross_profit
 from sales_daily d
 left join profit_daily g on g.day = d.day;
+end;
+$rollback$;

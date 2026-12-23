@@ -239,6 +239,8 @@ from pg_proc p
 where p.pronamespace = 'public'::regnamespace
   and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)
   and has_function_privilege('anon', p.oid, 'EXECUTE')
+  -- The tills call these two with the public key. They open nothing without the shop's secret.
+  and p.proname not in ('till_push', 'till_pull')
 order by 1;
 ```
 
