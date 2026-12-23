@@ -546,7 +546,7 @@ class CleanReplayMigrationTest {
             "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm')",
         )
         // New tables start closed, so a migration must grant what the app reads. A forgotten one shows up here.
-        assertEquals((APP_TABLES + APP_VIEWS + LOCKED_BY_0010).sorted(), all)
+        assertEquals((APP_TABLES + APP_VIEWS + LOCKED_BY_0010 + ONLY_THROUGH_FUNCTIONS).sorted(), all)
     }
 
     @Test
@@ -934,13 +934,38 @@ class CleanReplayMigrationTest {
         }
 
     @Test
-    fun `0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0013 rolls back to the exact earlier schema, and never loses a private detail`() = onCleanDatabase(upTo = "0012") { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        db.read { conn ->
+            conn.createStatement().use { it.execute("INSERT INTO customers (customer_id, full_name) VALUES ('$OLD_CUSTOMER', 'Esi')") }
+        }
+        val before = schemaOf(db)
+        apply(db, "0013_private_details.sql")
+        val after = schemaOf(db)
+        apply(db, "0013_private_details.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0013_private_details.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+
+        callAs(db, admin, "SELECT office_save_private_details('$OLD_CUSTOMER', 'GHA1234567890', NULL)")
+        val refused = assertFailsWith<SQLException> { apply(db, "0013_private_details.rollback.sql") }
+        assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
+        assertEquals("GHA-123456789-0", scalarString(db, "SELECT ghana_card FROM customer_private_details"))
+        // Once it is removed there is nothing left to lose.
+        callAs(db, admin, "SELECT office_save_private_details('$OLD_CUSTOMER', '', NULL)")
+        apply(db, "0013_private_details.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+    }
+
+    @Test
+    fun `0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0013_private_details.rollback.sql")
             apply(db, "0012_payroll_deductions.rollback.sql")
             apply(db, "0011_hire_purchase_rules.rollback.sql")
             apply(db, "0010_lock_open_tables.rollback.sql")
@@ -980,6 +1005,7 @@ class CleanReplayMigrationTest {
             apply(db, "0010_lock_open_tables.sql")
             apply(db, "0011_hire_purchase_rules.sql")
             apply(db, "0012_payroll_deductions.sql")
+            apply(db, "0013_private_details.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -1018,7 +1044,7 @@ class CleanReplayMigrationTest {
 
         /**
          * Everything a signed-in user may run. The `admin_` ones check that it is an admin,
-         * the `office_` one that it is a manager or an admin; the last lines say only what
+         * the `office_` ones that it is a manager or an admin; the last lines say only what
          * the calendar says, or who is asking.
          */
         val APP_FUNCTIONS = listOf(
@@ -1035,11 +1061,17 @@ class CleanReplayMigrationTest {
             "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
             "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(text,bigint,bigint,text)",
             "office_note_payroll_line(uuid,text)",
+            "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
+            "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
+            "office_hp_list()",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",
         )
 
         const val OLD_CUSTOMER = "7b1f0e52-6f6c-4b7e-9d53-0c1c5a0a0010"
+
+        /** Nobody signed in reaches these: only functions that check who asks, and log it. */
+        val ONLY_THROUGH_FUNCTIONS = listOf("customer_private_details", "hire_purchase_witnesses")
 
         /** The tables that had no access rules before 0010. */
         val LOCKED_BY_0010 = listOf(
