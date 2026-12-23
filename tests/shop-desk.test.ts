@@ -162,6 +162,21 @@ describe('customers at a till', () => {
     expect(supabase.savedOf('hp.witness_saved')[0]!.payload).toMatchObject({ customerId, fullName: 'Ama Serwaa' });
   });
 
+  it('somebody who is sent stays in the list until the copy with them is here, so nobody types them in twice', async () => {
+    supabase.fail = (events) => (events.length === 0 ? 503 : undefined); // the records get through, the copy doesn't come
+    const { body: { customerId } } = await manager.call('POST', '/api/shop/customers', typed({ witness: null }));
+    await sync.syncNow();
+    expect(supabase.savedOf('customer.added')).toHaveLength(1);
+    const theirs = async () => (await cashier.call('GET', '/api/shop/customers')).body.customers.filter((each: any) => each.customerId === customerId);
+    expect(await theirs()).toMatchObject([{ fullName: 'Yaw Boateng', ghanaCard: 'GHA-*******33-4', waiting: false }]);
+    expect((await manager.call('POST', '/api/shop/customers', typed({ fullName: 'Somebody Else' }))).status, 'the staff number is taken').toBe(409);
+
+    supabase.fail = () => undefined;
+    await sync.syncNow();
+    expect(await theirs()).toMatchObject([{ fullName: 'Yaw Boateng', staffNumber: '777', waiting: false }]);
+    expect(all(shop.db, "SELECT DISTINCT payload FROM outbox WHERE aggregate_type = 'customer'"), 'and gone from the till').toEqual([{ payload: '{}' }]);
+  });
+
   it('without a manager\'s approval a cashier saves nothing: not without one, not with their own PIN, a wrong PIN or somebody who left', async () => {
     const { user_id: cashierId } = shop.tills[1]!.cashier;
     expect(await cashier.call('POST', '/api/shop/customers', typed())).toMatchObject({ status: 403, body: { code: 'approval_required' } });

@@ -92,9 +92,21 @@ export class FakeSupabase {
     const results = events.map((event): RecordAnswer => {
       if (this.saved.some((saved) => saved.eventId === event.eventId)) return { eventId: event.eventId, status: 'duplicate' };
       const verdict = this.judge(event, this.saved);
-      if (!verdict) this.saved.push(event);
+      if (!verdict) {
+        this.saved.push(event);
+        if (event.eventType === 'customer.added') this.#addToCopy(event.payload);
+      }
       return { eventId: event.eventId, status: 'applied', ...verdict };
     });
     return failure === 'answer lost' ? [0, null] : [200, { at, results }];
+  }
+
+  /** Somebody typed in at a till is in the next copy, like anybody else. */
+  #addToCopy({ customerId, fullName, staffNumber, company, phone }: Record<string, any>): void {
+    const masked = phone && `*******${String(phone).slice(-3)}`;
+    this.copy = {
+      ...this.copy,
+      customers: [...this.copy.customers, { customer_id: customerId, staff_number: staffNumber, full_name: fullName, company, phone: masked, is_active: true }],
+    };
   }
 }
