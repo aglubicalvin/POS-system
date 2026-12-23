@@ -5,7 +5,20 @@ import com.businessstore.pos.db.Schema
 import java.sql.Connection
 import java.sql.SQLException
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.test.assertFailsWith
+
+/** Runs all of them at the same moment and gives back what each returned or threw. */
+fun together(vararg work: () -> Any?): List<Any?> {
+    val pool = Executors.newFixedThreadPool(work.size)
+    try {
+        return pool.invokeAll(work.map { Callable { runCatching(it).getOrElse { failure -> failure as SQLException } } })
+            .map { it.get() }
+    } finally {
+        pool.shutdownNow()
+    }
+}
 
 /**
  * A database with every migration applied, for testing what the office can do.

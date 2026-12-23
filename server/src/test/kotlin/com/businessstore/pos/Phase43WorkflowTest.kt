@@ -323,11 +323,12 @@ class Phase43WorkflowTest {
         insertSale(cashierId, customerId, total = 3000)
         insertSale(cashierId, customerId, total = 5000)
         insertDeduction(customerId, amount = 1000, month = "2026-10", status = "pending")
-        insertDeduction(customerId, amount = 500, month = "2026-10", status = "cancelled")
-        insertDeduction(customerId, amount = 250, month = "2026-11", status = "processed")
+        insertDeduction(customerId, amount = 500, month = "2026-10", status = "paid", received = 400)
+        insertDeduction(customerId, amount = 250, month = "2026-11", status = "paid", received = 250)
 
+        // Only what came in counts as deducted (0012), not what is still waiting.
         assertEquals(
-            listOf("2", "8000", "1250", "EMP-0101"),
+            listOf("2", "8000", "650", "EMP-0101"),
             rowStrings(
                 """
                 SELECT total_purchases, total_spent, total_payroll_deductions, staff_number
@@ -795,18 +796,19 @@ class Phase43WorkflowTest {
         return saleId
     }
 
-    private fun insertDeduction(customerId: String, amount: Long, month: String, status: String) {
+    private fun insertDeduction(customerId: String, amount: Long, month: String, status: String, received: Long = 0) {
         db.transaction { conn ->
             conn.prepareStatement(
                 """
-                INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status)
-                VALUES (?::uuid, NULL, ?, ?, ?)
+                INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status, received_amount)
+                VALUES (?::uuid, NULL, ?, ?, ?, ?)
                 """.trimIndent(),
             ).use { st ->
                 st.setString(1, customerId)
                 st.setLong(2, amount)
                 st.setString(3, month)
                 st.setString(4, status)
+                st.setLong(5, received)
                 st.executeUpdate()
             }
         }

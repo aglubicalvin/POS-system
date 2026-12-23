@@ -6,8 +6,6 @@ import java.math.BigInteger
 import java.sql.SQLException
 import java.util.Random
 import java.util.UUID
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
@@ -578,17 +576,6 @@ class HirePurchaseRulesTest {
     private fun assertNothingSold() {
         for (table in listOf("hire_purchase_contracts", "hire_purchase_payments", "sales", "sale_items", "payments", "stock_movements")) {
             assertEquals("0", office.value("SELECT count(*) FROM $table"), table)
-        }
-    }
-
-    /** Runs both at the same moment and gives back what each returned or threw. */
-    private fun together(vararg work: () -> Any?): List<Any?> {
-        val pool = Executors.newFixedThreadPool(work.size)
-        try {
-            return pool.invokeAll(work.map { Callable { runCatching(it).getOrElse { failure -> failure as SQLException } } })
-                .map { it.get() }
-        } finally {
-            pool.shutdownNow()
         }
     }
 
