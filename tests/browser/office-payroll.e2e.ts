@@ -60,7 +60,7 @@ for (const [width, height] of [[1280, 800], [360, 800]] as const) {
     await expect(page.getByRole('region', { name: 'Needs a decision' }).locator('tbody tr')).toHaveCount(2);
     expect(await page.evaluate(() => (globalThis as any).document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
-    await page.locator('input[type=month]').fill('2026-11');
+    await page.getByLabel('Month', { exact: true }).fill('2026-11');
     await expect(page.getByRole('link', { name: 'Last Month' })).toBeVisible();
     expect(page.url()).toContain('#payroll/2026-11');
   });
@@ -94,12 +94,53 @@ test.describe('importing a report', () => {
     ? { already: 0, matched: 1, matched_amount: 32_500, review: 1, report_id: 'new' }
     : { already: 2, matched: 0, matched_amount: 0, review: 0, report_id: null });
 
+  test('asks first of which month the report is', async ({ page, till, office }) => {
+    december(office);
+    await open(page, till, office, 'admin', '#payroll');
+    // On the first days of a month everybody has last month's report in hand.
+    await expect(page.getByRole('heading', { name: 'Import the employer\'s report', exact: true })).toBeVisible();
+    await expect(page.locator('input[type=file]')).toHaveCount(0);
+    await page.getByLabel('Month of the report').fill('2026-11');
+    await expect(page.getByRole('heading', { name: 'Import the employer\'s report of Nov 2026' })).toBeVisible();
+    await expect(page.locator('input[type=file]')).toBeVisible();
+    expect(page.url()).toContain('#payroll/2026-11');
+  });
+
+  test('shows and imports the file that was chosen last', async ({ page, till, office }) => {
+    december(office);
+    office.functions.admin_preview_payroll_report = check;
+    office.functions.admin_import_payroll_report = importOnce(office);
+    await open(page, till, office, 'admin', '#payroll/2026-12');
+    await page.evaluate(() => {
+      // The first file takes longer to read than the second.
+      const { File, setTimeout } = globalThis as any;
+      const read = File.prototype.arrayBuffer;
+      let wait = 500;
+      File.prototype.arrayBuffer = async function arrayBuffer() {
+        const mine = wait;
+        wait = 0;
+        await new Promise((done) => setTimeout(done, mine));
+        (globalThis as any).filesRead = ((globalThis as any).filesRead ?? 0) + 1;
+        return read.call(this);
+      };
+    });
+    await page.locator('input[type=file]').setInputFiles(file('Staff No,Amount\nS-8,900.00\n', 'wrong.csv'));
+    await page.locator('input[type=file]').setInputFiles(file('Staff No,Amount\nS-4,325.00\n', 'right.csv'));
+    await expect.poll(() => page.evaluate(() => (globalThis as any).filesRead)).toBe(2);
+    await expect(page.getByText('Matches: 1 line, GHS 325.00. Needs a decision: 0 lines.')).toBeVisible();
+    await page.getByRole('button', { name: 'Import this report' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Import it' }).click();
+    await expect.poll(() => office.callsOf('admin_import_payroll_report')).toEqual([
+      expect.objectContaining({ p_file_name: 'right.csv', p_lines: [{ staff_number: 'S-4', full_name: '', amount: 32_500 }] }),
+    ]);
+  });
+
   test('shows every line and every row it leaves out, and imports it once', async ({ page, till, office }) => {
     december(office);
     office.functions.admin_preview_payroll_report = check;
     office.functions.admin_import_payroll_report = importOnce(office);
     office.loseAnswerOf.push('admin_import_payroll_report');
-    await open(page, till, office, 'admin', '#payroll');
+    await open(page, till, office, 'admin', '#payroll/2026-12');
     await page.locator('input[type=file]').setInputFiles(file('GHANA WATER,,\nStaff No,Name,Amount\nS-4,Yaa,325.00\nS-8,Adu,"1,040.00"\n,TOTAL,"1,365.00"\n'));
     await expect(page.getByText('Matches: 1 line, GHS 325.00. Needs a decision: 1 line.')).toBeVisible();
     const rows = page.getByRole('region', { name: 'What the report says' }).locator('tbody tr');
@@ -128,7 +169,7 @@ test.describe('importing a report', () => {
     december(office);
     office.functions.admin_preview_payroll_report = check;
     office.functions.admin_import_payroll_report = importOnce(office);
-    await open(page, till, office, 'admin', '#payroll');
+    await open(page, till, office, 'admin', '#payroll/2026-12');
     const send = page.getByRole('button', { name: 'Import this report' });
     await send.click();
     await expect(page.getByText('Choose the file first.')).toBeVisible();
@@ -194,7 +235,7 @@ test('money is recorded only for ticked lines, once it was seen in the bank', as
   await page.getByLabel('Bank\'s transaction number').fill('bt-1');
   await page.getByLabel('Whole transfer in GHS').focus();
   await expect(page.getByLabel('Whole transfer in GHS')).toHaveValue('1000.00');
-  await expect(page.getByText('Payroll lists used GHS 325.00 of this transfer before. GHS 350.00 of the transfer stays for another list.')).toBeVisible();
+  await expect(page.getByText('Payroll lists used GHS 325.00 of this transfer before. GHS 350.00 of the transfer is on no payroll list yet.')).toBeVisible();
 
   const record = page.getByRole('button', { name: 'Record this money' });
   await record.click();
