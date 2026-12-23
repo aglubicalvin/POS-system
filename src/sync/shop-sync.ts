@@ -1,5 +1,5 @@
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
-import { forgetEntry, isCustomerRecord, removeEntry } from '../domain/customer-details.ts';
+import { forgetSentEntries, isCustomerRecord, removeEntry } from '../domain/customer-details.ts';
 import { queueChangedRows, STAFF_FIELDS } from '../domain/outbox-rows.ts';
 import { markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
 import type { Sealer } from '../domain/sealed-payload.ts';
@@ -280,6 +280,7 @@ export class ShopSync {
     transaction(this.#db, () => {
       for (const change of answer.stock) applyOfficeStock(this.#db, change);
       followOfficePrices(this.#db, this.#copy?.data.prices ?? [], this.#deviceId);
+      forgetSentEntries(this.#db);
       this.#keep('first_pull_at', first ?? answer.at);
       this.#keep('last_pull_at', answer.at);
     });
@@ -324,7 +325,6 @@ function settle(db: Db, batch: OutboxRow[], results: RecordAnswer[]): { saved: n
       const answer = answers.get(id);
       if (answer?.status === 'applied' || answer?.status === 'duplicate') {
         markAcked(db, id);
-        forgetEntry(db, id);
         saved += 1;
       } else if (answer?.status === 'waiting') {
         run(db, 'UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE event_id = ?', answer.reason ?? 'waiting for another record', id);

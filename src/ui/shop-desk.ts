@@ -3,11 +3,11 @@ import { assertApproval, createApproval } from '../domain/approvals.ts';
 import { appendAudit } from '../domain/audit.ts';
 import {
   ChangedRequestError,
+  entriesNotInCopy,
   masked,
   queueCustomerEntry,
   readCustomerEntry,
   savedBefore,
-  waitingEntries,
   type CustomerEntry,
 } from '../domain/customer-details.ts';
 import { assertCan, can, PermissionError, type Capability, type Role } from '../domain/permissions.ts';
@@ -156,16 +156,16 @@ export class ShopDesk {
         })),
       });
     }
-    for (const { type, values: v } of waitingEntries(this.#db, sealer)) {
+    for (const { type, values: v, sent } of entriesNotInCopy(this.#db, sealer)) {
       if (type === 'customer.added') {
         list.set(v.customerId, {
           customerId: v.customerId, fullName: v.fullName, staffNumber: v.staffNumber, company: v.company, phone: v.phone && masked.phone(v.phone),
-          isActive: true, waiting: true, ghanaCard: null, hasDistrictStation: false, witnesses: [],
+          isActive: true, waiting: false, ghanaCard: null, hasDistrictStation: false, witnesses: [],
         });
       }
       const customer = list.get(v.customerId);
       if (!customer) continue;
-      customer.waiting = true;
+      customer.waiting ||= !sent;
       if (v.ghanaCard && type === 'customer.private_saved') customer.ghanaCard = masked.card(v.ghanaCard);
       if (v.districtStation) customer.hasDistrictStation = true;
       if (type === 'hp.witness_saved') {

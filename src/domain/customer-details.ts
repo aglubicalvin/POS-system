@@ -202,17 +202,23 @@ export function isCustomerRecord(row: Pick<OutboxRow, 'aggregate_type'>): boolea
   return row.aggregate_type === CUSTOMER;
 }
 
-/** Everything typed in that the office doesn't have yet, opened, oldest first. */
-export function waitingEntries(db: Db, sealer: Sealer): Array<{ type: EventType; values: Record<string, any> }> {
-  return all<OutboxRow>(db, "SELECT * FROM outbox WHERE aggregate_type = ? AND status <> 'acked' ORDER BY rowid", CUSTOMER).flatMap((row) => {
+/** What was typed in and is still kept here. By its key, so that the whole outbox isn't read for it. */
+const KEPT = `idempotency_key > '${CUSTOMER}:' AND idempotency_key < '${CUSTOMER}:~' AND payload <> '{}'`;
+
+/**
+ * Everything typed in that the copy from the office doesn't show yet, opened, oldest first.
+ * `sent`: the office has it already, and the next copy will show it.
+ */
+export function entriesNotInCopy(db: Db, sealer: Sealer): Array<{ type: EventType; values: Record<string, any>; sent: boolean }> {
+  return all<OutboxRow>(db, `SELECT * FROM outbox WHERE ${KEPT} ORDER BY rowid`).flatMap((row) => {
     const values = sealer.open(JSON.parse(row.payload));
-    return values ? [{ type: row.event_type, values }] : [];
+    return values ? [{ type: row.event_type, values, sent: row.status === 'acked' }] : [];
   });
 }
 
-/** Once the office has it, nothing of it stays here. */
-export function forgetEntry(db: Db, eventId: string): void {
-  run(db, "UPDATE outbox SET payload = '{}' WHERE event_id = ? AND aggregate_type = ?", eventId, CUSTOMER);
+/** The copy that just came shows everything that was sent before it, so nothing of that stays here. */
+export function forgetSentEntries(db: Db): void {
+  run(db, `UPDATE outbox SET payload = '{}' WHERE ${KEPT} AND status = 'acked'`);
 }
 
 /**
