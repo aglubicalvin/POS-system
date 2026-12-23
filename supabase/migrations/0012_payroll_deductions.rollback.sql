@@ -40,6 +40,9 @@ from public.customers c
 left join sales_by_customer s on s.customer_id = c.customer_id
 left join deductions_by_customer d on d.customer_id = c.customer_id;
 
+drop trigger payroll_check_transfer on public.payments;
+drop function public.payroll_check_transfer();
+drop function public.payroll_transfer_recorded(text);
 drop trigger payroll_schedule_instalment on public.hire_purchase_payments;
 drop function public.payroll_schedule_instalment();
 drop function public.admin_preview_payroll_report(text, jsonb);
@@ -53,7 +56,29 @@ drop function public.payroll_refresh_deduction(uuid);
 drop function public.payroll_lock();
 drop function public.staff_key(text);
 
--- As 0011 made it.
+-- As 0011 made them.
+create or replace function public.hp_check_reference(p_method text, p_reference text) returns text
+language plpgsql set search_path = '' as $$
+declare
+  v_reference text := nullif(trim(p_reference), '');
+begin
+  if p_method is null or p_method not in ('cash', 'mobile_money', 'card', 'bank_transfer') then
+    raise exception 'choose how the money came in';
+  end if;
+  if v_reference is null then
+    if p_method <> 'cash' then raise exception 'enter the transaction number'; end if;
+    return null;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('payment_reference:' || p_method || ':' || upper(v_reference), 0));
+  if exists (
+    select 1 from public.payments p
+     where p.method = p_method and upper(trim(p.provider_ref)) = upper(v_reference) and p.status <> 'failed'
+  ) then
+    raise exception 'transaction number % is already on another payment', v_reference;
+  end if;
+  return v_reference;
+end;
+$$;
 drop function public.hp_receive(uuid, uuid, bigint, text, text, date, uuid);
 -- Writes down money that came in and pays instalments with it: the oldest first,
 -- stopping part-way through one if need be. The caller has checked who is asking,

@@ -141,7 +141,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_preview_payroll_report` | `(text, jsonb) → jsonb` | What each line of the employer's report would be; saves nothing |
 | `admin_import_payroll_report` | `(uuid, text, text, jsonb) → jsonb` | Save a month's report: exact lines match, the rest go to the review list. Moves no money |
 | `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; needs a reason |
-| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received; refused if they don't add up to the given sum |
+| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left |
 | `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
 | `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |

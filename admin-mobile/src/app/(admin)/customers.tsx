@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatPeso } from '@/lib/summary';
-import { listCustomers, listPayroll, listPurchases, saveCustomer, type Customer, type PaymentChannel, type PayrollDeduction, type Purchase } from '@/lib/phase43';
+import { listCustomers, listPayroll, listPurchases, payrollLine, saveCustomer, type Customer, type PaymentChannel, type PayrollMonth, type Purchase } from '@/lib/phase43';
 
 type Tab = 'customers' | 'payroll' | 'history';
 const channels: PaymentChannel[] = ['cash', 'ghana_card', 'payroll_deduction', 'momo'];
@@ -12,7 +12,7 @@ export default function CustomersScreen() {
   const [search, setSearch] = useState('');
   const [month, setMonth] = useState(monthNow());
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [deductions, setDeductions] = useState<PayrollDeduction[]>([]);
+  const [deductions, setDeductions] = useState<PayrollMonth[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [selected, setSelected] = useState<Customer | null>(null);
   const [name, setName] = useState('');
@@ -48,7 +48,7 @@ export default function CustomersScreen() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Customer save failed'); }
     finally { setBusy(false); }
   }
-  const planned = deductions.filter((d) => d.status !== 'cancelled').reduce((sum, d) => sum + Number(d.amount), 0);
+  const due = deductions.reduce((sum, d) => sum + Number(d.due), 0);
   const received = deductions.reduce((sum, d) => sum + Number(d.received_amount), 0);
 
   return <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -81,8 +81,8 @@ export default function CustomersScreen() {
         <TextInput style={styles.input} value={month} onChangeText={setMonth} placeholder="YYYY-MM" maxLength={7} />
         <Text style={styles.muted}>The employer's report is imported and checked in the office pages. Here you can look a month up.</Text>
       </View>
-      <Text style={styles.muted}>Received {formatPeso(received)} of {formatPeso(planned)}</Text>
-      {deductions.map((row) => <View key={row.deduction_id} style={styles.card}><Text style={styles.section}>{row.customers?.full_name ?? row.customer_id} · {formatPeso(Number(row.amount))}</Text><Text style={styles.muted}>Staff #: {row.customers?.staff_number ?? '—'} · {row.deduction_month} · {row.status} · received {formatPeso(Number(row.received_amount))}</Text></View>)}
+      <Text style={styles.muted}>{formatPeso(received)} received through payroll · {formatPeso(due)} still due</Text>
+      {deductions.map((row) => <View key={row.deduction_id} style={styles.card}><Text style={styles.section}>{row.full_name} · {formatPeso(Number(row.amount))}</Text><Text style={styles.muted}>{payrollLine(row)}</Text></View>)}
       {!deductions.length ? <Text style={styles.muted}>No deductions recorded for {month}.</Text> : null}
     </> : null}
 

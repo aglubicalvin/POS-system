@@ -11,7 +11,7 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 `0010` adds one policy (21) and turns on row level security for the 14 tables that
 had none, so all 30 have it (checked by `CleanReplayMigrationTest`; not yet
 measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
-`0012` adds 3 tables, 1 view, 10 policies, 12 functions and 1 trigger.
+`0012` adds 3 tables, 1 view, 10 policies, 14 functions and 2 triggers.
 
 ## 1. Table structures
 
@@ -51,7 +51,7 @@ measured on a project). `0011` adds 3 tables, 3 policies and 19 functions;
 | `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came in, status |
 | `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |
 | `payroll_report_lines` | `line_id` | Staff number, name and amount as reported; matched, for review, set aside or paid |
-| `payroll_receipts` | `request_id` | Money from the employer: day, bank number, total, who recorded it |
+| `payroll_receipts` | `request_id` | Money from the employer: day, bank number, what the transfer brought in, what these lines are of it, who recorded it |
 | `hire_purchase_contracts` | `contract_id` | Product and its name when sold, rate, tax, interest, total, deposit, duration, balance, status |
 | `hire_purchase_payments` | `hp_payment_id` | Installment schedule: due, paid and waived amounts of each |
 | `hire_purchase_receipts` | `payment_id` → `payments` | Money received on a contract: which day, who recorded it, request ID, the payroll line it came from |

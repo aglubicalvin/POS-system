@@ -9,10 +9,13 @@
 --   - importing a report moves no money. A line matches when its staff number is one
 --     customer's and its amount is exactly what is still due that month. Every other
 --     line goes to the review list with the reason. Nothing is adjusted by itself;
---   - importing the same report again changes nothing. New or changed lines in a later
---     report of the same month go to the review list;
+--   - importing the same report again changes nothing. What a later report of the same
+--     month says differently about a person goes to the review list. Counting it replaces
+--     what counted for that customer's month before, and is refused once that is paid;
 --   - money counts as received only when an admin marks matched lines as paid, with the
 --     day it came in and the bank's transaction number;
+--   - one bank transfer can be recorded in parts, from several reports and by hand, but
+--     never for more than it brought in;
 --   - what came in is what is recorded. It pays that month's instalments first, then
 --     older ones, then the next ones. What is missing stays on the month it was due.
 --
@@ -20,7 +23,7 @@
 -- and mark as paid. The phone app's own payroll form is closed: it changed rows
 -- directly, with nothing in the activity log.
 --
--- Older contracts get monthly rows too, for what their instalments still owe: 0011
+-- Older contracts get monthly rows too, for their instalments that are still open: 0011
 -- closed the single row they had. Rows added by hand stay as they are.
 --
 -- Apply order: after 0011. Rollback: 0012_payroll_deductions.rollback.sql.
@@ -98,15 +101,18 @@ create table public.payroll_reports (
 );
 create index payroll_reports_month_idx on public.payroll_reports (deduction_month);
 
--- One row each time money from the employer is marked as received.
+-- One row each time money from the employer is marked as received. total is what those
+-- lines are, transfer_total what the whole bank transfer brought in.
 create table public.payroll_receipts (
-  request_id  uuid primary key,
-  received_on date not null,
-  reference   text not null,
-  total       bigint not null check (total > 0),
-  recorded_by uuid not null references public.profiles (id),
-  recorded_at timestamptz not null default now()
+  request_id     uuid primary key,
+  received_on    date not null,
+  reference      text not null,
+  total          bigint not null check (total > 0),
+  transfer_total bigint not null check (transfer_total >= total),
+  recorded_by    uuid not null references public.profiles (id),
+  recorded_at    timestamptz not null default clock_timestamp()
 );
+create index payroll_receipts_reference_idx on public.payroll_receipts (upper(reference));
 
 create table public.payroll_report_lines (
   line_id      uuid primary key default gen_random_uuid(),
@@ -114,8 +120,6 @@ create table public.payroll_report_lines (
   staff_number text not null,
   full_name    text,
   amount       bigint not null check (amount >= 0),
-  -- 2 for the second line of the same staff number, the smallest amount first.
-  occurrence   integer not null check (occurrence > 0),
   customer_id  uuid references public.customers (customer_id),
   deduction_id uuid references public.payroll_deductions (deduction_id),
   state        text not null check (state in ('review', 'matched', 'paid', 'set_aside')),
@@ -154,10 +158,11 @@ language sql volatile set search_path = '' as $$
 $$;
 
 -- What each line of a report is, before anything is saved. The preview and the
--- import both ask here, so they can't differ.
+-- import both ask here, so they can't differ. A person's lines are compared as a whole
+-- with the newest report of the month that has them.
 create function public.payroll_check_lines(p_month text, p_lines jsonb)
 returns table (
-  staff_number text, full_name text, amount bigint, occurrence integer, already boolean,
+  staff_number text, full_name text, amount bigint, already boolean,
   customer_id uuid, deduction_id uuid, due bigint, state text, reason text
 )
 language plpgsql stable set search_path = '' as $$
@@ -179,26 +184,29 @@ begin
     select l.n, public.staff_key(l.v->>'staff_number') as key, trim(l.v->>'staff_number') as staff_number,
            nullif(trim(l.v->>'full_name'), '') as full_name, (l.v->>'amount')::bigint as amount
       from jsonb_array_elements(p_lines) with ordinality l(v, n)
-  ), numbered as (
-    select g.*, (row_number() over (partition by g.key order by g.amount, g.n))::integer as occurrence,
-           count(*) over (partition by g.key) as times
+  ), grouped as (
+    select g.*, array_agg(g.amount) over (partition by g.key order by g.amount
+                  rows between unbounded preceding and unbounded following) as amounts
       from given g
   ), earlier as (
-    select distinct on (public.staff_key(x.staff_number), x.occurrence)
-           public.staff_key(x.staff_number) as key, x.occurrence, x.amount
-      from public.payroll_report_lines x join public.payroll_reports r using (report_id)
-     where r.deduction_month = p_month and r.discarded_at is null
-     order by 1, 2, r.imported_at desc
+    select distinct on (e.key) e.key, e.amounts
+      from (
+        select public.staff_key(x.staff_number) as key, r.imported_at, array_agg(x.amount order by x.amount) as amounts
+          from public.payroll_report_lines x join public.payroll_reports r using (report_id)
+         where r.deduction_month = p_month and r.discarded_at is null
+         group by 1, r.report_id
+      ) e
+     order by e.key, e.imported_at desc
   ), people as (
     select public.staff_key(c.staff_number) as key, count(*) as found, min(c.customer_id::text)::uuid as customer_id
       from public.customers c where c.staff_number is not null group by 1
   )
-  select n.staff_number, n.full_name, n.amount, n.occurrence, e.amount is not distinct from n.amount,
+  select g.staff_number, g.full_name, g.amount, e.amounts is not distinct from g.amounts,
          case when p.found = 1 then p.customer_id end, d.deduction_id, o.due,
          case when why.reason is null then 'matched' else 'review' end, why.reason
-    from numbered n
-    left join earlier e on e.key = n.key and e.occurrence = n.occurrence
-    left join people p on p.key = n.key
+    from grouped g
+    left join earlier e on e.key = g.key
+    left join people p on p.key = g.key
     left join public.payroll_deductions d
       on p.found = 1 and d.customer_id = p.customer_id and d.deduction_month = p_month and d.from_schedule
    cross join lateral (
@@ -206,18 +214,26 @@ begin
        from public.hire_purchase_payments i where i.deduction_id = d.deduction_id
    ) o
    cross join lateral (
+     -- What other reports brought for this customer's month, under whatever staff number.
+     select sum(x.amount) as counted, sum(x.amount) filter (where x.state = 'paid') as received
+       from public.payroll_report_lines x where x.deduction_id = d.deduction_id and x.state in ('matched', 'paid')
+   ) c
+   cross join lateral (
      select case
        when p.found is null then 'no customer has this staff number'
        when p.found > 1 then 'more than one customer has this staff number'
-       when n.times > 1 then 'this staff number is in the report ' || n.times || ' times'
-       when e.amount is not null then 'an earlier report of this month said ' || public.ghs_text(e.amount)
+       when c.received is not null then public.ghs_text(c.received::bigint) || ' was already received for this customer this month'
+       when e.amounts is not null then 'an earlier report of this month said '
+         || (select string_agg(public.ghs_text(a), ' and ' order by a) from unnest(e.amounts) a)
+       when c.counted is not null then public.ghs_text(c.counted::bigint) || ' already counts for this customer this month'
+       when cardinality(g.amounts) > 1 then 'this staff number is in the report ' || cardinality(g.amounts) || ' times'
        when exists (select 1 from earlier) then 'new in a later report of this month'
-       when n.amount = 0 then 'nothing was deducted'
+       when g.amount = 0 then 'nothing was deducted'
        when o.due = 0 then 'nothing is due from this customer this month'
-       when o.due <> n.amount then public.ghs_text(o.due) || ' is due this month'
+       when o.due <> g.amount then public.ghs_text(o.due) || ' is due this month'
      end as reason
    ) why
-   order by n.n;
+   order by g.n;
 end;
 $$;
 
@@ -236,6 +252,59 @@ language sql set search_path = '' as $$
     ) x
    where d.deduction_id = p_deduction_id;
 $$;
+
+-- How much of a bank transfer is recorded so far, from reports and by hand.
+create function public.payroll_transfer_recorded(p_reference text) returns bigint
+language sql stable set search_path = '' as $$
+  select coalesce(sum(p.amount), 0)::bigint from public.payments p
+   where p.method in ('payroll_deduction', 'bank_transfer') and p.status <> 'failed'
+     and upper(trim(p.provider_ref)) = upper(trim(p_reference));
+$$;
+
+-- As 0011 made it, except that a transfer from the employer can be on more than one
+-- payment. The trigger below adds those up.
+create or replace function public.hp_check_reference(p_method text, p_reference text) returns text
+language plpgsql set search_path = '' as $$
+declare
+  v_reference text := nullif(trim(p_reference), '');
+begin
+  if p_method is null or p_method not in ('cash', 'mobile_money', 'card', 'bank_transfer') then
+    raise exception 'choose how the money came in';
+  end if;
+  if v_reference is null then
+    if p_method <> 'cash' then raise exception 'enter the transaction number'; end if;
+    return null;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('payment_reference:' || p_method || ':' || upper(v_reference), 0));
+  if exists (
+    select 1 from public.payments p
+     where p.method = p_method and upper(trim(p.provider_ref)) = upper(v_reference) and p.status <> 'failed'
+  ) and not (p_method = 'bank_transfer' and exists (
+    select 1 from public.payroll_receipts r where upper(r.reference) = upper(v_reference)
+  )) then
+    raise exception 'transaction number % is already on another payment', v_reference;
+  end if;
+  return v_reference;
+end;
+$$;
+
+-- Money recorded by hand or as a deposit, from a transfer that paid a payroll report too.
+create function public.payroll_check_transfer() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_left bigint;
+begin
+  select r.transfer_total - public.payroll_transfer_recorded(r.reference) into v_left
+    from public.payroll_receipts r where upper(r.reference) = upper(trim(new.provider_ref))
+   order by r.recorded_at desc limit 1;
+  if v_left < 0 then
+    raise exception 'only % of this transfer is not recorded yet', public.ghs_text(v_left + new.amount);
+  end if;
+  return null;
+end;
+$$;
+create trigger payroll_check_transfer after insert on public.payments
+  for each row when (new.method = 'bank_transfer') execute function public.payroll_check_transfer();
 
 -- What 0011 made, plus the month a payroll payment is for: its instalments are paid
 -- before older ones.
@@ -336,9 +405,9 @@ begin
     returning report_id
   ), saved as (
     insert into public.payroll_report_lines (
-      report_id, staff_number, full_name, amount, occurrence, customer_id, deduction_id, state, reason
+      report_id, staff_number, full_name, amount, customer_id, deduction_id, state, reason
     )
-    select r.report_id, c.staff_number, c.full_name, c.amount, c.occurrence, c.customer_id, c.deduction_id, c.state, c.reason
+    select r.report_id, c.staff_number, c.full_name, c.amount, c.customer_id, c.deduction_id, c.state, c.reason
       from checked c cross join report r where not c.already
   )
   select (select r.report_id from report r), jsonb_build_object(
@@ -373,7 +442,9 @@ declare
   v_customer_id  uuid;
   v_deduction_id uuid;
   v_owed         bigint;
-  v_earlier      record;
+  v_received     bigint;
+  v_replaced     uuid[];
+  v_months       uuid[];
 begin
   if not public.is_admin() then raise exception 'only an admin may decide about a payroll line' using errcode = '42501'; end if;
   perform public.payroll_lock();
@@ -395,26 +466,24 @@ begin
     if v_line.amount > v_owed then
       raise exception 'this customer owes only % in all: set this line aside, and record what is owed by hand', public.ghs_text(v_owed);
     end if;
-    -- The same line in another report of this month must not count as well.
-    for v_earlier in
-      select l.line_id, l.state, l.amount, l.deduction_id
-        from public.payroll_report_lines l join public.payroll_reports r using (report_id)
-       where r.deduction_month = v_report.deduction_month and r.discarded_at is null and l.report_id <> v_line.report_id
-         and public.staff_key(l.staff_number) = public.staff_key(v_line.staff_number)
-         and l.occurrence = v_line.occurrence and l.state in ('matched', 'paid')
-    loop
-      if v_earlier.state = 'paid' then
-        raise exception '% was already received for this line: set it aside, and record a difference by hand', public.ghs_text(v_earlier.amount);
-      end if;
-      update public.payroll_report_lines l
-         set state = 'set_aside', note = 'Replaced by another report of this month', decided_by = auth.uid(), decided_at = now()
-       where l.line_id = v_earlier.line_id;
-      perform public.payroll_refresh_deduction(v_earlier.deduction_id);
-    end loop;
     insert into public.payroll_deductions as d (customer_id, deduction_month, amount, status, from_schedule)
     values (v_customer_id, v_report.deduction_month, 0, 'pending', true)
     on conflict (customer_id, deduction_month) where from_schedule do update set updated_at = now()
     returning d.deduction_id into v_deduction_id;
+    -- What another report counts for this customer's month, or under this staff number, is
+    -- the same money: it must not count as well.
+    select sum(l.amount) filter (where l.state = 'paid'), array_agg(l.line_id), array_agg(l.deduction_id)
+      into v_received, v_replaced, v_months
+      from public.payroll_report_lines l join public.payroll_reports r using (report_id)
+     where r.deduction_month = v_report.deduction_month and l.report_id <> v_line.report_id and l.state in ('matched', 'paid')
+       and (l.deduction_id = v_deduction_id or public.staff_key(l.staff_number) = public.staff_key(v_line.staff_number));
+    if v_received is not null then
+      raise exception '% was already received from another report of this month: set this line aside, and record a difference by hand',
+        public.ghs_text(v_received);
+    end if;
+    update public.payroll_report_lines l
+       set state = 'set_aside', note = 'Replaced by another report of this month', decided_by = auth.uid(), decided_at = now()
+     where l.line_id = any (v_replaced);
   end if;
 
   update public.payroll_report_lines l
@@ -423,11 +492,13 @@ begin
          deduction_id = case when p_count_it then v_deduction_id else l.deduction_id end,
          note = v_note, decided_by = auth.uid(), decided_at = now()
    where l.line_id = p_line_id;
-  perform public.payroll_refresh_deduction(d) from unnest(array[v_line.deduction_id, v_deduction_id]) d where d is not null;
+  perform public.payroll_refresh_deduction(m.deduction_id)
+     from (select distinct unnest(v_months || array[v_line.deduction_id, v_deduction_id]) as deduction_id) m
+    where m.deduction_id is not null;
   perform public.office_audit(case when p_count_it then 'payroll.line_counted' else 'payroll.line_set_aside' end,
     'payroll_report_line', p_line_id::text, jsonb_build_object(
       'month', v_report.deduction_month, 'staff_number', v_line.staff_number, 'amount', v_line.amount,
-      'customer_id', v_customer_id, 'reason', v_line.reason, 'note', v_note));
+      'customer_id', v_customer_id, 'reason', v_line.reason, 'note', v_note, 'replaces', v_replaced));
 end;
 $$;
 
@@ -458,9 +529,10 @@ begin
 end;
 $$;
 
--- The employer's money is in the bank. p_expected_total is the sum the admin saw.
+-- The employer's money is in the bank. p_transfer_total is the whole transfer, as the bank
+-- shows it. The next list may need what is left of it, so the answer says how much that is.
 create function public.admin_mark_payroll_paid(
-  p_request_id uuid, p_line_ids uuid[], p_received_on date, p_reference text, p_expected_total bigint
+  p_request_id uuid, p_line_ids uuid[], p_received_on date, p_reference text, p_transfer_total bigint
 ) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -468,6 +540,7 @@ declare
   v_receipt    public.payroll_receipts%rowtype;
   v_lines      bigint;
   v_total      bigint;
+  v_recorded   bigint;
   v_month      text;
   v_owed       bigint;
   v_payment_id text;
@@ -480,37 +553,42 @@ begin
 
   select * into v_receipt from public.payroll_receipts r where r.request_id = p_request_id;
   if found then
-    if (v_receipt.received_on, v_receipt.reference, v_receipt.total) is distinct from (p_received_on, v_reference, p_expected_total)
+    if (v_receipt.received_on, v_receipt.reference, v_receipt.transfer_total) is distinct from (p_received_on, v_reference, p_transfer_total)
        or exists (select 1 from public.payroll_report_lines x
                    where (x.line_id = any (p_line_ids)) is distinct from (x.receipt_id = p_request_id)
                      and (x.line_id = any (p_line_ids) or x.receipt_id = p_request_id)) then
       raise exception 'this request already recorded other money';
     end if;
-    return jsonb_build_object('lines', cardinality(p_line_ids), 'total', v_receipt.total);
+    return jsonb_build_object('lines', cardinality(p_line_ids), 'total', v_receipt.total,
+      'left', v_receipt.transfer_total - public.payroll_transfer_recorded(v_reference));
   end if;
 
   if v_reference is null then raise exception 'enter the bank''s transaction number'; end if;
+  if p_transfer_total is null then raise exception 'enter the whole amount of the bank transfer'; end if;
   select count(*), sum(x.amount), max(r.deduction_month) into v_lines, v_total, v_month
     from public.payroll_report_lines x join public.payroll_reports r using (report_id)
    where x.line_id = any (p_line_ids) and x.state = 'matched';
   if v_lines = 0 or v_lines <> cardinality(p_line_ids) then
     raise exception 'the list has changed: look at it again';
   end if;
-  if v_total is distinct from p_expected_total then
-    raise exception 'these lines add up to %, not %', public.ghs_text(v_total), public.ghs_text(p_expected_total);
-  end if;
   if p_received_on is null or p_received_on not between to_date(v_month, 'YYYY-MM') and public.shop_today() then
     raise exception 'the day it came in must be between the start of that month and today';
   end if;
-  insert into public.payroll_receipts (request_id, received_on, reference, total, recorded_by)
-  values (p_request_id, p_received_on, v_reference, v_total, auth.uid());
 
-  -- Contracts and months first, each in one order, so this never waits for someone who
-  -- is waiting for the activity log.
+  -- Contracts, then the transaction number, then the months: every function takes them in
+  -- this order, and the activity log last, so nobody waits for someone who waits for them.
   perform 1 from public.hire_purchase_contracts c
     where c.customer_id in (select d.customer_id from public.payroll_report_lines x
                               join public.payroll_deductions d using (deduction_id) where x.line_id = any (p_line_ids))
     order by c.contract_id for update;
+  perform pg_advisory_xact_lock(hashtextextended('payment_reference:bank_transfer:' || upper(v_reference), 0));
+  v_recorded := public.payroll_transfer_recorded(v_reference);
+  if v_recorded + v_total > p_transfer_total then
+    raise exception 'these lines add up to %, but the transfer brought in % and % of it is already recorded',
+      public.ghs_text(v_total), public.ghs_text(p_transfer_total), public.ghs_text(v_recorded);
+  end if;
+  insert into public.payroll_receipts (request_id, received_on, reference, total, transfer_total, recorded_by)
+  values (p_request_id, p_received_on, v_reference, v_total, p_transfer_total, auth.uid());
   perform 1 from public.payroll_deductions d
     where d.deduction_id in (select x.deduction_id from public.payroll_report_lines x where x.line_id = any (p_line_ids))
     order by d.deduction_month, d.customer_id for update;
@@ -521,7 +599,7 @@ begin
       join public.payroll_deductions d using (deduction_id)
       join public.customers c on c.customer_id = d.customer_id
      where x.line_id = any (p_line_ids)
-     order by x.staff_number, x.occurrence, x.line_id
+     order by x.staff_number, x.amount, x.line_id
   loop
     select coalesce(sum(c.remaining_balance), 0) into v_owed
       from public.hire_purchase_contracts c where c.customer_id = l.customer_id and c.status in ('active', 'defaulted');
@@ -559,8 +637,9 @@ begin
   end loop;
 
   perform public.office_audit('payroll.money_received', 'payroll_receipt', p_request_id::text, jsonb_build_object(
-    'lines', v_lines, 'total', v_total, 'received_on', p_received_on, 'reference', v_reference));
-  return jsonb_build_object('lines', v_lines, 'total', v_total);
+    'lines', v_lines, 'total', v_total, 'received_on', p_received_on, 'reference', v_reference,
+    'transfer_total', p_transfer_total));
+  return jsonb_build_object('lines', v_lines, 'total', v_total, 'left', p_transfer_total - v_recorded - v_total);
 end;
 $$;
 
@@ -675,6 +754,8 @@ revoke execute on function
   public.payroll_lock(),
   public.payroll_check_lines(text, jsonb),
   public.payroll_refresh_deduction(uuid),
+  public.payroll_transfer_recorded(text),
+  public.payroll_check_transfer(),
   public.hp_receive(uuid, uuid, bigint, text, text, date, uuid),
   public.admin_preview_payroll_report(text, jsonb),
   public.admin_import_payroll_report(uuid, text, text, jsonb),

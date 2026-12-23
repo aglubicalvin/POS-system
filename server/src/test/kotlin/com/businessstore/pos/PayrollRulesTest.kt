@@ -717,6 +717,13 @@ class PayrollRulesTest {
                  WHERE (d.customer_id, d.deduction_month) IS DISTINCT FROM (c.customer_id, to_char(i.due_date, 'YYYY-MM'))
                 """,
             "payroll payments the bank receipts don't know" to "SELECT ($payroll) - coalesce(sum(total), 0) FROM payroll_receipts",
+            "bank transfers that brought in more than the bank shows" to
+                """
+                SELECT count(*) FROM (SELECT DISTINCT ON (upper(reference)) * FROM payroll_receipts ORDER BY upper(reference), recorded_at DESC) r
+                 WHERE transfer_total < (
+                  SELECT sum(p.amount) FROM payments p
+                   WHERE p.method IN ('bank_transfer', 'payroll_deduction') AND upper(p.provider_ref) = upper(r.reference))
+                """,
             "payroll payments the months don't know" to "SELECT ($payroll) - coalesce(sum(received_amount), 0) FROM payroll_deductions",
             "payroll payments the customer list doesn't know" to
                 "SELECT ($payroll) - coalesce(sum(total_payroll_deductions), 0) FROM customer_purchase_summary",
