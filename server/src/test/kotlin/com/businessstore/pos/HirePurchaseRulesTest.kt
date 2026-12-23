@@ -157,8 +157,8 @@ class HirePurchaseRulesTest {
                 saved("sale_id", id),
             ),
         )
-        // No lump-sum deduction any more: the payroll migration makes one per month.
-        assertEquals("0", office.value("SELECT count(*) FROM payroll_deductions"))
+        // One payroll deduction per month (0012), together what is financed. None for the whole sum.
+        assertEquals(listOf("12", "850000"), office.row("SELECT count(*), sum(amount) FROM payroll_deductions"))
     }
 
     @Test
@@ -414,14 +414,14 @@ class HirePurchaseRulesTest {
             "SELECT public.admin_waive_hp_installment(gen_random_uuid(), '${instalment(id, 1)}', 'Because')",
             "SELECT public.hp_refresh_status()",
         )
-        val notAdmins = listOf(
-            office.person("Yaw", "cashier"), office.person("Mansa", "manager"), office.person("Left last year", "admin", active = false),
-        )
+        val manager = office.person("Mansa", "manager")
+        val notAdmins = listOf(office.person("Yaw", "cashier"), manager, office.person("Left last year", "admin", active = false))
         for (sql in calls) {
             for (person in notAdmins) assertEquals("42501", office.refused(person, "only an admin may", sql).sqlState)
             office.refused(null, "permission denied for function", sql, role = "anon")
         }
-        for (person in notAdmins) {
+        // A manager may look since 0012 (see PayrollRulesTest). The others see nothing.
+        for (person in notAdmins - manager) {
             assertEquals(emptyList(), office.rows(person, "SELECT contract_id FROM hire_purchase_overview"))
             for (table in listOf("hp_settings", "hire_purchase_receipts", "hire_purchase_allocations")) {
                 assertEquals(emptyList(), office.rows(person, "SELECT * FROM $table"), table)
