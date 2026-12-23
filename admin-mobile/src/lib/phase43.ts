@@ -13,7 +13,10 @@ export interface Customer {
   payment_method_preference: PaymentChannel;
   is_active: boolean;
 }
-/** One customer's month in `payroll_month_overview`: `due` is what its instalments still owe. */
+/**
+ * One customer's month in `payroll_month_overview`: `due` is what its instalments still owe,
+ * `received_amount` what came off the salary for it.
+ */
 export interface PayrollMonth {
   deduction_id: string;
   staff_number: string | null;
@@ -21,7 +24,7 @@ export interface PayrollMonth {
   amount: number;
   due: number;
   received_amount: number;
-  state: 'expected' | 'review' | 'matched' | 'part_received' | 'received' | 'nothing_due' | 'missing';
+  state: 'expected' | 'review' | 'matched' | 'part_paid' | 'paid' | 'nothing_due' | 'missing';
 }
 export interface Purchase {
   sale_id: string;
@@ -108,8 +111,8 @@ const PAYROLL_STATES: Record<PayrollMonth['state'], string> = {
   expected: 'no report yet',
   review: 'waiting for a decision',
   matched: 'in the report, money not recorded yet',
-  part_received: 'partly received',
-  received: 'received',
+  part_paid: 'part paid',
+  paid: 'paid',
   nothing_due: 'nothing due',
   missing: 'not in the report',
 };

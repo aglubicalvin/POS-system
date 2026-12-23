@@ -71,7 +71,7 @@ and correspond to `docs/roadmap.md`.
 | Feature | Objects |
 | --- | --- |
 | F6 | `profiles`, `is_admin()`, 0008 policy retarget |
-| F7 | `customers`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_month_overview`, `customer_purchase_summary` |
+| F7 | `customers`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections`, `payroll_month_overview`, `customer_purchase_summary` |
 | F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `hire_purchase_overview` |
 | F9 | reconcile RPC (0007) |
 | F10 | `faults`, `approval_queues`, `is_supervisor()`, `payments.blocked` (0009) |

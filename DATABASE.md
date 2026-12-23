@@ -40,7 +40,7 @@ measured on a project). `0011` adds 4 tables, 4 policies, 23 functions and a tri
 | `pending_events` | (`device_id`,`seq`) | Buffered gap events |
 | `rejected_events` | (`device_id`,`seq`) | Permanently invalid payloads |
 
-### Admin extensions (15)
+### Admin extensions (17)
 
 | Table | Key | Purpose |
 | --- | --- | --- |
@@ -48,10 +48,11 @@ measured on a project). `0011` adds 4 tables, 4 policies, 23 functions and a tri
 | `product_categories` | `product_id` | One category per product |
 | `product_price_audit` | `audit_id` | Old/new price, changed_by, reason |
 | `customers` | `customer_id` uuid | Staff number, company, phone, payment preference |
-| `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came in, status |
+| `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came off the salary for it, and whether that makes it part paid or paid |
 | `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |
 | `payroll_report_lines` | `line_id` | Staff number, name and amount as reported; matched, for review, set aside or paid |
 | `payroll_receipts` | `request_id` | Money from the employer: day, bank number, what the transfer brought in, what these lines are of it, who recorded it |
+| `payroll_transfer_corrections` | `request_id` | Each time the whole amount of a bank transfer was put right: from, to, why, by whom |
 | `hire_purchase_contracts` | `contract_id` | Product and its name when sold, rate, tax, interest, total, deposit, duration, balance, status |
 | `hire_purchase_payments` | `hp_payment_id` | Installment schedule: due, paid and waived amounts of each |
 | `hire_purchase_receipts` | `payment_id` → `payments` | Money received on a contract: which day, who recorded it, request ID, the payroll line it came from |
