@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { get, run, type Db } from '../src/db/db.ts';
+import { all, get, run, type Db } from '../src/db/db.ts';
 import { checkout } from '../src/domain/checkout.ts';
 import { confirmPayment, createPayment } from '../src/domain/payments.ts';
 import { updateProduct } from '../src/domain/products.ts';
+import { createUser } from '../src/domain/users.ts';
 import { ShopSync, type ShopSyncOptions } from '../src/sync/shop-sync.ts';
 import { FakeSupabase, SHOP_KEY } from './helpers/fake-supabase.ts';
 import { onHand, seedShopDb } from './helpers/shop.ts';
@@ -42,6 +43,7 @@ function sell(till: number, productId = shop.products.water.product_id, quantity
 
 const arrived = (eventType: string) => supabase.savedOf(eventType).map((event) => event.aggregateId);
 const inOneHour = () => new Date(Date.now() + 3_600_000).toISOString();
+const queued = () => get<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM outbox')!.n;
 
 describe('sending the shop\'s records', () => {
   it('without internet the tills go on selling, and everything arrives later, once', async () => {
@@ -137,13 +139,75 @@ describe('sending the shop\'s records', () => {
     expect(till.problems()).toMatchObject([{ what: expect.stringMatching(/^Sale /), refused: true, reason: expect.stringContaining('500') }]);
   });
 
-  it('when Supabase itself is in trouble, no record gets the blame', async () => {
-    sell(0);
-    supabase.fail = () => 500;
+  it('a record that failed only once gets through in the same round', async () => {
+    const [before, unlucky, after] = [sell(0), sell(0), sell(0)];
+    let failedAlone = false;
+    supabase.fail = (events) => {
+      if (failedAlone || !events.some((event) => event.aggregateId === unlucky)) return undefined;
+      failedAlone = events.length === 1;
+      return 500;
+    };
     const till = sync();
     await till.syncNow();
+    expect(new Set(arrived('sale.created'))).toEqual(new Set([before, unlucky, after]));
+    expect(till.status()).toMatchObject({ toSend: 0, refused: 0, problem: null });
+  });
+
+  it('many records in a row that always fail do not keep the others waiting for good', async () => {
+    const till = sync();
+    await till.syncNow();
+    await supabase.stop();
+    for (let i = 0; i < 7; i += 1) createUser(db, { fullName: `Helper ${i}`, role: 'cashier' });
+    await till.syncNow(); // queues them, and finds no internet
+    const sale = sell(0);
+    await supabase.start();
+    supabase.fail = (events) => (events.some((event) => event.eventType === 'user.upserted') ? 500 : undefined);
+    for (let round = 0; round < 2; round += 1) await till.syncNow();
+    expect(arrived('sale.created')).toEqual([sale]);
+    expect(till.status()).toMatchObject({ toSend: 7, refused: 7, problem: null });
+  });
+
+  it.each([['from the start', 0], ['halfway', 1]])('when Supabase itself is in trouble %s, no record gets the blame', async (_, before) => {
+    const sales = Array.from({ length: 40 }, () => sell(0));
+    let calls = 0;
+    supabase.fail = () => ((calls += 1) > before ? 500 : undefined);
+    const till = sync();
+    await till.syncNow();
+    expect(supabase.saved).toHaveLength(before * 50);
     expect(till.status()).toMatchObject({ refused: 0, problem: expect.stringContaining('500') });
     expect(till.problems()).toEqual([]);
+    expect(calls, 'it soon stops trying').toBeLessThan(20);
+
+    supabase.fail = () => undefined;
+    await till.syncNow();
+    expect(arrived('sale.created')).toEqual(sales);
+    expect(till.status()).toMatchObject({ toSend: 0, refused: 0, problem: null });
+  });
+
+  it('the first time, with a year of payments to send, the tills can sell in between', async () => {
+    const at = '2026-01-02T09:00:00.000Z';
+    run(
+      db,
+      `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 350)
+       INSERT INTO payments (payment_id, sale_id, method, amount, status, idempotency_key, created_at, updated_at)
+       SELECT 'old-' || i, ?, 'cash', 1, 'confirmed', 'old-' || i, ?, ? FROM n`,
+      sell(0), at, at,
+    );
+    const till = sync();
+    void till.syncNow();
+    await till.stop();
+    expect(queued(), 'it can be stopped before all of it is queued').toBeLessThan(200);
+
+    let [last, most, going] = [queued(), 0, true];
+    const all350 = till.syncNow().then(() => { going = false; });
+    while (going) {
+      most = Math.max(most, queued() - last);
+      last = queued();
+      await new Promise((next) => setImmediate(next));
+    }
+    await all350;
+    expect(most, 'a sale never waits for more than these').toBeLessThanOrEqual(100);
+    expect(supabase.savedOf('payment.updated')).toHaveLength(351);
   });
 
   it('a cancelled shop key is said in plain words, loses nothing, and is never shown', async () => {
@@ -163,6 +227,9 @@ describe('sending the shop\'s records', () => {
     await sync().syncNow();
     expect(supabase.savedOf('user.upserted').map((event) => [event.payload.full_name, event.payload.role])).toContainEqual(['Kofi Manager', 'manager']);
     expect(supabase.bodies.join('\n')).not.toMatch(/scrypt|argon2|hash|pin|password/i);
+    // Nor does it lie in the queue, where it would stay after the PIN was changed.
+    const inTheQueue = all<{ payload: string }>(db, "SELECT payload FROM outbox WHERE event_type = 'user.upserted'");
+    expect(JSON.stringify(inTheQueue)).not.toMatch(/scrypt|argon2|hash|pin|password/i);
   });
 
   it('a change made on any screen is sent, once', async () => {
@@ -231,44 +298,77 @@ describe('what the office changed', () => {
     expect(supabase.savedOf('stock.movement'), 'Supabase knows its own change').toEqual([]);
   });
 
-  it('of two prices the later one counts, and an office price is not sent back', async () => {
-    const till = sync();
-    await till.syncNow();
-    const productId = shop.products.water.product_id;
-    const price = () => get<{ unit_price: number }>(db, 'SELECT unit_price FROM products WHERE product_id = ?', productId)!.unit_price;
-    const sent = () => supabase.savedOf('product.upserted').filter((event) => event.aggregateId === productId);
-    const before = sent().length;
+  describe('prices: which one counts is decided in the office, and the till follows', () => {
+    let water: string;
+    let till: ShopSync;
+    const price = () => get<{ unit_price: number }>(db, 'SELECT unit_price FROM products WHERE product_id = ?', water)!.unit_price;
+    const counts = (amount: number, changeId = 'p1') => {
+      supabase.copy = { ...supabase.copy, prices: [{ productId: water, price: amount, changeId }, { productId: 'not on this till', price: 1, changeId }] };
+    };
+    const sent = () => supabase.savedOf('product.upserted').filter((event) => event.aggregateId === water).map((event) => event.payload);
 
-    supabase.prices = [{ changeId: 'p1', productId, price: 175, at: new Date(Date.now() + 1_000).toISOString() }];
-    await till.syncNow();
-    expect(price()).toBe(175);
-    expect(sent()).toHaveLength(before);
-    expect(get(db, "SELECT details FROM audit_log WHERE action = 'product.price_from_office'")).toEqual({
-      details: expect.stringContaining('"newPrice":175'),
+    beforeEach(async () => {
+      water = shop.products.water.product_id;
+      till = sync();
+      await till.syncNow();
     });
 
-    // Later the till changes the price itself. The office's price comes again (the till asks
-    // for a day more than it needs) and is the older one now.
-    run(db, 'UPDATE products SET unit_price = 180, updated_at = ? WHERE product_id = ?', inOneHour(), productId);
-    await till.syncNow();
-    expect(price()).toBe(180);
-    expect(sent().slice(before).map((event) => event.payload.unit_price)).toEqual([180]);
-  });
+    it('a price from the office is taken over at once, written down, and not sent back', async () => {
+      const before = sent().length;
+      // Two in a row, whatever the clocks say.
+      for (const amount of [1_750, 175]) {
+        counts(amount, `office-${amount}`);
+        await till.syncNow();
+        expect(price()).toBe(amount);
+      }
+      expect(sent()).toHaveLength(before);
+      expect(all<{ details: string }>(db, "SELECT details FROM audit_log WHERE action = 'product.price_from_office' ORDER BY seq").map((row) => JSON.parse(row.details))).toEqual([
+        { sku: 'WATER', oldPrice: 150, newPrice: 1_750, officeChange: 'office-1750' },
+        { sku: 'WATER', oldPrice: 1_750, newPrice: 175, officeChange: 'office-175' },
+      ]);
+    });
 
-  it('a new name does not make an old price look new', async () => {
-    const till = sync();
-    await till.syncNow();
-    const productId = shop.products.water.product_id;
-    const priceSetAt = () => supabase.savedOf('product.upserted').filter((e) => e.aggregateId === productId).map((e) => e.payload.price_set_at);
-    updateProduct(db, { deviceId: shop.tills[0]!.deviceId, productId, name: 'Still water' });
-    await till.syncNow();
-    const times = priceSetAt();
-    expect(times.length).toBeGreaterThan(1);
-    expect(new Set(times).size).toBe(1);
+    it('a price the till set stays until the office has seen it, and then the one that counts there', async () => {
+      counts(175);
+      await till.syncNow();
+      supabase.judge = (event) => (event.aggregateId === water ? { status: 'refused', reason: 'not now' } : undefined);
+      // As the products screen does it: straight in the table.
+      run(db, 'UPDATE products SET unit_price = 180, updated_at = ? WHERE product_id = ?', inOneHour(), water);
+      await till.syncNow();
+      expect(price(), 'the office does not know it yet').toBe(180);
+
+      // The office gets it, and finds its own is the later one.
+      supabase.judge = () => undefined;
+      await till.retry();
+      expect(sent().at(-1)).toMatchObject({ unit_price: 180, price_set_at: expect.any(String) });
+      expect(price()).toBe(175);
+    });
+
+    it('a new name says nothing about when the price was set', async () => {
+      const deviceId = shop.tills[0]!.deviceId;
+      const [first] = sent();
+      updateProduct(db, { deviceId, productId: water, name: 'Still water' });
+      await till.syncNow();
+      expect(sent().at(-1)).toMatchObject({ name: 'Still water', price_set_at: first!.price_set_at });
+
+      counts(175);
+      await till.syncNow();
+      updateProduct(db, { deviceId, productId: water, name: 'Water' });
+      await till.syncNow();
+      expect(sent().at(-1), 'the office set this price').toMatchObject({ name: 'Water', unit_price: 175, price_set_at: null });
+    });
+
+    it('says what its own clock shows, so that a wrong one can be corrected', async () => {
+      sell(0);
+      await till.syncNow();
+      const times = supabase.saved.map((event) => Date.now() - Date.parse(String((event as { sentAt?: string }).sentAt)));
+      expect(times.length).toBeGreaterThan(5);
+      expect(times.every((ago) => ago >= 0 && ago < 60_000)).toBe(true);
+    });
   });
 
   it('the copy for managers is only in memory, and comes again only when it changed', async () => {
-    supabase.copy = { contracts: [{ customer: 'Test Customer 77' }], payroll: [], customers: [], private: [] };
+    supabase.copy = { contracts: [{ customer: 'Test Customer 77' }], payroll: [], customers: [], private: [], prices: [] };
     const till = sync();
     expect(till.copy()).toBeNull();
     await till.syncNow();
