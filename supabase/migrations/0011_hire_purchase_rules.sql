@@ -387,13 +387,12 @@ begin
 end;
 $$;
 
--- The only place that changes a contract's status: paid off, two months late, or
--- active. It writes what the figures and the calendar already say, so the log
--- names nobody. A paid-off contract opens again when a payment on it is reversed, but
--- not when all contracts are looked at: someone may have closed it by hand. It skips
--- a contract that someone is changing at this moment, because that change ends with
--- this too. An admin may run it; a later migration also runs it for the tills, with
--- nobody signed in.
+-- Paid off, two months late, or active: it writes what the figures and the calendar
+-- already say, so the log names nobody. A completed contract stays as it is, because
+-- someone may have closed it by hand; only reversing a payment on it opens it again.
+-- It skips a contract that someone is changing at this moment, because that change ends
+-- with this too. An admin may run it; a later migration also runs it for the tills,
+-- with nobody signed in.
 create function public.hp_refresh_status(p_contract_id uuid default null) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -414,7 +413,7 @@ begin
                     when public.hp_late_state(o.due_date, public.shop_today()) = 'defaulted' then 'defaulted'
                     else 'active' end as new_status
       ) s
-     where (c.status in ('active', 'defaulted') or (c.status = 'completed' and p_contract_id is not null))
+     where c.status in ('active', 'defaulted')
        and c.status <> s.new_status
        and (p_contract_id is null or c.contract_id = p_contract_id)
      for update of c skip locked
@@ -713,6 +712,7 @@ declare
   v          record;
   v_contract public.hire_purchase_contracts%rowtype;
   v_old      public.hire_purchase_reversals%rowtype;
+  v_matched  boolean;
   v_had_paid jsonb;
   v_other    text;
 begin
@@ -742,6 +742,9 @@ begin
     raise exception 'this money came off the salary, so it can''t be reversed here';
   end if;
   if v_contract.status = 'cancelled' then raise exception 'this contract is cancelled'; end if;
+  -- It can be on the provider's statement and still be on the wrong contract, so the log says
+  -- so. Nobody matches it at the same moment, and afterwards nobody can.
+  select p.reconciled_at is not null into v_matched from public.payments p where p.payment_id = p_payment_id for update;
 
   insert into public.hire_purchase_reversals (payment_id, request_id, amount, was_deposit, reason, reversed_by)
   values (p_payment_id, p_request_id, v.amount, v.is_deposit, v_reason, auth.uid());
@@ -757,13 +760,19 @@ begin
     into v_had_paid
     from public.hire_purchase_allocations a join public.hire_purchase_payments i on i.hp_payment_id = a.hp_payment_id
    where a.payment_id = p_payment_id;
+  -- Only what its payments had paid. An older contract can have instalments that were marked
+  -- as paid without one, and those stay paid.
+  update public.hire_purchase_payments i
+     set paid_amount = i.paid_amount - a.amount, paid_at = null, status = 'pending', updated_at = now()
+    from (
+      select x.hp_payment_id, sum(x.amount)::bigint as amount
+        from public.hire_purchase_allocations x join public.hire_purchase_receipts r on r.payment_id = x.payment_id
+       where r.contract_id = v.contract_id group by x.hp_payment_id
+    ) a
+   where a.hp_payment_id = i.hp_payment_id;
   delete from public.hire_purchase_allocations a
    using public.hire_purchase_receipts r
    where r.payment_id = a.payment_id and r.contract_id = v.contract_id;
-  update public.hire_purchase_payments i
-     set paid_amount = 0, paid_at = null, updated_at = now(),
-         status = case when i.waived_amount = i.amount then 'waived' else 'pending' end
-   where i.contract_id = v.contract_id;
   for v_other in
     select r.payment_id
       from public.hire_purchase_receipts r join public.payments p on p.payment_id = r.payment_id
@@ -773,11 +782,17 @@ begin
   loop
     perform public.hp_allocate(v_other);
   end loop;
+  perform public.hp_lock_contract(v.contract_id); -- refuses all of this if the books no longer agree
 
   perform public.office_audit('hp.payment_reversed', 'hire_purchase_contract', v.contract_id::text, jsonb_build_object(
     'payment_id', p_payment_id, 'amount', v.amount, 'method', v.method, 'reference', v.provider_ref,
-    'received_on', v.received_on, 'deposit', v.is_deposit, 'had_paid', v_had_paid, 'reason', v_reason,
-    'balance', v_contract.remaining_balance + v.amount));
+    'received_on', v.received_on, 'deposit', v.is_deposit, 'matched', v_matched, 'had_paid', v_had_paid,
+    'reason', v_reason, 'balance', v_contract.remaining_balance + v.amount));
+  if v_contract.status = 'completed' then
+    update public.hire_purchase_contracts c set status = 'active' where c.contract_id = v.contract_id;
+    perform public.office_audit('hp.status_changed', 'hire_purchase_contract', v.contract_id::text,
+      jsonb_build_object('from', 'completed', 'to', 'active', 'reversed_payment', p_payment_id));
+  end if;
   perform public.hp_refresh_status(v.contract_id);
   return public.hp_payment_answer(p_payment_id) - 'paid';
 end;
@@ -793,7 +808,7 @@ begin
 end;
 $$;
 create trigger payments_refuse_reversed before update of reconciled_at on public.payments
-  for each row when (new.reconciled_at is distinct from old.reconciled_at) execute function public.hp_refuse_reversed();
+  for each row execute function public.hp_refuse_reversed(); -- also when it was matched before
 
 -- Lets the customer off what is still unpaid of one instalment. What was already
 -- paid of it stays paid.

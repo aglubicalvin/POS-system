@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { listContractPayments, paymentLine, reversePayment, type ContractPayment } from '@/lib/hire-purchase-payments';
 import { newRequestId } from '@/lib/request-id';
 import { formatPeso } from '@/lib/summary';
-import { contractCountdown, installmentLine, listHirePurchase, listHirePurchasePayments, type HirePurchaseContract, type Installment } from '@/lib/phase43';
+import { contractCountdown, depositLine, installmentLine, listHirePurchase, listHirePurchasePayments, type HirePurchaseContract, type Installment } from '@/lib/phase43';
 
 /** The payment being reversed. The request keeps its ID while it is retried, so it acts once. */
 interface Reversal { payment: ContractPayment; requestId: string; reason: string; sending: boolean }
@@ -60,7 +60,7 @@ export default function HirePurchaseScreen() {
           <Text style={styles.cardTitle}>{row.product_name} · Qty {row.quantity}</Text>
           <Text style={styles.body}>{row.description ?? 'No product description'} · {row.full_name}{row.staff_number ? ` (#${row.staff_number})` : ''}</Text>
           <Text style={styles.body}>Retail {formatPeso(Number(row.retail_price))} each · term {row.duration_months} months · installment {formatPeso(Number(row.installment_amount))}</Text>
-          <Text style={styles.body}>Deposit {formatPeso(Number(row.deposit))} · remaining {formatPeso(Number(row.remaining_balance))}</Text>
+          <Text style={styles.body}>{depositLine(row)} · remaining {formatPeso(Number(row.remaining_balance))}</Text>
           <Text style={[styles.countdown, countdown.overdue && styles.error]}>{countdown.label} · {row.display_status}</Text>
           <Text style={styles.link}>{open === row.contract_id ? 'Hide payment schedule' : 'View payment schedule'}</Text>
         </Pressable>

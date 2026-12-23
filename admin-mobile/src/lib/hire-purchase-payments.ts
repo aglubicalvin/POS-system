@@ -18,7 +18,7 @@ export interface ContractPayment {
 interface Row {
   payment_id: string;
   received_on: string;
-  payments: Embedded<{ amount: number | string; method: string; provider: string | null; provider_ref: string | null; idempotency_key: string }>;
+  payments: Embedded<{ amount: number; method: string; provider: string | null; provider_ref: string | null; idempotency_key: string }>;
   hire_purchase_reversals: Embedded<{ reason: string }>;
 }
 
@@ -41,7 +41,7 @@ export async function listContractPayments(contractId: string): Promise<Contract
     return {
       payment_id: row.payment_id,
       received_on: row.received_on,
-      amount: Number(payment.amount),
+      amount: payment.amount,
       method: payment.method,
       reference: payment.provider_ref,
       deposit: payment.idempotency_key === `hp-deposit:${contractId}`,

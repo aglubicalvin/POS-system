@@ -44,7 +44,7 @@ describe('listContractPayments', () => {
       data: [
         {
           payment_id: 'd', received_on: '2027-01-01', hire_purchase_reversals: { reason: 'Never came' },
-          payments: { amount: '50000', method: 'mobile_money', provider: null, provider_ref: 'MM-9', idempotency_key: 'hp-deposit:c1' },
+          payments: { amount: 50_000, method: 'mobile_money', provider: null, provider_ref: 'MM-9', idempotency_key: 'hp-deposit:c1' },
         },
         {
           payment_id: 'i', received_on: '2027-02-01', hire_purchase_reversals: null,
