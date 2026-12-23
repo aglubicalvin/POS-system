@@ -15,19 +15,20 @@ const report = (id: string, more: object = {}) => ({
   report_id: id, deduction_month: '2026-12', file_name: `${id}.csv`, imported_at: '2026-12-30T09:00:00Z', discarded_at: null, discard_reason: null, ...more,
 });
 
-/** December: one paid, one matched, one with another amount, one nobody knows, and Yaa, whom no report names. */
+/** December: one paid, one matched, one with another amount, one nobody knows, Yaa, whom no report names, and Abena, who paid a part. */
 function december(office: FakeOffice) {
   shop(office);
   Object.assign(office.rows, {
     payroll_month_overview: [
-      month('Ama Sarpong', 'S-1', { due: 0, received_amount: 32_500, state: 'received' }), month('Kofi Boateng', 'S-2', { state: 'matched' }),
+      month('Ama Sarpong', 'S-1', { due: 0, received_amount: 32_500, state: 'paid' }), month('Kofi Boateng', 'S-2', { state: 'matched' }),
       month('Esi Mensah', 'S-3', { state: 'review' }), month('Yaa Owusu', 'S-4', { state: 'missing' }),
+      month('Abena Darko', 'S-5', { due: 12_500, received_amount: 20_000, state: 'part_paid' }),
       month('Last Month', 'S-1', { deduction_month: '2026-11' }),
     ],
     payroll_reports: [report('first'), report('second', { imported_at: '2026-12-30T10:00:00Z' }), report('wrong', { discarded_at: '2026-12-30T08:00:00Z', discard_reason: 'November\'s file' })],
     payroll_report_lines: [
       line('S-1', 'first', { state: 'paid', receipt_id: 'receipt-1' }), line('S-2', 'first'),
-      line('S-3', 'second', { amount: 20_000, state: 'review', reason: 'GHS 325.00 is due this month' }),
+      line('S-3', 'second', { amount: 20_000, state: 'review', reason: 'GHS 325.00 is due this month', note: 'Esi was on leave' }),
       line('S-9', 'second', { state: 'review', reason: 'no customer has this staff number', customer_id: null, deduction_id: null, customers: null }),
       line('S-4', 'wrong', { state: 'set_aside' }),
     ],
@@ -50,9 +51,10 @@ for (const [width, height] of [[1280, 800], [360, 800]] as const) {
     await open(page, till, office, 'admin', '#payroll');
     await expect(heading(page, 'Payroll deductions')).toBeVisible();
     await expect(page.locator('.office-facts').first()).toHaveText(
-      'ReceivedGHS 325.00Still dueGHS 975.00Matched, money not in yetGHS 325.00Lines that need a decision2');
+      'ReceivedGHS 525.00Still dueGHS 1,100.00Matched, money not in yetGHS 325.00Lines that need a decision2');
     const people = page.getByRole('region', { name: 'Due this month' }).locator('tbody tr');
-    await expect(people.locator('td:last-child')).toHaveText(['Received', 'Matched, money not in yet', 'Needs a decision', 'Not in the report']);
+    await expect(people.locator('td:last-child')).toHaveText(['Paid', 'Matched, money not in yet', 'Needs a decision', 'Not in the report', 'Part paid']);
+    await expect(page.getByText('Received is what came off the salary for this month, also when some of it paid another month.')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Imported reports' })).toContainText('Discarded: November\'s file');
     // The discarded report's lines are nowhere to decide about.
     await expect(page.getByRole('region', { name: 'Needs a decision' }).locator('tbody tr')).toHaveCount(2);
@@ -164,6 +166,12 @@ test('counting a line needs a customer and a reason, and says what it replaces',
   await dialog.getByRole('button', { name: 'Count it' }).click();
   await expect(page.getByText('GHS 325.00 counts for Kofi Boateng.')).toBeVisible();
 
+  // The manager's note helps to decide, but it isn't the admin's reason.
+  await page.getByRole('button', { name: 'Count it: S-3' }).click();
+  await expect(dialog).toContainText('Note: Esi was on leave.');
+  await expect(dialog.getByLabel('Why')).toHaveValue('');
+  await dialog.getByRole('button', { name: 'Go back' }).click();
+
   await page.getByRole('button', { name: 'Set aside: S-3' }).click();
   await dialog.getByLabel('Why').fill('Paid in cash');
   await dialog.getByRole('button', { name: 'Set aside' }).click();
@@ -214,15 +222,25 @@ test('a wrong transfer amount and a wrong file can be put right, with a reason',
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Whole transfer in GHS').fill('1,200');
   await dialog.getByLabel('Why').fill('Typed wrong');
+  office.loseAnswerOf.push('admin_correct_payroll_transfer');
   await dialog.getByRole('button', { name: 'Correct it' }).click();
+  await dialog.getByRole('button', { name: 'Ask again' }).click();
   await expect(page.getByText('Transfer BT-1 is recorded with GHS 1,200.00.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Discard: second.csv' }).click();
   await dialog.getByLabel('Why').fill('Wrong month');
   await dialog.getByRole('button', { name: 'Discard' }).click();
   await expect(page.getByText('The report is discarded.')).toBeVisible();
+  const correction = {
+    name: 'admin_correct_payroll_transfer',
+    args: {
+      p_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), p_reference: 'BT-1', p_from: 100_000, p_transfer_total: 120_000, p_reason: 'Typed wrong',
+    },
+  };
+  expect(office.calls[1]).toEqual(office.calls[0]);
   expect(office.calls).toEqual([
-    { name: 'admin_correct_payroll_transfer', args: { p_reference: 'BT-1', p_from: 100_000, p_transfer_total: 120_000, p_reason: 'Typed wrong' } },
+    correction,
+    correction,
     { name: 'admin_discard_payroll_report', args: { p_report_id: 'second', p_reason: 'Wrong month' } },
   ]);
 });

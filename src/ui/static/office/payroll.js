@@ -17,8 +17,8 @@ const STATES = {
   missing: 'Not in the report',
   review: 'Needs a decision',
   matched: 'Matched, money not in yet',
-  part_received: 'Partly received',
-  received: 'Received',
+  part_paid: 'Part paid',
+  paid: 'Paid',
   nothing_due: 'Nothing due',
 };
 
@@ -75,6 +75,7 @@ export async function payrollPage(app, asked) {
     ],
     isAdmin && importCard(app, month, people, matched),
     el('h2', null, `Due in ${monthText(month)}`),
+    el('p', null, 'Received is what came off the salary for this month, also when some of it paid another month.'),
     table('Due this month', [
       { title: 'Staff no.', cell: (row) => row.staff_number },
       { title: 'Name', cell: (row) => el('a', { href: `#customer/${row.customer_id}` }, row.full_name) },
@@ -206,7 +207,7 @@ async function countIt(app, line, lines) {
     return app.fail(error);
   }
   const who = picker(customers, customerText, customers.find((c) => c.customer_id === line.customer_id));
-  const why = input('text', { maxlength: 200, value: line.note });
+  const why = input('text', { maxlength: 200 });
   // Another report's line for the same person is the same money: the database lets only one count.
   const replaced = el('p', { 'aria-live': 'polite' });
   const work = () => {
@@ -218,7 +219,7 @@ async function countIt(app, line, lines) {
   work();
   formDialog(app, {
     title: `Count ${moneyLong(line.amount)} of staff number ${line.staff_number}?`,
-    lines: [line.reason && `It waits because: ${line.reason}.`, 'No money is recorded yet: that is the next step.'],
+    lines: [line.reason && `It waits because: ${line.reason}.`, line.note && `Note: ${line.note}.`, 'No money is recorded yet: that is the next step.'],
     fields: [field('Customer', who.input), replaced, field('Why', why, 'The activity log keeps this.')],
     button: 'Count it',
     read: () => ({ customer: who.chosen('Choose the customer from the list.'), note: readReason(why, 'Say why it counts.') }),
@@ -268,8 +269,8 @@ function correct(app, receipt) {
     button: 'Correct it',
     read: () => ({ total: readMoney(whole, 'the whole transfer'), reason: readReason(why, 'Say why it is corrected.') }),
     // The amount this page showed goes along, so somebody else's correction is never undone.
-    save: (_, { total, reason }) => app.connection.call('admin_correct_payroll_transfer', {
-      p_reference: receipt.reference, p_from: receipt.transfer_total, p_transfer_total: total, p_reason: reason,
+    save: (id, { total, reason }) => app.connection.call('admin_correct_payroll_transfer', {
+      p_request_id: id, p_reference: receipt.reference, p_from: receipt.transfer_total, p_transfer_total: total, p_reason: reason,
     }),
     saved: (_, { total }) => `Transfer ${receipt.reference} is recorded with ${moneyLong(total)}.`,
   });

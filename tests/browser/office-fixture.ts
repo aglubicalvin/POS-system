@@ -62,6 +62,16 @@ export function shop(office: FakeOffice) {
   office.functions.admin_create_hire_purchase_contract = () => KOFI;
 }
 
+/** Money that came in for Kofi's contract. Cash of GHS 325.00, unless `payment` says otherwise. */
+export function receipt(id: string, payment: object = {}, reversal: { amount: number; was_deposit: boolean; reason: string } | null = null) {
+  return {
+    payment_id: id, contract_id: KOFI, received_on: '2026-12-23', recorded_at: '2026-12-23T10:00:00Z',
+    payments: { amount: 32_500, method: 'cash', provider: null, provider_ref: null, ...payment },
+    hire_purchase_allocations: reversal ? [] : [{ amount: 32_500 }],
+    hire_purchase_reversals: reversal,
+  };
+}
+
 export async function open(page: Page, till: Till, office: FakeOffice, role: 'admin' | 'manager' | 'cashier' = 'admin', hash = ''): Promise<void> {
   const { email, password } = office.person('Ama', role);
   await page.goto(`${till.base}/office${hash}`);

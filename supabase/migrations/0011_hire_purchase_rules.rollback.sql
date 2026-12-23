@@ -67,6 +67,7 @@ drop view public.hire_purchase_overview;
 drop trigger payments_refuse_reversed on public.payments;
 drop function public.hp_refuse_reversed();
 drop function public.admin_reverse_hp_payment(uuid, text, text);
+drop function public.hp_reverse_payment(uuid, text, text);
 drop function public.admin_set_hp_rate(integer);
 drop function public.admin_quote_hire_purchase(text, bigint, bigint, integer, date);
 drop function public.admin_create_hire_purchase_contract(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint);

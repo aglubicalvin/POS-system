@@ -351,6 +351,7 @@ begin
       select 1 from public.payments x
        where x.method = v_method and upper(trim(x.provider_ref)) = upper(v_reference) and x.status <> 'failed'
          and x.payment_id <> v_id and coalesce(x.provider, v_provider, '') = coalesce(v_provider, x.provider, '')
+         and not public.hp_is_reversed(x.payment_id)
     ) then
       raise exception 'transaction number % is already on another payment', v_reference;
     end if;
