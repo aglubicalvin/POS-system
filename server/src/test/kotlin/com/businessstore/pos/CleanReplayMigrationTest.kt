@@ -10,6 +10,8 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -734,6 +736,44 @@ class CleanReplayMigrationTest {
             assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
             assertEquals(paid, scalarString(db, figures))
         }
+
+    @Test
+    fun `the 0011 rollback waits for a payment that is being recorded, and then refuses`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            val contract = contractFromThePhoneApp(db, admin)
+            apply(db, "0011_hire_purchase_rules.sql")
+            assertRollbackWaitsFor(
+                db, "0011_hire_purchase_rules.rollback.sql", admin,
+                "SELECT admin_record_hp_payment(gen_random_uuid(), '$contract', 200, 'cash', NULL, shop_today())",
+            )
+            assertEquals("470", scalarString(db, "SELECT sum(amount)::text FROM hire_purchase_receipts JOIN payments USING (payment_id)"))
+        }
+
+    /** Starts a rollback while somebody's change isn't saved yet. It has to wait for the change, see it and refuse. */
+    private fun assertRollbackWaitsFor(db: Database, file: String, who: UUID, change: String) {
+        val thread = Executors.newSingleThreadExecutor()
+        try {
+            val rollback = asRole(db, "authenticated", who) { conn ->
+                conn.autoCommit = false
+                conn.createStatement().use { it.execute(change) }
+                val running = thread.submit<String> { runCatching { apply(db, file) }.exceptionOrNull()?.message.orEmpty() }
+                val waits = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)"
+                val patience = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+                while (conn.createStatement().use { st -> st.executeQuery(waits).use { it.next(); !it.getBoolean(1) } }) {
+                    check(System.nanoTime() < patience) { "the rollback never waited" }
+                    Thread.sleep(20)
+                }
+                conn.commit()
+                conn.autoCommit = true
+                running
+            }
+            val refused = rollback.get(30, TimeUnit.SECONDS)
+            assertTrue("nothing was undone" in refused, "the rollback went on, and answered '$refused'")
+        } finally {
+            thread.shutdownNow()
+        }
+    }
 
     @Test
     fun `the 0011 rollback gives an older contract back as it was, even after it went late`() =
