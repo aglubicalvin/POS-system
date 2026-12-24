@@ -11,6 +11,11 @@ them; see `docs/production-readiness.md` §4, "Found later". Where the tables be
 replaced the hire-purchase functions: `HirePurchaseRulesTest` now holds the evidence for
 "Hire-purchase integrity". Migration `0012` replaced the payroll form.
 
+**Correction (2026-12-24).** "Payment protection" and finding 4 under Phase 4.7 missed two
+gaps: a fault could name a payment of another sale and block it, and a second fault on a
+payment could clear the first one's block. Migration `0010` closes both. It also logs every
+change of a customer's staff number, which this audit didn't look at.
+
 ## Threat areas and where they are enforced
 
 | Area | Decision | Enforced by |

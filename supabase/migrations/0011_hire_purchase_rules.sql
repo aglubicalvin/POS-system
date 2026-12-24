@@ -236,44 +236,8 @@ $$;
 -- ------------------------------------------------------------------
 -- 3. Who did what
 -- ------------------------------------------------------------------
--- The activity log is one hash chain per device, and the office has its own.
--- Each row's hash covers the row and the hash before it, so a changed or missing row
--- shows. The idea is the till's (src/domain/audit.ts), but the hashed text differs:
--- office rows are checked with office_audit_hash, not with the till's verifyChain.
-create function public.office_audit_hash(
-  p_seq bigint, p_at timestamptz, p_actor text, p_action text,
-  p_entity_type text, p_entity_id text, p_details jsonb, p_prev_hash text
-) returns text
-language sql stable set search_path = '' as $$
-  select encode(sha256(convert_to(jsonb_build_array(
-    'office', p_seq, to_char(p_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), p_actor,
-    p_action, p_entity_type, p_entity_id, p_details, p_prev_hash
-  )::text, 'UTF8')), 'hex');
-$$;
-
-create function public.office_audit(
-  p_action text, p_entity_type text, p_entity_id text, p_details jsonb, p_actor text default auth.uid()::text
-) returns void
-language plpgsql security definer set search_path = '' as $$
-declare
-  v_at    timestamptz := clock_timestamp();
-  v_seq   bigint;
-  v_prev  text;
-begin
-  perform pg_advisory_xact_lock(hashtextextended('office_audit', 0));
-  select a.seq, a.hash into v_seq, v_prev
-    from public.audit_log a where a.device_id = 'office' order by a.seq desc limit 1;
-  v_seq  := coalesce(v_seq, 0) + 1;
-  v_prev := coalesce(v_prev, repeat('0', 64));
-  insert into public.audit_log (
-    audit_id, device_id, seq, occurred_at, actor_id, action, entity_type, entity_id, details, prev_hash, hash
-  ) values (
-    gen_random_uuid()::text, 'office', v_seq, v_at, p_actor, p_action, p_entity_type, p_entity_id, p_details, v_prev,
-    public.office_audit_hash(v_seq, v_at, p_actor, p_action, p_entity_type, p_entity_id, p_details, v_prev)
-  );
-end;
-$$;
-
+-- office_audit (0010) writes the office's lines in the activity log.
+--
 -- Each payment used to lower the payroll deductions on a contract's sale. Nothing does
 -- any more, so the open ones are closed, before someone counts them as money a second
 -- time. The log says what each one was: the rollback reads it there, because no page
@@ -980,8 +944,6 @@ revoke execute on function
   public.shop_today(),
   public.hp_late_state(date, date),
   public.ghs_text(bigint),
-  public.office_audit_hash(bigint, timestamptz, text, text, text, text, jsonb, text),
-  public.office_audit(text, text, text, jsonb, text),
   public.office_user(),
   public.hp_quote(text, bigint, bigint, integer, date),
   public.hp_is_reversed(text),
