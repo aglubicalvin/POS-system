@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { masked } from '../../src/domain/customer-details.ts';
 import { ShopClient, type OfficeCopy, type OfficeStockChange, type RecordAnswer, type ShopRecord } from '../../src/sync/shop-client.ts';
 
 /**
@@ -94,19 +95,33 @@ export class FakeSupabase {
       const verdict = this.judge(event, this.saved);
       if (!verdict) {
         this.saved.push(event);
-        if (event.eventType === 'customer.added') this.#addToCopy(event.payload);
+        this.#addToCopy(event);
       }
       return { eventId: event.eventId, status: 'applied', ...verdict };
     });
     return failure === 'answer lost' ? [0, null] : [200, { at, results }];
   }
 
-  /** Somebody typed in at a till is in the next copy, like anybody else. */
-  #addToCopy({ customerId, fullName, staffNumber, company, phone }: Record<string, any>): void {
-    const masked = phone && `*******${String(phone).slice(-3)}`;
-    this.copy = {
-      ...this.copy,
-      customers: [...this.copy.customers, { customer_id: customerId, staff_number: staffNumber, full_name: fullName, company, phone: masked, is_active: true }],
-    };
+  /** Whoever and whatever was typed in at a till is in the next copy, as the office shows it: masked. */
+  #addToCopy({ eventType, payload }: ShopRecord): void {
+    const p = payload as Record<string, any>;
+    const { customers, private: details } = this.copy;
+    if (eventType === 'customer.added') {
+      const added = { customer_id: p.customerId, staff_number: p.staffNumber, full_name: p.fullName, company: p.company, phone: p.phone && masked.phone(p.phone), is_active: true };
+      this.copy = { ...this.copy, customers: [...customers, added] };
+    }
+    if (eventType !== 'customer.private_saved' && eventType !== 'hp.witness_saved') return;
+    const before = details.find((row) => row.customer_id === p.customerId);
+    const own: Record<string, any> = { customer_id: p.customerId, ghana_card: null, has_district_station: false, witnesses: [], ...before };
+    if (eventType === 'customer.private_saved') {
+      if (p.ghanaCard) own.ghana_card = masked.card(p.ghanaCard);
+      if (p.districtStation) own.has_district_station = true;
+    } else {
+      own.witnesses = [...own.witnesses, {
+        witness_id: p.witnessId, contract_id: p.contractId, full_name: masked.name(p.fullName), phone: p.phone && masked.phone(p.phone),
+        ghana_card: p.ghanaCard && masked.card(p.ghanaCard), has_address: Boolean(p.address), form_signed_on: p.formSignedOn, form_checked_by: null,
+      }];
+    }
+    this.copy = { ...this.copy, private: [...details.filter((row) => row !== before), own] };
   }
 }
