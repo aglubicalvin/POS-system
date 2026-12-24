@@ -1,0 +1,23 @@
+{
+  "businessName": "Nkoso Traders",
+  "shortName": "Nkoso",
+  "tagline": "Cloth, beads and household goods (a made-up test company)",
+  "address": "7 Example Lane, Kumasi",
+  "phones": [
+    "+233 30 000 1234"
+  ],
+  "email": "hello@nkoso.example",
+  "receiptHeader": "Thank you for shopping at Nkoso Traders",
+  "receiptFooter": "Keep this receipt for returns",
+  "colours": {
+    "primary": "#b45309",
+    "primary-dark": "#78350f",
+    "primary-light": "#fef3c7",
+    "background": "#ffffff",
+    "text": "#1c1917"
+  },
+  "logos": {
+    "full": "logo-full.png",
+    "mark": "logo-mark.png"
+  }
+}
