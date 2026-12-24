@@ -273,7 +273,15 @@ test('money is recorded only for ticked lines, once it was seen in the bank', as
   await page.getByRole('button', { name: 'Set aside: S-2' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Go back' }).click();
   await expect(page.getByLabel('Bank\'s transaction number')).toHaveValue('bt-1');
-  await page.getByLabel('I have seen this money in the account').check();
+  // Seen for one amount and one number: another one has to be looked up again.
+  const seen = page.getByLabel('I have seen this money in the account');
+  for (const [box, other, right] of [['Whole transfer in GHS', '1200', '1000'], ['Bank\'s transaction number', 'bt-2', 'bt-1']] as const) {
+    await seen.check();
+    await page.getByLabel(box).fill(other);
+    await expect(seen).not.toBeChecked();
+    await page.getByLabel(box).fill(right);
+  }
+  await seen.check();
   await record.click();
   await expect(page.getByRole('dialog')).toContainText('Record GHS 325.00 from 1 line?');
   await expect(page.getByRole('dialog')).toContainText('Transfer bt-1 of GHS 1,000.00, received on 31 Dec 2026.');
