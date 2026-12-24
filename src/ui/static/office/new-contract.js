@@ -24,7 +24,7 @@ export async function newContractPage(app) {
   const months = input('text', { inputmode: 'numeric', placeholder: '12' });
   const start = input('date', { value: today() });
   const deposit = moneyInput();
-  const came = howItCame();
+  const came = howItCame(deposit);
   const depositCame = el('div', { class: 'office-fields', hidden: true }, came.fields);
 
   /** What the figures depend on; throws what is still missing. */
