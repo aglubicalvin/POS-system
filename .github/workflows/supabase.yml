@@ -1,0 +1,80 @@
+# The office pages, the till's sync and the access rules against a real Supabase.
+#
+# `supabase start` runs Supabase's own sign-in, API and Postgres in containers on the runner.
+# Its keys exist for this run only: no project of ours is reached, and no secret is needed.
+name: supabase
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-supabase:
+    name: real-supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHOP: ${{ github.workspace }}/../shop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3
+        with:
+          version: '2.122.0'
+
+      # In a folder of its own: the CLI would otherwise run the rollback files as migrations.
+      - name: Start a throwaway Supabase
+        run: |
+          mkdir -p "$SHOP"
+          supabase init --workdir "$SHOP"
+          supabase start --workdir "$SHOP" -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          supabase status --workdir "$SHOP" -o env > "$SHOP/keys.env"
+
+      - name: Apply the base tables and every migration
+        run: |
+          set -a; . "$SHOP/keys.env"; set +a
+          psql "$DB_URL" -q -v ON_ERROR_STOP=1 -f server/src/main/resources/db/schema.sql
+          for file in supabase/migrations/[0-9][0-9][0-9][0-9]_*.sql; do
+            case "$file" in *.rollback.sql) continue ;; esac
+            echo "$file"
+            psql "$DB_URL" -q -v ON_ERROR_STOP=1 -f "$file"
+          done
+          psql "$DB_URL" -q -c "notify pgrst, 'reload schema'"
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: The office, the till and the access rules
+        run: |
+          set -a; . "$SHOP/keys.env"; set +a
+          npx playwright test --config playwright.supabase.config.ts
+
+      - name: Keep what a failed test saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-supabase-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
