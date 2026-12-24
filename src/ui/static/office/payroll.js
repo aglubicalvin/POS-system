@@ -1,7 +1,7 @@
 import { dayText, el, monthText, timeText, today } from '../shared/dom.js';
 import { moneyLong, parseGhs, toGhsText } from '../shared/money.js';
 import {
-  ask, countOf, customerText, facts, field, formDialog, input, moneyInput, picker, readMoney, readReason, saveForm, table,
+  ask, countOf, customerText, facts, field, formDialog, input, moneyInput, picker, readMoney, readReason, saveForm, seenInAccount, table,
 } from './parts.js';
 import { importCard } from './payroll-import.js';
 
@@ -192,7 +192,7 @@ function moneyForm(app, month, lines, receipts, more) {
   const reference = input('text', { maxlength: 64 });
   const whole = moneyInput();
   const received = input('date', { value: today(), max: today(), min: `${month}-01` });
-  const seen = input('checkbox');
+  const seen = seenInAccount(reference, whole);
   const sums = el('p', { 'aria-live': 'polite' });
   const usedBefore = () => receipts.filter((receipt) => isSame(receipt.reference, reference.value));
 
@@ -220,7 +220,7 @@ function moneyForm(app, month, lines, receipts, more) {
         field('Bank\'s transaction number', reference),
         field('Whole transfer in GHS', whole, 'As the bank shows it, also when it pays more than these lines.'),
         field('Received on', received),
-        el('label', { class: 'office-tick' }, seen, el('span', null, 'I have seen this money in the account'))),
+        seen.line),
     ],
     read() {
       const paid = chosen();
@@ -228,7 +228,7 @@ function moneyForm(app, month, lines, receipts, more) {
       if (!reference.value.trim()) throw new Error('Enter the bank\'s transaction number.');
       const total = readWhole(whole);
       if (!received.value) throw new Error('Choose the day the money came in.');
-      if (!seen.checked) throw new Error('Look in the account first, then tick that you have seen the money there.');
+      seen.check();
       return { p_line_ids: paid.map((line) => line.line_id), p_received_on: received.value, p_reference: reference.value.trim(), p_transfer_total: total };
     },
     check: (sent) => ask({

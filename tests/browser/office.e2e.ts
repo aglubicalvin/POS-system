@@ -123,6 +123,32 @@ test('mobile money counts only once it was seen, and a lost answer never records
   expect(second).toEqual(first);
 });
 
+test('"I have seen this money" is about one amount and one number: another one has to be looked up again', async ({ page, till, office }) => {
+  shop(office);
+  await open(page, till, office, 'admin', `#contract/${KOFI}`);
+  const seen = page.getByLabel('I have seen this money in the account');
+  await page.getByLabel('Amount in GHS').fill('325');
+  await page.getByLabel('Paid by').selectOption({ label: 'Mobile money' });
+  await page.getByLabel('Transaction number').fill('MM-1');
+  await seen.check();
+  await page.getByLabel('Transaction number').fill('MM-2');
+  await expect(seen).not.toBeChecked();
+  await seen.check();
+  await page.getByLabel('Amount in GHS').fill('350');
+  await expect(seen).not.toBeChecked();
+  await page.getByRole('button', { name: 'Record the payment' }).click();
+  await expect(page.getByText('Look in the account first')).toBeVisible();
+  expect(office.callsOf('admin_record_hp_payment')).toEqual([]);
+
+  // The deposit of a new contract asks the same way.
+  await page.goto(`${till.base}/office#new`);
+  await page.getByLabel('Deposit in GHS').fill('500');
+  await page.getByLabel('Paid by').selectOption({ label: 'Card' });
+  await seen.check();
+  await page.getByLabel('Deposit in GHS').fill('600');
+  await expect(seen).not.toBeChecked();
+});
+
 const note = 'It isn\'t known whether your last entry was saved. Look for it before you enter it again.';
 
 test('an entry whose answer got lost is not forgotten when its page goes', async ({ page, till, office }) => {
