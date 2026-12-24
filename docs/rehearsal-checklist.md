@@ -140,6 +140,17 @@ transfer that came with it has the number BANK-1 and is GHS 1,075.00 in all.
 - [ ] A cashier enters a customer with a Ghana card number and a witness. The till asks for a manager's PIN first.
 - [ ] Afterwards the till shows the numbers masked, for the manager too.
 - [ ] The manager opens the full details in the office pages. The activity log has a line for it, with the name and the time.
+- [ ] If the office pages have it: the manager adds a photo of a signed form, opens it and removes it again. The activity log has a line for each.
+
+No page shows the office's activity log yet. This does, in the project's SQL Editor (it only
+reads). Nobody's card number, address or telephone may be in it:
+
+```sql
+select a.occurred_at, coalesce(p.full_name, u.full_name, a.actor_id, 'the system') as who, a.action, a.details
+from public.audit_log a
+left join public.profiles p on p.id::text = a.actor_id left join public.users u on u.user_id = a.actor_id
+order by a.occurred_at desc, a.seq desc limit 30;
+```
 
 ### The till's own tabs (manager)
 
