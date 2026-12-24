@@ -46,8 +46,9 @@ REH-9,Nobody Rehearsal,150.00
 - [ ] The server PC has Node.js 24, a second disk or a USB drive for the backups, and never
       sleeps. Every PC's network is set to **Private**.
 - [ ] Every receipt printer has paper and a fixed address ([`printing.md`](printing.md)).
-- [ ] The admin's phone has the phone app **built for staging**. Which project it shows is fixed when
-      it is built (`admin-mobile/.env`, `SETUP.md` §5), so the one for **production** is built now too.
+- [ ] If the phone app is used: it shows the project that `admin-mobile/.env` names when it is started
+      or built (`SETUP.md` §5). On the 28th that is staging, from the 29th on production, each with
+      its `sb_publishable_…` key. Nothing in this list depends on the phone app.
 - [ ] A spare PC with Node.js 24 and the till's code is there, to try a restore on.
 - [ ] A phone with mobile data is at hand, for when the shop's internet is cut on purpose.
 
@@ -164,10 +165,17 @@ transfer that came with it has the number BANK-1 and is GHS 1,075.00 in all.
 
 - [ ] Every till is cashed up. Counted cash and expected cash agree, or the difference is explained.
 - [ ] The till's sales report for the day and the Z-reports together show the **same sales and the same refunds**.
-- [ ] The dashboard in the phone app shows the same refunds. Its revenue is higher by the **hire purchase contracts made that day, at price and tax**, because the office makes those and no till does. For the five contracts that is GHS 15,600.00 (four times 3,000.00, and 3,600.00). Nothing else may differ.
+- [ ] The office has the same refunds for the day. Its revenue is higher by the **hire purchase contracts made that day, at price and tax**, because the office makes those and no till does. For the five contracts that is GHS 15,600.00 (four times 3,000.00, and 3,600.00). Nothing else may differ. The query below shows the office's figures, and so does the dashboard in the phone app.
 - [ ] Sync shows nothing that waits, and nothing that was refused.
 - [ ] Hire purchase cash lies in its own envelope. **It is not part of the till's cash-up:** the office records it, the drawer doesn't know it. The office pages have no total of a day's cash, so write each payment on the envelope as it comes in: customer and amount. In the rehearsal it holds GHS 500.00, the deposit of contract B. The 100.00 that was reversed comes out again.
 - [ ] The shelf's stock of three products is counted by hand and agrees with the till.
+
+The office's figures, in the SQL Editor of the project that the shop is connected to (it only reads):
+
+```sql
+select day::date, sales_count, round(revenue / 100.0, 2) as revenue, round(refunds_total / 100.0, 2) as refunds
+from public.dashboard_sales_daily order by day desc limit 3;
+```
 
 ## 6. The decision (17:00)
 
@@ -203,8 +211,8 @@ Keep to this order: the office pages always show the project that the server PC 
 - [ ] Every migration is applied, the check in `SETUP.md` §6 returns no rows, and new sign-ups are off.
 - [ ] Only the new kind of API keys (`sb_publishable_…`) is in use.
 - [ ] The admin's and the manager's accounts are made, each with its row in `profiles`.
-- [ ] The admin's phone has the phone app that is **built for production**. The other one would go on
-      showing the rehearsal.
+- [ ] If the phone app is used, it is started or built again **for production**. Otherwise it would go
+      on showing the rehearsal.
 
 ### An empty till
 
@@ -231,6 +239,7 @@ Restart-Service BusinessStoreTill
 ```
 
 - [ ] The till is empty: no sales, no staff but the first admin. The shop's logo is on the screen.
+- [ ] The spare PC from the restore has no `C:\ProgramData\BusinessStore` any more. If it ever has to take over, it would go on with the rehearsal's settings.
 - [ ] The other tills are paired again, **under the same names as before**: the printers are kept by name. The old pairing belonged to the rehearsal.
 - [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own.
 - [ ] The real interest rate is set in the office pages, which now show production. Without it no contract can be made.
@@ -269,15 +278,18 @@ trouble, the shop sells on without them, and hire purchase goes on paper for the
    ```powershell
    $dir = 'C:\ProgramData\BusinessStore'
    $now = Get-Content "$dir\till.config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-   $old = Get-Content "$dir\till.config.with-sync.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-   $now | Add-Member sync $old.sync -Force
-   [IO.File]::WriteAllText("$dir\till.config.json", ($now | ConvertTo-Json -Depth 9))
-   Restart-Service BusinessStoreTill
+   $kept = Get-Content "$dir\till.config.with-sync.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+   if ($kept.sync) {
+     $now | Add-Member sync $kept.sync -Force
+     [IO.File]::WriteAllText("$dir\till.config.json", ($now | ConvertTo-Json -Depth 9))
+     Restart-Service BusinessStoreTill
+   }
    ```
 
    **Don't make a new shop key for this.** A Ghana card or a witness that was typed in at a till
    and not sent yet can be read only with the old one, and would have to be typed in again.
-4. Enter every contract and every payment from the paper forms in the office pages, with their
-   real dates. Nothing does that by itself, and a contract can start at most 31 days back.
+4. Enter every contract and every payment from the paper forms in the office pages. Nothing does
+   that by itself. A payment takes its real date, and a contract its real start date, at most 31
+   days back. But the deposit and the sale count on the day you type the contract in.
 
 If the till itself fails, sell on paper and restore the last backup (`install-windows.md`).
