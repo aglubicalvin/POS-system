@@ -23,7 +23,6 @@ const MONTH = new Date().toISOString().slice(0, 7);
 const test = base.extend({
   officeDatabase: async ({}, use) => use({ url, publicKey }),
   connectShop: async ({}, use) => use(shopKey === '' ? undefined : (db, deviceId) => {
-    db.exec("UPDATE products SET sku = 'SHOP-' || sku"); // the day at the tills has some of these codes
     const sealer = new Sealer(shopKey);
     sync = new ShopSync(db, new ShopClient({ url, publicKey, shopKey }), { deviceId, sealer });
     return { sync, sealer };
@@ -52,7 +51,8 @@ test('the check in SETUP.md finds nothing open after every migration', async () 
 test('a day at the tills arrives once, with the till\'s own books', async () => {
   const key = await api(admin!, 'rpc/admin_create_shop_key', { p_request_id: newUuid(), p_shop_name: 'A day' });
   expect(key).toEqual({ status: 200, body: expect.any(String) });
-  const day = JSON.parse(readFileSync('contract/shop-records.json', 'utf8'));
+  // With codes of its own: the till of the last test sells some of the same goods.
+  const day = JSON.parse(readFileSync('contract/shop-records.json', 'utf8').replace(/"(WATER-500|SOAP-BAR|MILO-400)"/g, '"DAY-$1"'));
   const client = new ShopClient({ url, publicKey, shopKey: String(key.body) });
   for (const status of ['applied', 'duplicate']) {
     for (let from = 0; from < day.records.length; from += 50) {
@@ -73,10 +73,10 @@ test('a day at the tills arrives once, with the till\'s own books', async () => 
 });
 
 test('an admin sets the rate and makes the two contracts of the rehearsal', async ({ page, till }) => {
-  await owner(`insert into public.products (product_id, sku, name, unit_price, tax_rate_bp, is_active, version, created_at, updated_at)
-    values (gen_random_uuid()::text, 'TV-32', 'TV 32 inch', 300000, 0, true, 1, now(), now()),
-           (gen_random_uuid()::text, 'TV-VAT', 'TV with VAT', 300000, 2000, true, 1, now(), now())`);
-  await owner(`insert into public.stock_on_hand (product_id, quantity, updated_at) select product_id, 5, now() from public.products where sku in ('TV-32', 'TV-VAT')`);
+  await owner(`insert into public.products (product_id, device_id, sku, name, unit_price, tax_rate_bp, created_at, updated_at)
+    values (gen_random_uuid()::text, 'office', 'HP-TV', 'TV 32 inch', 300000, 0, now(), now()),
+           (gen_random_uuid()::text, 'office', 'HP-TV-VAT', 'TV with VAT', 300000, 2000, now(), now())`);
+  await owner("insert into public.stock_on_hand (product_id, quantity, updated_at) select product_id, 5, now() from public.products where device_id = 'office'");
   await office(page, till, admin!, '#settings');
   await page.getByLabel('Percent a month').fill('2.5');
   await page.getByRole('button', { name: 'Save the rate' }).click();
@@ -88,8 +88,8 @@ test('an admin sets the rate and makes the two contracts of the rehearsal', asyn
   await page.getByRole('button', { name: 'I have it' }).click();
 
   const contracts = [
-    { name: 'Kofi Boateng', staff: 'S-100', item: 'TV 32 inch · TV-32 · GHS 3,000.00', deposit: '', figures: ['GHS 900.00', 'GHS 3,900.00'], plan: '12 × GHS 325.00.' },
-    { name: 'Esi Mensah', staff: 'S-200', item: 'TV with VAT · TV-VAT · GHS 3,000.00', deposit: '500', figures: ['GHS 600.00', 'GHS 900.00', 'GHS 4,500.00', 'GHS 4,000.00'], plan: '11 × GHS 333.33, then GHS 333.37.' },
+    { name: 'Kofi Boateng', staff: 'S-100', item: 'TV 32 inch · HP-TV · GHS 3,000.00', deposit: '', figures: ['GHS 900.00', 'GHS 3,900.00'], plan: '12 × GHS 325.00.' },
+    { name: 'Esi Mensah', staff: 'S-200', item: 'TV with VAT · HP-TV-VAT · GHS 3,000.00', deposit: '500', figures: ['GHS 600.00', 'GHS 900.00', 'GHS 4,500.00', 'GHS 4,000.00'], plan: '11 × GHS 333.33, then GHS 333.37.' },
   ];
   for (const { name, staff, item, deposit, figures, plan } of contracts) {
     await page.goto(`${till.base}/office#customer/new`);
