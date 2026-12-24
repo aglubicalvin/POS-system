@@ -5,7 +5,8 @@
 -- it. Remove the photos in the office pages first. The activity log keeps its rows.
 --
 -- All of it is one statement. So whatever runs this file undoes everything or nothing, and
--- nobody can add a photo between the check at the top and the end.
+-- nobody can add a photo between the check at the top and the end. If it stops with
+-- "could not obtain lock", somebody was using a witness just then: run it again.
 
 do $rollback$
 begin
@@ -15,6 +16,9 @@ begin
   if exists (select 1 from public.hire_purchase_form_photos) then
     raise exception 'photos of signed forms would be lost: nothing was undone';
   end if;
+  -- Removing a witness reads the witness and then waits for the customer. Waiting for that
+  -- here would be a deadlock.
+  lock table public.hire_purchase_witnesses, public.hire_purchase_form_photos in access exclusive mode nowait;
 
 drop trigger hire_purchase_witnesses_drop_photo on public.hire_purchase_witnesses;
 drop function public.witness_drop_photo();
