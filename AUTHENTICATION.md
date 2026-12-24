@@ -24,7 +24,7 @@ Effective capabilities:
 | Read admin data | RLS policies using `public.is_admin()` |
 | Write admin data | RPCs that raise `only administrators may …` |
 | Post/escalate/deny/close faults | RLS `faults_supervisor_all` + `is_supervisor()` + transition trigger |
-| Block/unblock a payment | `SECURITY DEFINER` trigger only (no client write path) |
+| Block/unblock a payment | `SECURITY DEFINER` trigger only, from the faults on that payment (no client write path) |
 | Process approvals | `process_approval_queues(p_user_id)` restricted to the caller |
 | Till permissions | `src/domain/permissions.ts` (discount ceilings, overrides) |
 
