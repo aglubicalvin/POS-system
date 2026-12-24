@@ -593,6 +593,59 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a take-back only takes back the money that was on the page`() {
+        contract(esi, 6_000, months = 2)
+        contract(kojo, 6_000, months = 2)
+        report("S-1" to 3_000L)
+        val line = line("S-1", 3_000)
+        markPaid(line, total = 3_000)
+        val seen = receiptOf(line) // two admins have the page open now
+        takeBack(line, "It is Kojo's")
+        decide(line, count = true, note = "It is Kojo's", customer = kojo)
+        markPaid(line, total = 3_000)
+        val before = everything()
+        office.refused(admin, "this line was recorded again meanwhile", TAKE_BACK_SEEN, UUID.randomUUID(), line, seen, "It is Kojo's")
+        assertEquals(before, everything())
+    }
+
+    @Test
+    fun `a transfer can turn out to be smaller than what was taken back from it`() {
+        contract(esi, 390_000, months = 12)
+        report("S-1" to 32_500L)
+        markPaid(line("S-1", 32_500), total = 32_500)
+        takeBack(line("S-1", 32_500), "The bank shows GHS 300.00")
+        correct(32_500, 30_000)
+        refusedCorrection("payroll_receipts_transfer_total_check", 0, from = 30_000)
+
+        report("S-1" to 30_000L)
+        decide(line("S-1", 30_000), count = true, note = "That is what came in")
+        markPaid(line("S-1", 30_000), total = 30_000)
+        assertEquals(listOf("32500", "2500", "30000", "part_paid"), month(esi))
+        refusedCorrection("GHS 300.00 of this transfer is already recorded", 29_999, from = 30_000)
+        assertBooksAgree()
+    }
+
+    @Test
+    fun `once no payroll money is left on it, a transaction number goes on one payment like any other`() {
+        val (first, second) = List(2) { contract(esi, 390_000, months = 12) }
+        report("S-1" to 65_000L)
+        val line = line("S-1", 65_000)
+        markPaid(line, total = 100_000, reference = "BNK-7") // the number of a customer's own transfer
+        takeBack(line, "Wrong transaction number")
+        byHand(first, 10_000, "BNK-7")
+        office.refused(
+            admin, "transaction number BNK-7 is already on another payment",
+            BY_TRANSFER, UUID.randomUUID(), second, 10_000L, "BNK-7",
+        )
+
+        // With payroll money on it, one transfer can pay both contracts, as before.
+        decide(line, count = true, note = "It was right after all")
+        markPaid(line, total = 100_000, reference = "BNK-7")
+        byHand(second, 10_000, "BNK-7")
+        assertBooksAgree()
+    }
+
+    @Test
     fun `a take-back needs an admin, a reason and a line whose money was recorded`() {
         contract(esi, 6_000, months = 2)
         report("S-1" to 3_000L, "X-9" to 100L)
@@ -1206,6 +1259,10 @@ class PayrollRulesTest {
         ),
     )
 
+    /** The receipt that this line's money is on now. */
+    private fun receiptOf(line: UUID): UUID? =
+        office.value("SELECT receipt_id FROM payroll_report_lines WHERE line_id = ?", line)?.let(UUID::fromString)
+
     private fun state(line: UUID) = office.value("SELECT state FROM payroll_report_lines WHERE line_id = ?", line)
 
     /** Planned for this month, still due, received through payroll, and how it stands. */
@@ -1301,7 +1358,7 @@ class PayrollRulesTest {
                      THEN 'processed'
                    ELSE 'pending' END
                 """,
-            "payroll payments the bank receipts don't know" to 
+            "payroll payments the bank receipts don't know" to
                 "SELECT ($payroll) - coalesce(sum(total), 0) + (SELECT coalesce(sum(amount), 0) FROM payroll_take_backs) FROM payroll_receipts",
             "bank transfers that brought in more than the bank shows" to
                 """
@@ -1327,6 +1384,7 @@ class PayrollRulesTest {
         const val CORRECT = "SELECT public.admin_correct_payroll_transfer(?, ?, ?, ?, ?)"
         const val REVERSE = "SELECT public.admin_reverse_hp_payment(?, ?, ?)"
         const val TAKE_BACK = "SELECT public.admin_take_back_payroll_line(?, ?, ?)"
+        const val TAKE_BACK_SEEN = "SELECT public.admin_take_back_payroll_line(?, ?, ?, ?)"
 
         /** What is left of this contract's oldest open instalment. */
         const val WAIVE =
