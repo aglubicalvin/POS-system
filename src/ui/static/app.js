@@ -128,12 +128,16 @@ function showLogin() {
   $('login-view').hidden = false;
   $('pair-view').hidden = true;
   $('till-view').hidden = true;
+  $('login-user').selectedIndex = 0;
   api('/api/users')
     .then((users) => {
       state.users = users;
+      const picked = $('login-user').value;
       $('login-user').innerHTML = users
         .map((u) => `<option value="${escapeHtml(u.userId)}">${escapeHtml(u.fullName)} (${escapeHtml(u.role)})</option>`)
         .join('');
+      // Somebody who has picked their name already keeps it. Their PIN would count as wrong for the first one.
+      if (users.some((u) => u.userId === picked)) $('login-user').value = picked;
     })
     .catch((error) => {
       if (error.body?.code !== 'device_not_paired') $('login-error').textContent = 'Till server unreachable.';
