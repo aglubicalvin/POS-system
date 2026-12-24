@@ -104,7 +104,7 @@ function receiptColumns(app, contract) {
 function paymentForm(app, contract) {
   const amount = moneyInput();
   const received = input('date', { value: today(), max: today(), min: contract.start_date });
-  const came = howItCame();
+  const came = howItCame(amount);
   return el('section', { class: 'office-card' }, el('h2', null, 'Record a payment'), saveForm({
     button: 'Record the payment',
     fields: el('div', { class: 'office-fields' },
