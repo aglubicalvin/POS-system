@@ -100,6 +100,7 @@ describe('serving the active brand pack', () => {
  * The real packs folder (src/ui/static/brands/) sits inside the till's static
  * files, so no tidied-up path may reach another pack through the ordinary file
  * handler: "..", ".", backslashes and upper case all resolve to the same folder.
+ * So does "::$INDEX_ALLOCATION" on Windows, where the till runs.
  */
 describe('the ordinary file handler never serves a brand pack', () => {
   let real: TillUiHandle;
@@ -120,6 +121,8 @@ describe('the ordinary file handler never serves a brand pack', () => {
       '/brand\\..\\brands\\sample-co\\brand.json',
       '/brand/%2e%2e/brands/sample-co/brand.json',
       '/brands/sample-co/logo-full.png',
+      '/brands::$INDEX_ALLOCATION/sample-co/brand.json',
+      '/brand/../brands:$I30:$INDEX_ALLOCATION/sample-co/brand.json',
     ]) {
       const res: { status: number; body: string } = await new Promise((resolve, reject) => {
         const req = request({ host: '127.0.0.1', port: real.port, path, method: 'GET' }, (r) => {

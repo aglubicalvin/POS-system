@@ -85,6 +85,11 @@ export function createConnection({
     until: now() + session.expires_in * 1000,
   });
 
+  /** An answer is only for the person who asked: they may have signed out since, and somebody else in. */
+  function sameAs(who) {
+    if (saved?.person !== who) throw new OfficeError('You are signed out.', { signedOut: true });
+  }
+
   /** One new token at a time: Supabase takes each refresh token once. */
   function refresh() {
     refreshing ??= (async () => {
@@ -95,12 +100,12 @@ export function createConnection({
       } catch (error) {
         throw new OfficeError(error.message); // nothing of the request itself was sent
       }
-      if (saved !== mine) throw new OfficeError('Please sign in again.', { signedOut: true });
+      sameAs(mine.person);
       if (answer.status !== 200) {
         keep(null);
         throw new OfficeError('Please sign in again.', { signedOut: true });
       }
-      keep({ ...mine, ...signedIn(answer.body) });
+      keep({ ...saved, ...signedIn(answer.body) }); // a click may have started the 15 minutes again
     })().finally(() => {
       refreshing = null;
     });
@@ -113,11 +118,17 @@ export function createConnection({
       throw new OfficeError('You were signed out after 15 minutes without use.', { signedOut: true });
     }
     if (!saved) throw new OfficeError('Please sign in.', { signedOut: true });
+    const who = saved.person;
+    async function sendAsThem() {
+      const answer = await send(path, { ...options, token: saved.token });
+      sameAs(who);
+      return answer;
+    }
     if (saved.until - now() < 60_000) await refresh();
-    let answer = await send(path, { ...options, token: saved?.token });
-    if (answer.status === 401 && saved) {
+    let answer = await sendAsThem();
+    if (answer.status === 401) {
       await refresh();
-      answer = await send(path, { ...options, token: saved?.token });
+      answer = await sendAsThem();
     }
     if (answer.status === 401) {
       keep(null);

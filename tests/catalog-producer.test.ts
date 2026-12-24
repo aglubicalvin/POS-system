@@ -44,7 +44,7 @@ describe('catalog and user event producers', () => {
     expect(event.aggregate_id).toBe(row.product_id);
     expect(event.status).toBe('pending');
     const payload = JSON.parse(event.payload as string);
-    expect(payload).toEqual({ ...row, price_set_at: row.updated_at });
+    expect(payload).toEqual({ ...row, price_after: null });
     // the payload is the same shape the pull relay sends: full row
     expect(Object.keys(payload)).toContain('unit_price');
   });
@@ -68,8 +68,8 @@ describe('catalog and user event producers', () => {
     const second = JSON.parse(rows[1]!.payload as string);
     expect(second).toMatchObject({ unit_price: 350, name: 'MTN SIM Card XL' });
 
-    // And the seqs stay ordered oldest-first for the drain.
-    expect(rows.map((r) => Number(r.seq))).toEqual([1, 2]);
+    // The newer one has the whole row, so the older one isn't sent any more.
+    expect(rows.map((r) => [Number(r.seq), r.status])).toEqual([[1, 'acked'], [2, 'pending']]);
   });
 
   it('a failed edit writes no row and no event', () => {

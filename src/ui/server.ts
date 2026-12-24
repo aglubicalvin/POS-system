@@ -1822,6 +1822,9 @@ function serveBrand(brand: LoadedBrand, res: ServerResponse, url: string): void 
 }
 
 function serveStatic(res: ServerResponse, relative: string): void {
+  // No file here needs other characters, and Windows opens the same folder or file by more
+  // names with them, such as "brands::$INDEX_ALLOCATION".
+  if (!/^[\w./-]+$/.test(relative)) return respondJson(res, 404, { error: 'not found' });
   const file = resolve(STATIC_DIR, relative);
   if (!file.startsWith(resolve(STATIC_DIR))) {
     return respondJson(res, 403, { error: 'forbidden' });

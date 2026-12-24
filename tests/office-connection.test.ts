@@ -137,6 +137,24 @@ describe('calling the database from the office pages', () => {
     expect(gone.connection.person()).toBeNull();
   });
 
+  it('a click while the sign-in is being renewed signs nobody out', async () => {
+    const shop = office({ answer: ({ path }) => void (path.includes('refresh_token') && shop.connection.used()) });
+    await shop.signIn();
+    for (let i = 0; i < 6; i += 1) {
+      shop.wait(10 * 60_000 - 1_500);
+      shop.connection.used();
+    }
+    shop.wait(6_000);
+    for (const name of ['a', 'b']) expect(await shop.connection.call(name)).toBe('done');
+    expect(shop.calls()).toEqual(['a Bearer token-2', 'b Bearer token-2']);
+  });
+
+  it('hands nothing to a page whose person signed out before the answer came', async () => {
+    const shop = office({ answer: ({ path }) => void (path.includes('rpc') && shop.connection.signOut()) });
+    await shop.signIn();
+    await expect(shop.connection.call('admin_create_shop_key')).rejects.toMatchObject({ signedOut: true });
+  });
+
   it('shows what our own functions say, and never the database’s inner messages', async () => {
     const told = async (status: number, body: unknown) => {
       const shop = office({ answer: ({ path }) => (path.includes('rpc') ? { status, body } : undefined) });
