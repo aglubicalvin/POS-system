@@ -578,11 +578,12 @@ class PayrollRulesTest {
         val line = line("S-1", 3_000)
         markPaid(line, total = 3_000)
         val request = UUID.randomUUID()
+        val seen = receiptOf(line)
         takeBack(line, "Not in the bank yet", request)
         decide(line, count = true, note = "Now it is")
         markPaid(line, total = 3_000, reference = "BNK-2")
         val before = everything()
-        takeBack(line, "Not in the bank yet", request) // late, and the money has come since
+        takeBack(line, "Not in the bank yet", request, from = seen) // late, and the money has come since
         assertEquals(before, everything())
         refusedTakeBack("this request already took back another line, or gave another reason", line, "Another reason", request)
 
@@ -604,7 +605,7 @@ class PayrollRulesTest {
         decide(line, count = true, note = "It is Kojo's", customer = kojo)
         markPaid(line, total = 3_000)
         val before = everything()
-        office.refused(admin, "this line was recorded again meanwhile", TAKE_BACK_SEEN, UUID.randomUUID(), line, seen, "It is Kojo's")
+        office.refused(admin, "this line was recorded again meanwhile", TAKE_BACK, UUID.randomUUID(), line, seen, "It is Kojo's")
         assertEquals(before, everything())
     }
 
@@ -657,8 +658,8 @@ class PayrollRulesTest {
         refusedTakeBack("line not found", UUID.randomUUID())
         refusedTakeBack("say why", line, " x ")
         refusedTakeBack("this request has no ID", line, request = null)
-        office.refused(manager, "only an admin", TAKE_BACK, UUID.randomUUID(), line, "Mine")
-        office.refused(null, "permission denied", TAKE_BACK, UUID.randomUUID(), line, "Mine", role = "anon")
+        office.refused(manager, "only an admin", TAKE_BACK, UUID.randomUUID(), line, receiptOf(line), "Mine")
+        office.refused(null, "permission denied", TAKE_BACK, UUID.randomUUID(), line, receiptOf(line), "Mine", role = "anon")
         office.refused(admin, "permission denied", "DELETE FROM public.payroll_take_backs RETURNING 1")
         office.run("UPDATE hire_purchase_contracts SET status = 'cancelled'")
         refusedTakeBack("this contract is cancelled", line)
@@ -1216,12 +1217,15 @@ class PayrollRulesTest {
         office.refused(admin, reason, paidSql(on), request, lines.joinToString(",", "{", "}"), reference, total)
     }
 
-    private fun takeBack(line: UUID, reason: String, request: UUID = UUID.randomUUID(), by: UUID = admin) {
-        office.rows(by, TAKE_BACK, request, line, reason)
+    /** [from] is the receipt that the admin saw this line on. */
+    private fun takeBack(
+        line: UUID, reason: String, request: UUID = UUID.randomUUID(), by: UUID = admin, from: UUID? = receiptOf(line),
+    ) {
+        office.rows(by, TAKE_BACK, request, line, from, reason)
     }
 
     private fun refusedTakeBack(reason: String, line: UUID, why: String = "Because", request: UUID? = UUID.randomUUID()) {
-        office.refused(admin, reason, TAKE_BACK, request, line, why)
+        office.refused(admin, reason, TAKE_BACK, request, line, receiptOf(line), why)
     }
 
     /** The bank shows another amount for the whole transfer than the one that was typed. */
@@ -1261,7 +1265,7 @@ class PayrollRulesTest {
 
     /** The receipt that this line's money is on now. */
     private fun receiptOf(line: UUID): UUID? =
-        office.value("SELECT receipt_id FROM payroll_report_lines WHERE line_id = ?", line)?.let(UUID::fromString)
+        office.rows("SELECT receipt_id FROM payroll_report_lines WHERE line_id = ?", line).singleOrNull()?.single()?.let(UUID::fromString)
 
     private fun state(line: UUID) = office.value("SELECT state FROM payroll_report_lines WHERE line_id = ?", line)
 
@@ -1383,8 +1387,7 @@ class PayrollRulesTest {
         const val DECIDE = "SELECT public.admin_resolve_payroll_line(?, ?, ?, ?)"
         const val CORRECT = "SELECT public.admin_correct_payroll_transfer(?, ?, ?, ?, ?)"
         const val REVERSE = "SELECT public.admin_reverse_hp_payment(?, ?, ?)"
-        const val TAKE_BACK = "SELECT public.admin_take_back_payroll_line(?, ?, ?)"
-        const val TAKE_BACK_SEEN = "SELECT public.admin_take_back_payroll_line(?, ?, ?, ?)"
+        const val TAKE_BACK = "SELECT public.admin_take_back_payroll_line(?, ?, ?, ?)"
 
         /** What is left of this contract's oldest open instalment. */
         const val WAIVE =

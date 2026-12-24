@@ -1370,7 +1370,7 @@ class CleanReplayMigrationTest {
                 db, "0015_payroll_take_back.rollback.sql", admin,
                 // What it does first: the payroll lock, and a look whether the request came before.
                 "SELECT pg_advisory_xact_lock(hashtextextended('payroll', 0)), (SELECT count(*) FROM payroll_take_backs)",
-                meanwhile = "SELECT admin_take_back_payroll_line(gen_random_uuid(), '$line', 'Wrong month')",
+                meanwhile = "SELECT admin_take_back_payroll_line(gen_random_uuid(), line_id, receipt_id, 'Wrong month') FROM payroll_report_lines",
             )
             assertEquals("Wrong month", scalarString(db, "SELECT reason FROM payroll_take_backs"))
         }
@@ -1483,7 +1483,7 @@ class CleanReplayMigrationTest {
             "admin_preview_payroll_report(text,jsonb)", "admin_import_payroll_report(uuid,text,text,jsonb)",
             "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
             "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(uuid,text,bigint,bigint,text)",
-            "admin_take_back_payroll_line(uuid,uuid,text)", "office_note_payroll_line(uuid,text)",
+            "admin_take_back_payroll_line(uuid,uuid,uuid,text)", "office_note_payroll_line(uuid,text)",
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
             "office_remove_witness(uuid)", "office_hp_list()",
