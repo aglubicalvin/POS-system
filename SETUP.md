@@ -207,13 +207,13 @@ PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
 Expected: 34 tables, all with row level security, 6 views, 25 policies,
-36 functions, 4 triggers.
+38 functions, 6 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of
 its tables, a table, view or function that the public key, which ships inside the
-phone app, can still use, or a table that signed-in users can change directly when
-only a function should:
+phone app, can still use, a table that signed-in users can change directly when
+only a function should, or a missing trigger that checks or logs such a change:
 
 ```sql
 select c.relname as name, x.*
@@ -238,6 +238,10 @@ from pg_proc p
 where p.pronamespace = 'public'::regnamespace
   and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)
   and has_function_privilege('anon', p.oid, 'EXECUTE')
+union all
+select 'missing: ' || t.name, null, null, null, null, null
+from (values ('faults_payment_block_refresh'), ('customers_log_change')) as t (name)
+where not exists (select 1 from pg_trigger g where g.tgname = t.name and g.tgenabled <> 'D')
 order by 1;
 ```
 
