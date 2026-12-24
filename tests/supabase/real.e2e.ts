@@ -243,6 +243,41 @@ test.describe('the shop\'s till', () => {
   });
 });
 
+// Both are written straight to the tables, so only the database can hold the line.
+test('a fault blocks only a payment of its own sale, and a changed staff number is logged once', async () => {
+  const supervisor = await person('Yaw Supervisor', 'admin');
+  await owner('update public.profiles set is_supervisor = true where id = $1', supervisor.id);
+  const [[sale, payment], [otherSale, otherPayment]] = await table(`select distinct on (sale_id) sale_id, payment_id
+    from public.payments where status = 'confirmed' and not blocked order by sale_id, payment_id limit 2`) as [[string, string], [string, string]];
+  const report = (id: string, on: string) => api(supervisor, 'faults', {
+    fault_id: id, sale_id: sale, payment_id: on, reported_by_user_id: supervisor.id, issue_summary: 'Broken on arrival', status: 'posted', is_defect: true,
+  });
+  const change = (path: string, body: object, who = supervisor) => api(who, path, body, 'PATCH');
+  const blocked = async () => (await table('select payment_id from public.payments where blocked')).flat();
+  const done = { status: 204, body: null };
+  const refused = (message: string) => ({ status: 400, body: expect.objectContaining({ message }) });
+  const foreign = refused(`payment ${otherPayment} is not a payment of sale ${sale}`);
+
+  expect(await report('F-1', otherPayment)).toEqual(foreign);
+  for (const id of ['F-1', 'F-2']) expect((await report(id, payment)).status).toBe(201);
+  expect(await change('faults?fault_id=eq.F-2', { is_defect: false })).toEqual(done);
+  expect(await blocked(), 'the first fault still blocks it').toEqual([payment]);
+  expect(await change('faults?fault_id=eq.F-1', { payment_id: otherPayment })).toEqual(foreign);
+  expect(await change('faults?fault_id=eq.F-1', { sale_id: otherSale, payment_id: otherPayment })).toEqual(done);
+  expect(await blocked(), 'the fault is on the other payment now').toEqual([otherPayment]);
+  expect((await change(`payments?payment_id=eq.${otherPayment}`, { blocked: false })).status).toBe(403);
+  expect(await change('faults?fault_id=eq.F-1', { is_defect: false })).toEqual(done);
+  expect(await blocked()).toEqual([]);
+
+  // As the phone app saves a customer: the form as a whole, and pressed twice.
+  const [[customer]] = await table("select customer_id from public.customers where staff_number = 'S-100'") as [[string]];
+  const save = (body: object) => change(`customers?customer_id=eq.${customer}`, { full_name: 'Kofi Boateng', updated_at: new Date().toISOString(), ...body }, admin);
+  for (const time of ['first', 'second']) expect(await save({ staff_number: 'S-101' }), `the ${time} time`).toEqual(done);
+  expect(await save({ customer_id: newUuid() })).toEqual(refused('the ID of a customer never changes'));
+  expect(await table(`select actor_id, details->'staff_number'->>'from', details->'staff_number'->>'to'
+    from public.audit_log where action = 'customer.changed' and entity_id = '${customer}'`)).toEqual([[admin!.id, 'S-100', 'S-101']]);
+});
+
 test('the public key and a cashier see nothing, a manager only what the office shows', async () => {
   await owner(`insert into public.faults (fault_id, sale_id, reported_by_user_id, issue_summary)
     select gen_random_uuid()::text, sale_id, $1, 'Broken on arrival' from public.sales limit 1`, admin!.id);
