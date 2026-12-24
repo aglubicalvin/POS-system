@@ -26,17 +26,22 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
       el('button', { type: 'button', onclick: show }, 'Show private details'));
   }
 
+  const read = () => connection.call('office_read_private_details', { p_customer_id: customerId });
+  const failed = (error) => {
+    hide();
+    problem.textContent = error.message;
+  };
+
   async function show(event) {
     event?.target.setAttribute('disabled', '');
     try {
-      const details = await connection.call('office_read_private_details', { p_customer_id: customerId });
+      const details = await read();
       fill(box,
         el('div', { class: 'office-head' }, el('h2', null, 'Private details'), el('button', { type: 'button', onclick: hide }, 'Hide')),
         customerForm(details),
         contractId && witnessForm(details.witnesses));
     } catch (error) {
-      hide();
-      problem.textContent = error.message;
+      failed(error);
     }
   }
 
@@ -100,19 +105,35 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
         save: (_, fields) => save(id, fields),
         saved: () => show(),
       }),
-      mine && formPhoto(connection, mine, () => show()),
+      mine && photoOf(mine),
       mine && el('button', { type: 'button', class: 'is-danger', onclick: () => remove(mine) }, 'Remove this witness'),
     ];
   }
 
+  /** The photo's part is drawn anew by itself, so what somebody typed above it stays. */
+  function photoOf(witness) {
+    const part = formPhoto(connection, witness, async () => {
+      if (!part.isConnected) return;
+      try {
+        const now = (await read()).witnesses.find((w) => w.witness_id === witness.witness_id);
+        if (!now) throw new Error('Somebody removed this witness meanwhile.');
+        part.replaceWith(photoOf(now));
+      } catch (error) {
+        failed(error);
+      }
+    });
+    return part;
+  }
+
   async function remove(witness) {
-    if (!(await ask({ title: `Remove ${witness.full_name} as a witness?`, lines: ['The activity log keeps who removed it.'], button: 'Remove' }))) return;
+    const lines = ['The activity log keeps who removed it.'];
+    if (witness.photo_id) lines.unshift('The photo of the signed form is removed too, for good.');
+    if (!(await ask({ title: `Remove ${witness.full_name} as a witness?`, lines, button: 'Remove' }))) return;
     try {
       await connection.call('office_remove_witness', { p_witness_id: witness.witness_id });
       await show();
     } catch (error) {
-      hide();
-      problem.textContent = error.message;
+      failed(error);
     }
   }
 

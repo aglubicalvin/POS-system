@@ -54,7 +54,7 @@ trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events
 | `customers` | `customer_id` uuid | Staff number, company, phone, payment preference |
 | `customer_private_details` | `customer_id` | Ghana card number, district or station; reached only through functions that log it |
 | `hire_purchase_witnesses` | `witness_id` | One per contract: name, phone, Ghana card, address, when the paper form was signed; a removed one keeps only its ID; reached the same way |
-| `hire_purchase_form_photos` | `witness_id` | The photo of the signed form, as a JPEG of up to 500 KB, and who added it; reached the same way |
+| `hire_purchase_form_photos` | `photo_id` | The photo of the signed form, as a JPEG of up to 500 KB, and who added it; one for each witness, reached the same way. A removed photo leaves an empty row, so the same request can't bring it back |
 | `shop_keys` | `key_id` | Till servers that may send records: name, a hash of the secret, when it last called; reached only through functions |
 | `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came off the salary for it, and whether that makes it part paid or paid |
 | `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |
@@ -98,7 +98,7 @@ erDiagram
   customers ||--o| customer_private_details : has
   customers ||--o{ hire_purchase_contracts : signs
   hire_purchase_contracts |o--o| hire_purchase_witnesses : witnessed_by
-  hire_purchase_witnesses ||--o| hire_purchase_form_photos : signed_on
+  hire_purchase_witnesses ||--o{ hire_purchase_form_photos : signed_on
   hire_purchase_contracts ||--o{ hire_purchase_payments : schedules
   hire_purchase_contracts ||--o{ hire_purchase_receipts : receives
   payments ||--o| hire_purchase_receipts : is

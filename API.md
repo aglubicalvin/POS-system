@@ -160,9 +160,9 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `office_save_private_details` | `(uuid, text, text)` | Save the Ghana card and the district or station; `null` leaves a field, an empty text removes it; manager or admin |
 | `office_save_witness` | `(uuid, uuid, uuid, text, text, text, text, date)` | A witness, before or after the contract is made; manager or admin |
 | `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake, for good, with the photo of the form; manager or admin |
-| `office_save_form_photo` | `(uuid, text)` | The photo of a witness's signed form, a JPEG of up to 500 KB as base64; another one takes its place; manager or admin; logged |
+| `office_save_form_photo` | `(uuid, uuid, text)` | Request ID, witness, and the photo of the signed form: a JPEG of up to 500 KB as base64. The same request again changes nothing, and it is refused while there is a photo; manager or admin; logged |
 | `office_open_form_photo` | `(uuid) → text` | That photo, as base64; manager or admin; each call goes in the activity log |
-| `office_remove_form_photo` | `(uuid)` | Remove it for good; manager or admin; logged |
+| `office_remove_form_photo` | `(uuid, uuid)` | Witness and photo: remove that one for good; manager or admin; logged |
 | `office_private_details_masked` | `(uuid = null) → jsonb` | The same details masked, for lists; manager or admin |
 | `office_hp_list` | `() → jsonb` | Every contract with the paper form's columns, district or station in full; manager or admin; each call goes in the activity log |
 | `admin_create_shop_key` | `(uuid, text) → text` | Connect a shop's till server. The answer is its secret, shown this once: the database keeps only a hash. The same request again gives the same key a new secret, until a till has used it |

@@ -13,7 +13,7 @@ begin
   -- Whoever is adding one right now finishes first, so nothing is missed. That starts with
   -- a lock on the customer.
   lock table public.customers in access exclusive mode;
-  if exists (select 1 from public.hire_purchase_form_photos) then
+  if exists (select 1 from public.hire_purchase_form_photos where photo is not null) then
     raise exception 'photos of signed forms would be lost: nothing was undone';
   end if;
   -- Removing a witness reads the witness and then waits for the customer. Waiting for that
@@ -22,9 +22,9 @@ begin
 
 drop trigger hire_purchase_witnesses_drop_photo on public.hire_purchase_witnesses;
 drop function public.witness_drop_photo();
-drop function public.office_remove_form_photo(uuid);
+drop function public.office_remove_form_photo(uuid, uuid);
 drop function public.office_open_form_photo(uuid);
-drop function public.office_save_form_photo(uuid, text);
+drop function public.office_save_form_photo(uuid, uuid, text);
 drop function public.form_photo_witness(uuid);
 
 -- As in 0013.
