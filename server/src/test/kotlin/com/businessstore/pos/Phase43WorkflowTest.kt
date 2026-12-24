@@ -336,20 +336,22 @@ class Phase43WorkflowTest {
         val paymentId = insertPayment(saleId, "mobile_money", 5000, "MM-DIRECT")
 
         // Not even an administrator may forge a reconciliation through PostgREST:
-        // the payments policy is SELECT-only, so reconciliation stays RPC-only.
-        val adminUpdate = db.read { conn ->
-            conn.createStatement().use { it.execute("SET ROLE authenticated") }
-            try {
-                setJwtSubject(conn, admin)
-                conn.prepareStatement("UPDATE payments SET reconciled_at = now() WHERE payment_id = ?").use { st ->
-                    st.setString(1, paymentId)
-                    st.executeUpdate()
+        // signed-in users have no write right on payments (0010), so it stays RPC-only.
+        val adminUpdate = assertFailsWith<SQLException> {
+            db.read { conn ->
+                conn.createStatement().use { it.execute("SET ROLE authenticated") }
+                try {
+                    setJwtSubject(conn, admin)
+                    conn.prepareStatement("UPDATE payments SET reconciled_at = now() WHERE payment_id = ?").use { st ->
+                        st.setString(1, paymentId)
+                        st.executeUpdate()
+                    }
+                } finally {
+                    conn.createStatement().use { it.execute("RESET ROLE") }
                 }
-            } finally {
-                conn.createStatement().use { it.execute("RESET ROLE") }
             }
         }
-        assertEquals(0, adminUpdate)
+        assertTrue(adminUpdate.message.orEmpty().contains("permission denied"), adminUpdate.message)
         assertEquals(listOf("0"), queryStrings("SELECT count(*) FROM payments WHERE reconciled_at IS NOT NULL"))
 
         // A cashier cannot insert a customer or rewrite a payment.
@@ -371,19 +373,21 @@ class Phase43WorkflowTest {
             customerInsert.message,
         )
 
-        val cashierUpdate = db.read { conn ->
-            conn.createStatement().use { it.execute("SET ROLE authenticated") }
-            try {
-                setJwtSubject(conn, cashier)
-                conn.prepareStatement("UPDATE payments SET amount = 1 WHERE payment_id = ?").use { st ->
-                    st.setString(1, paymentId)
-                    st.executeUpdate()
+        val cashierUpdate = assertFailsWith<SQLException> {
+            db.read { conn ->
+                conn.createStatement().use { it.execute("SET ROLE authenticated") }
+                try {
+                    setJwtSubject(conn, cashier)
+                    conn.prepareStatement("UPDATE payments SET amount = 1 WHERE payment_id = ?").use { st ->
+                        st.setString(1, paymentId)
+                        st.executeUpdate()
+                    }
+                } finally {
+                    conn.createStatement().use { it.execute("RESET ROLE") }
                 }
-            } finally {
-                conn.createStatement().use { it.execute("RESET ROLE") }
             }
         }
-        assertEquals(0, cashierUpdate)
+        assertTrue(cashierUpdate.message.orEmpty().contains("permission denied"), cashierUpdate.message)
         assertEquals(
             listOf("5000"),
             queryStrings("SELECT amount FROM payments WHERE payment_id = ?", paymentId),

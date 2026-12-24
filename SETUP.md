@@ -184,14 +184,15 @@ guarantee and reports `database_identity=confirmed_by_tls_and_expected_target`
 when the session does not expose a project suffix. The project identity is
 ultimately the operator's `POS_EXPECTED_TARGET` assertion, backed by verified TLS.
 
-To apply migrations `0001`-`0009` afterwards (deliberate, separate step):
+To apply migrations `0001`-`0010` afterwards (deliberate, separate step):
 
 ```bash
 supabase projects list
 for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
          0004_rpc_search_path_hardening 0005_customers_payroll_hirepurchase \
          0006_phase43_workflows 0007_mobile_money_reconciliation \
-         0008_authorize_admin_policies 0009_phase47_faults; do
+         0008_authorize_admin_policies 0009_phase47_faults \
+         0010_lock_open_tables; do
   supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql"
 done
 ```
@@ -205,7 +206,44 @@ CHECK_URL=jdbc:postgresql://<host>:5432/postgres CHECK_USER=… CHECK_PASS=… \
 PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
-Expected: 30 tables, 6 views, 20 policies, 12 functions, 5 triggers.
+Expected: 30 tables, all with row level security, 6 views, 21 policies,
+17 functions, 6 triggers.
+
+Then run this check in the Supabase SQL editor (it only reads). It must return
+**no rows**. A row is a table without access rules, a view that skips the rules of
+its tables, a table, view or function that the public key, which ships inside the
+phone app, can still use, a table that signed-in users can change directly when
+only a function should, or a missing trigger that checks or logs such a change:
+
+```sql
+select c.relname as name, x.*
+from pg_class c
+cross join lateral (
+  select c.relrowsecurity or coalesce('security_invoker=true' = any (c.reloptions), false) as follows_access_rules,
+         has_any_column_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE')
+           or has_table_privilege('anon', c.oid, 'DELETE, TRUNCATE') as public_can_reach,
+         has_any_column_privilege('authenticated', c.oid, 'SELECT') as signed_in_can_read,
+         has_any_column_privilege('authenticated', c.oid, 'INSERT, UPDATE') as signed_in_can_write,
+         has_table_privilege('authenticated', c.oid, 'DELETE, TRUNCATE') as signed_in_can_delete
+) x
+where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm')
+  and (x.public_can_reach
+       or (not x.follows_access_rules and (c.relkind in ('r', 'p') or x.signed_in_can_read))
+       or x.signed_in_can_delete
+       or (x.signed_in_can_write
+           and c.relname not in ('customers', 'payroll_deductions', 'faults', 'approval_queues')))
+union all
+select p.oid::regprocedure::text, null, true, null, null, null
+from pg_proc p
+where p.pronamespace = 'public'::regnamespace
+  and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)
+  and has_function_privilege('anon', p.oid, 'EXECUTE')
+union all
+select 'missing: ' || t.name, null, null, null, null, null
+from (values ('faults_payment_block_refresh'), ('customers_log_change'), ('customers_keep_id')) as t (name)
+where not exists (select 1 from pg_trigger g where g.tgname = t.name and g.tgenabled <> 'D')
+order by 1;
+```
 
 ### Migration runner exit codes (`server/tools/ApplyMigration.java`)
 

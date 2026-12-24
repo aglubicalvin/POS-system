@@ -2,6 +2,9 @@
 
 Status: **NO-GO** (updated 2026-11-01, after the view security assessment and the
 dev rebuild).
+**Correction (2026-12-22):** row 5 below said PASS, but 14 of the 30 tables had no row
+level security, `users` with the staff PIN hashes included. Migration `0010` closes
+them. Apply it before any project holds shop data (§4, "Found later").
 Scope: migrations `0001`–`0009`, RLS policies, **all six database views**, RPC
 grants, triggers, the canonical POS schema, payment/reconciliation integrity,
 PII and audit-log retention, and the deployment/rollback/recovery procedure.
@@ -18,7 +21,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | 2 | Database | Production catalog matches the reference fingerprint | **OPEN** — no authorized production access; do not assume parity |
 | 3 | Database | Dev reconciled with the committed chain | **PASS** (2026-11-01 rebuild, §3) |
 | 4 | Database | All six views use `security_invoker`, grant only to `authenticated`, refuse anon at REST | **PASS** (§5) |
-| 5 | Security | RLS on every client-reachable table; anon denied at REST | **PASS** (43/43 E2E + catalog probe) |
+| 5 | Security | RLS on every table; anon denied at REST | **OPEN until `0010` is applied** — the earlier PASS (43/43 E2E) only checked the 16 tables that had RLS |
 | 6 | Security | RPC EXECUTE limited to `authenticated`; anon denied | **PASS** |
 | 7 | Security | SECURITY DEFINER functions pinned to `search_path = ""` | **PASS** — 12/12 |
 | 8 | Security | Secret material absent from the repo, Git history and client bundle | **PASS** (§4.2) |
@@ -43,6 +46,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Functions | 12 — all `search_path=""` |
 | Triggers | 5 |
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
+| Changed by `0010` | 21 policies (20 `TO authenticated`), 17 functions, 6 triggers (each counted once: 3 before), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -105,6 +109,35 @@ Verified good:
 - All 12 public functions pin `search_path = ""`.
 - All six views are `security_invoker` with no `anon` grant (§5).
 
+Found later (2026-12-22, by reading the SQL):
+- 14 tables never got row level security: `users` (staff PIN hashes), `devices`,
+  `device_tokens`, `device_sync_state`, `shifts`, `stock_movements`, `suppliers`,
+  `goods_received`, `goods_received_items`, `receipt_counters`, `outbox`,
+  `processed_events`, `pending_events`, `rejected_events`. The checks above never
+  looked at them. With the grants described in §4.1, anyone with the public key
+  could read and change them.
+- On projects with Supabase's old default rights, an admin's session could also
+  change instalments and contracts directly, around the functions that check the
+  change and keep the balances in step.
+- Fixed by `0010_lock_open_tables`: rules on for all 14, no table or view right for
+  the public key, direct writes only where the app needs them, and later tables start
+  closed. `SETUP.md` has a read-only query that lists any table or view still open to
+  the public key, any view that skips the access rules, and any table that signed-in
+  users can change when only a function should. Run it on every project after applying
+  the migrations.
+- **Still open:** an admin can add a payroll deduction, or change its status, amount or
+  customer directly, with nothing in the activity log. The payroll migration replaces the
+  phone app's form and takes that right away.
+
+Found later (2026-12-24, in the review of `0010`):
+- A supervisor could block any payment, by reporting a fault on one sale that named
+  another sale's payment. A second fault could clear the first one's block.
+- An admin could change a customer's staff number without a trace, and payroll money is
+  matched by it. Swapping two customers' IDs did the same.
+- Fixed by `0010` too: a fault can only name a payment of its own sale, the block is
+  worked out from every fault on the payment, a changed staff number goes in the activity
+  log, and a customer's ID never changes. The query in `SETUP.md` also names these triggers when they are missing.
+
 ### 4.1 `profiles_self_read` — precise semantics
 
 `{public}` in `pg_policies.roles` means "applies to every role", including
@@ -122,6 +155,9 @@ Result, verified at REST and in the embedded replay: an anonymous read of
 `authenticated` would be cosmetic — the predicate already makes it safe — but the
 grant is what keeps the fail-closed behavior from depending on RLS alone. The
 REST negative suite covers the anonymous profile read explicitly.
+
+Since `0010`, `anon` no longer has that grant: an anonymous read of `profiles`, or of
+any other table, is refused with `permission denied` before RLS is reached.
 
 ### 4.2 Service-role key — classification corrected
 
