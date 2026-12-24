@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { newProjectSql } from '../../scripts/new-project-sql.ts';
 import { newUuid } from '../../src/domain/ids.ts';
@@ -44,7 +44,8 @@ const strings = (rows: Array<Record<string, unknown>>) => rows.map((row) => Obje
 test('one paste sets up an empty project, once', async () => {
   // As the SQL Editor sends it: everything in one go.
   await owner(newProjectSql('.'));
-  expect(strings(await owner('select count(*), max(version) from supabase_migrations.schema_migrations'))[0]![0]).toBe('16');
+  const migrations = readdirSync('supabase/migrations').filter((file) => !file.endsWith('.rollback.sql'));
+  expect(strings(await owner('select count(*) from supabase_migrations.schema_migrations'))).toEqual([[String(migrations.length + 1)]]);
   await expect(owner(newProjectSql('.'))).rejects.toThrow('nothing was changed');
   // The API needs a moment to see the new tables. Until then it answers "not found".
   await owner("notify pgrst, 'reload schema'");

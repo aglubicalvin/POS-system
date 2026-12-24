@@ -50,7 +50,7 @@ jobs:
           mkdir -p "$SHOP"
           supabase init --workdir "$SHOP"
           supabase start --workdir "$SHOP" -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
-          supabase status --workdir "$SHOP" -o env > "$SHOP/keys.env"
+          supabase status --workdir "$SHOP" -o env | grep -E '^[A-Z0-9_]+=' > "$SHOP/keys.env"
 
       - name: Install Playwright's Chromium
         run: npx playwright install --with-deps chromium
