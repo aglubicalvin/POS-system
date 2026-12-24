@@ -222,6 +222,7 @@ test('the till sells, its sale reaches the office once, and its manager reads th
   await expect(page.locator('.till-page')).toContainText('GHS 3,850.00');
   await expect(page.locator('.till-page').getByRole('button', { name: /Record|Reverse|Waive/ })).toHaveCount(0);
 
+  await page.click('#logout');
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await expect(page.locator('nav.till-menu').getByRole('button', { name: 'Hire purchase', exact: true })).toHaveCount(0);
   const sales = async () => Number((await owner('select count(*) as n from public.sales'))[0]!.n);

@@ -56,12 +56,18 @@ export async function person(name: string, role: 'admin' | 'manager' | 'cashier'
   return { id, name, email, password };
 }
 
-/** Calls the API as that person, or with the public key alone. */
+const tokens = new Map<string, string>();
+
+/** Calls the API as that person, or with the public key alone. Everybody signs in once: Supabase limits how often. */
 export async function api(who: Person | null, path: string, body?: object): Promise<{ status: number; body: unknown }> {
-  const token = who && (await auth('token?grant_type=password', publicKey, { email: who.email, password: who.password })).access_token;
+  if (who && !tokens.has(who.id)) {
+    const { access_token: token } = await auth('token?grant_type=password', publicKey, { email: who.email, password: who.password });
+    tokens.set(who.id, String(token));
+  }
+  const token = who && tokens.get(who.id);
   const answer = await fetch(`${url}/rest/v1/${path}`, {
     method: body ? 'POST' : 'GET',
-    headers: { apikey: publicKey, ...(token ? { authorization: `Bearer ${String(token)}` } : {}), 'content-type': 'application/json' },
+    headers: { apikey: publicKey, ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const text = await answer.text();
