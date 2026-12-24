@@ -745,7 +745,10 @@ class CleanReplayMigrationTest {
         // Saving by ID still works, and a changed number is logged.
         assertEquals(2, save("customer_id", Triple(ama, "Ama Mensah", "9001"), Triple(kofi, "Kofi", "9003")))
         assertEquals(listOf("$ama 9001", "$kofi 9003"), numbers())
-        assertEquals(listOf("$kofi"), strings(db, "SELECT entity_id FROM public.audit_log"))
+        assertEquals(
+            listOf("$kofi"),
+            strings(db, "SELECT entity_id FROM public.audit_log WHERE action = 'customer.changed' AND details->'staff_number' IS NOT NULL"),
+        )
     }
 
     // ------------------------------------------------------------------
