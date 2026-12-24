@@ -121,10 +121,14 @@ export function openDialog(title, ...content) {
   return dialog;
 }
 
-/** For when a form goes away before its lost answer was found out. */
+/** For when a form goes away before anybody knows whether its entry was saved. */
 export const LOST_ENTRY = 'It isn\'t known whether your last entry was saved. Look for it before you enter it again.';
-/** Whether a form in here still waits for its lost answer. */
+/** Whether a form in here waits for its answer, or lost it. */
 export const isUnsure = (page = document) => page.querySelector('form[data-unsure]') !== null;
+
+let onItsWay = Promise.resolve();
+/** Settles once everything these forms have sent is answered, or will never be. */
+export const answered = () => onItsWay;
 
 /**
  * A form in a dialog, for one decision. `saved` gives the sentence to show afterwards.
@@ -142,7 +146,8 @@ export function formDialog(app, { title, lines = [], save, saved, ...form }) {
       },
       saved(result, details) {
         note = saved(result, details);
-        dialog.close();
+        if (dialog.open) dialog.close();
+        else app.reload(note); // it was closed before the answer came
       },
     }),
     el('button', { type: 'button', onclick: () => dialog.close() }, 'Go back'));
@@ -218,7 +223,10 @@ export function saveForm({ fields, button, read, check, save, saved, refused }) 
       box.disabled = true;
       press.textContent = 'Saving…';
       press.disabled = true;
-      const answer = await request.run(details);
+      form.toggleAttribute('data-unsure', true); // whoever leaves now doesn't know how it ends
+      const asked = request.run(details);
+      onItsWay = Promise.allSettled([onItsWay, asked]);
+      const answer = await asked;
       form.removeAttribute('data-unsure'); // before the next page asks
       saved(answer, details);
     } catch (error) {

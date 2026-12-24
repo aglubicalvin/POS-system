@@ -37,7 +37,7 @@ describe('the office pages on the till server', () => {
       await till!.close();
     }
     // Other ways to write the same file. Windows takes capitals for the same name.
-    for (const path of ['/office//index.html', '/office/Index.html']) {
+    for (const path of ['/office//index.html', '/office/Index.html', '/office/index.html::$DATA', '/office/INDEX~1.HTM']) {
       expect((await get(path, DATABASE)).status, path).toBe(404);
       till!.server.closeAllConnections();
       await till!.close();

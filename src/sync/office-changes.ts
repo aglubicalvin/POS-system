@@ -29,22 +29,29 @@ export function applyOfficeStock(db: Db, change: OfficeStockChange): void {
 }
 
 /**
- * Of the prices set on the till and in the office the later one counts. Supabase decides
- * which one that is, and the till follows, so a wrong clock here can't keep an old price.
+ * A price from the office counts until the till has it. So the till takes over every change of
+ * the office that it doesn't have yet, and says with every record of the product which one it
+ * had last. A price set here after that counts again: it stays, and Supabase takes it over.
  */
 export function followOfficePrices(db: Db, prices: OfficePrice[], deviceId: string): void {
   const products = new Map(
-    all<{ product_id: string; sku: string; unit_price: number }>(db, 'SELECT product_id, sku, unit_price FROM products').map((row) => [row.product_id, row]),
+    all<{ product_id: string; sku: string; unit_price: number; price_after: string | null }>(
+      db,
+      `SELECT p.product_id, p.sku, p.unit_price, r.price_after
+         FROM products p LEFT JOIN sync_rows r ON r.kind = 'product' AND r.id = p.product_id`,
+    ).map((row) => [row.product_id, row]),
   );
   for (const { productId, price, changeId } of prices) {
     const product = products.get(productId);
-    if (!product || product.unit_price === price || isUndecided(db, productId)) continue;
+    if (!product) continue;
+    if (product.price_after === changeId && (product.unit_price === price || isUnsent(db, productId))) continue;
+    run(db, "UPDATE sync_rows SET price_after = ? WHERE kind = 'product' AND id = ?", changeId, productId);
+    if (product.unit_price === price) continue;
     run(db, 'UPDATE products SET unit_price = ?, version = version + 1 WHERE product_id = ?', price, productId);
     // The office knows this price, so it isn't sent back. Anything else that changed still is.
     run(
       db,
-      `UPDATE sync_rows SET price_set_at = NULL,
-              state = json_set(state, '$[2]', (SELECT p.unit_price FROM products p WHERE p.product_id = sync_rows.id))
+      `UPDATE sync_rows SET state = json_set(state, '$[2]', (SELECT p.unit_price FROM products p WHERE p.product_id = sync_rows.id))
         WHERE kind = 'product' AND id = ?`,
       productId,
     );
@@ -59,8 +66,8 @@ export function followOfficePrices(db: Db, prices: OfficePrice[], deviceId: stri
   }
 }
 
-/** A price was set here that Supabase doesn't have yet. */
-function isUndecided(db: Db, productId: string): boolean {
+/** Supabase doesn't have this product as it is here, so maybe not its price either. */
+function isUnsent(db: Db, productId: string): boolean {
   return get(
     db,
     `SELECT 1 FROM products p LEFT JOIN sync_rows r ON r.kind = 'product' AND r.id = p.product_id

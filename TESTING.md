@@ -65,7 +65,7 @@ Counts change with every pull request, so they are in its description, not here.
 | `PayrollRulesTest` (50) | monthly rows, the employer's report, the review list, payroll money and taking it back, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (30) | every migration in order, rollbacks, who can reach which table and function |
+| `CleanReplayMigrationTest` (37) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.
@@ -151,6 +151,10 @@ public table and 0 auth users after the run).
 | Reconcile | wrong amount | error, row untouched |
 | Faults | plain admin escalates | 0 rows updated |
 | Faults | deny without reason | error, state unchanged |
+| Faults | names a payment of another sale | refused, no payment blocked |
+| Faults | a second fault on a blocked payment | stays blocked until no fault on it is a posted defect |
+| Customers | staff number changed | the old and the new one are in the activity log |
+| Customers | two IDs swapped, both numbers kept | refused, so no debt moves unseen |
 | Hire purchase | part payment | oldest installment first; balance down by exactly that amount |
 | Hire purchase | same request sent twice | one contract, one payment |
 | Till sync | the same batch twice | `duplicate`, nothing changes |

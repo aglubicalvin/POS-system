@@ -13,7 +13,7 @@ drop function public.till_push(text, jsonb);
 drop function public.till_pull(text, timestamptz, text);
 drop function public.till_apply(jsonb);
 drop function public.till_customer(text, jsonb);
-drop function public.till_product(text, jsonb, timestamptz);
+drop function public.till_product(text, jsonb);
 drop function public.till_staff(jsonb);
 drop function public.till_shift(text, text, jsonb);
 drop function public.till_stock_change(text, jsonb);
@@ -30,7 +30,7 @@ drop function public.admin_create_shop_key(uuid, text);
 drop function public.shop_key_hash(text);
 drop table public.shop_keys;
 
--- As 0011 made it.
+-- As 0010 made it.
 create or replace function public.office_audit(
   p_action text, p_entity_type text, p_entity_id text, p_details jsonb, p_actor text default auth.uid()::text
 ) returns void
