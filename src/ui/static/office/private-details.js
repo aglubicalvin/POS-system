@@ -117,9 +117,10 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
       try {
         const now = (await read()).witnesses.find((w) => w.witness_id === witness.witness_id);
         if (!now) throw new Error('Somebody removed this witness meanwhile.');
-        part.replaceWith(photoOf(now));
+        // Into the same object: the question before removing this witness names the photo there is now.
+        part.replaceWith(photoOf(Object.assign(witness, now)));
       } catch (error) {
-        failed(error);
+        fill(part, el('p', { role: 'alert' }, `This is done, but it can't be shown now. ${error.message}`));
       }
     });
     return part;

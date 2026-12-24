@@ -39,16 +39,11 @@ let showing = 0;
 /** A form went away before anybody knew whether its entry was saved, and nobody was told yet. */
 let lost = false;
 
-/** A page takes its dialogs with it, but not an entry that nobody knows the end of. */
-function leave() {
+/** Nothing that was on the page stays there once somebody has signed out. */
+function showLogin(why = '') {
   showing += 1;
   lost ||= isUnsure();
   for (const dialog of document.querySelectorAll('dialog')) dialog.remove();
-}
-
-/** Nothing that was on the page stays there once somebody has signed out. */
-function showLogin(why = '') {
-  leave();
   content.replaceChildren();
   $('till-menu').replaceChildren();
   message.textContent = '';
@@ -66,14 +61,14 @@ function avatar(name) {
 
 /** Shows the page the address names, with what the database says now. */
 async function show(note = '') {
-  leave();
-  const mine = showing;
+  lost ||= isUnsure();
   const person = connection.person();
   if (!person) {
     const why = connection.idle() ? 'You were signed out after 15 minutes without use.' : '';
     void connection.signOut();
     return showLogin(why);
   }
+  const mine = (showing += 1);
   const [asked, id] = location.hash.slice(1).split('/');
   const name = Object.hasOwn(PAGES, asked) ? asked : HOME;
   const page = PAGES[name];

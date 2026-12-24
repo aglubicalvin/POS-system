@@ -31,9 +31,13 @@ export function formPhoto(connection, witness, changed) {
   const open = pressed(async () => {
     const photo = await call('office_open_form_photo');
     if (!problem.isConnected) return; // somebody left the page, or hid the details, meanwhile
-    openDialog('Photo of the signed form',
+    const close = () => dialog.close();
+    const dialog = openDialog('Photo of the signed form',
       el('img', { class: 'office-photo', alt: 'The signed form', src: `data:image/jpeg;base64,${photo}` }),
-      el('button', { type: 'button', onclick: ({ target }) => target.closest('dialog').close() }, 'Close'));
+      el('button', { type: 'button', onclick: close }, 'Close'));
+    // It goes with its page, also when somebody presses the browser's Back.
+    window.addEventListener('hashchange', close);
+    dialog.addEventListener('close', () => window.removeEventListener('hashchange', close));
   });
   const remove = pressed(async () => {
     const sure = await ask({
@@ -65,6 +69,7 @@ export function formPhoto(connection, witness, changed) {
       },
       save: async (requestId, file) => call('office_save_form_photo', { p_request_id: requestId, p_photo: await smallPhoto(file) }),
       saved: changed,
+      watched: false, // the database refuses a second photo
     });
   };
   return el('section', null, el('h3', null, 'Photo of the signed form'), problem, parts());
