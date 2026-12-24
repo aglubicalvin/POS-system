@@ -16,7 +16,6 @@ import { api, owner, person, publicKey, table, url, type Person } from './projec
  */
 let [admin, manager, cashier]: Person[] = [];
 let shopKey = '';
-let sync: ShopSync | undefined;
 /** Today a month ago, or the last day of that month: the first instalment is then due this month. */
 const START = (() => {
   const now = new Date();
@@ -27,11 +26,6 @@ const MONTH = new Date().toISOString().slice(0, 7);
 
 const test = base.extend({
   officeDatabase: async ({}, use) => use({ url, publicKey }),
-  connectShop: async ({}, use) => use(shopKey === '' ? undefined : (db, deviceId) => {
-    const sealer = new Sealer(shopKey);
-    sync = new ShopSync(db, new ShopClient({ url, publicKey, shopKey }), { deviceId, sealer });
-    return { sync, sealer };
-  }),
 });
 test.describe.configure({ mode: 'serial' });
 
@@ -214,26 +208,39 @@ test('a manager opens private details, which is logged, and changes no money', a
   expect(JSON.stringify(log)).not.toContain('123456789');
 });
 
-test('the till sells, its sale reaches the office once, and its manager reads the contracts', async ({ page, till }) => {
-  await page.addInitScript(() => localStorage.setItem('till-ui', 'new'));
-  await login(page, till, 'Kofi Manager', PIN.manager);
-  await page.locator('nav.till-menu').getByRole('button', { name: 'Hire purchase', exact: true }).click();
-  await expect(page.locator('.till-page')).toContainText('Kofi Boateng');
-  await expect(page.locator('.till-page')).toContainText('GHS 3,850.00');
-  await expect(page.locator('.till-page').getByRole('button', { name: /Record|Reverse|Waive/ })).toHaveCount(0);
+test.describe('the shop\'s till', () => {
+  let sync: ShopSync;
+  // Only this one is connected. Every test has a till with products of its own, and a project takes one
+  // product list: the same code from another till is refused.
+  test.use({
+    connectShop: async ({}, use) => use((db, deviceId) => {
+      const sealer = new Sealer(shopKey);
+      sync = new ShopSync(db, new ShopClient({ url, publicKey, shopKey }), { deviceId, sealer });
+      return { sync, sealer };
+    }),
+  });
 
-  await page.click('#logout');
-  await login(page, till, 'Ama Cashier', PIN.cashier);
-  await expect(page.locator('nav.till-menu').getByRole('button', { name: 'Hire purchase', exact: true })).toHaveCount(0);
-  const sales = async () => Number((await owner('select count(*) as n from public.sales'))[0]!.n);
-  const before = await sales();
-  await addToCart(page, 'Sachet Water', 2);
-  await page.click('#checkout');
-  await expect(page.locator('#receipt-totals')).toContainText('Total GHS 3.00');
-  await sync!.syncNow();
-  await sync!.syncNow();
-  expect(sync!.problems()).toEqual([]);
-  expect(await sales()).toBe(before + 1);
+  test('the till sells, its sale reaches the office once, and its manager reads the contracts', async ({ page, till }) => {
+    await page.addInitScript(() => localStorage.setItem('till-ui', 'new'));
+    await login(page, till, 'Kofi Manager', PIN.manager);
+    await page.locator('nav.till-menu').getByRole('button', { name: 'Hire purchase', exact: true }).click();
+    await expect(page.locator('.till-page')).toContainText('Kofi Boateng');
+    await expect(page.locator('.till-page')).toContainText('GHS 3,850.00');
+    await expect(page.locator('.till-page').getByRole('button', { name: /Record|Reverse|Waive/ })).toHaveCount(0);
+
+    await page.click('#logout');
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    await expect(page.locator('nav.till-menu').getByRole('button', { name: 'Hire purchase', exact: true })).toHaveCount(0);
+    const sales = async () => Number((await owner('select count(*) as n from public.sales'))[0]!.n);
+    const before = await sales();
+    await addToCart(page, 'Sachet Water', 2);
+    await page.click('#checkout');
+    await expect(page.locator('#receipt-totals')).toContainText('Total GHS 3.00');
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(sync.problems()).toEqual([]);
+    expect(await sales()).toBe(before + 1);
+  });
 });
 
 test('the public key and a cashier see nothing, a manager only what the office shows', async () => {
