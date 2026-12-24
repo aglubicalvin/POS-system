@@ -117,8 +117,7 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
       try {
         const now = (await read()).witnesses.find((w) => w.witness_id === witness.witness_id);
         if (!now) throw new Error('Somebody removed this witness meanwhile.');
-        // Into the same object: the question before removing this witness names the photo there is now.
-        part.replaceWith(photoOf(Object.assign(witness, now)));
+        part.replaceWith(photoOf(now));
       } catch (error) {
         fill(part, el('p', { role: 'alert' }, `This is done, but it can't be shown now. ${error.message}`));
       }
@@ -127,9 +126,12 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
   }
 
   async function remove(witness) {
-    const lines = ['The activity log keeps who removed it.'];
-    if (witness.photo_id) lines.unshift('The photo of the signed form is removed too, for good.');
-    if (!(await ask({ title: `Remove ${witness.full_name} as a witness?`, lines, button: 'Remove' }))) return;
+    const sure = await ask({
+      title: `Remove ${witness.full_name} as a witness?`,
+      lines: ['If there is a photo of the signed form, it is removed too, for good.', 'The activity log keeps who removed it.'],
+      button: 'Remove',
+    });
+    if (!sure) return;
     try {
       await connection.call('office_remove_witness', { p_witness_id: witness.witness_id });
       await show();
