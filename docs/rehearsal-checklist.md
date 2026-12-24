@@ -31,7 +31,8 @@ How to install is in [`install-windows.md`](install-windows.md), how Supabase is
 - [ ] The products file and the opening stock file are filled in
       ([`import/README.md`](import/README.md)), and somebody else has checked ten prices. Two
       products are for the hire purchase part: a TV at GHS 3,000.00 **without VAT**, at least four
-      pieces, and a second product at GHS 3,000.00 with 20% VAT.
+      pieces, and a second product at GHS 3,000.00 with 20% VAT. If one of them is made up, note
+      it here, because it must not get into the real shop: ______________________
 - [ ] The made-up payroll report for December is ready as a CSV file with exactly these lines:
 
 ```csv
@@ -45,6 +46,9 @@ REH-9,Nobody Rehearsal,150.00
 - [ ] The server PC has Node.js 24, a second disk or a USB drive for the backups, and never
       sleeps. Every PC's network is set to **Private**.
 - [ ] Every receipt printer has paper and a fixed address ([`printing.md`](printing.md)).
+- [ ] The admin's phone has the phone app **built for staging**. Which project it shows is fixed when
+      it is built (`admin-mobile/.env`, `SETUP.md` §5), so the one for **production** is built now too.
+- [ ] A spare PC with Node.js 24 and the till's code is there, to try a restore on.
 - [ ] A phone with mobile data is at hand, for when the shop's internet is cut on purpose.
 
 ## 2. Setting up (08:00, about an hour)
@@ -152,7 +156,7 @@ transfer that came with it has the number BANK-1 and is GHS 1,075.00 in all.
 | 5 | End `node.exe` in the Task Manager of the server PC | the till is back within about 10 seconds |
 | 6 | Unplug the backup drive and press "Back up now" | Backups shows the failure; with the drive back it works again |
 | 7 | Type a wrong PIN five times | that user is locked for 15 minutes, the others aren't |
-| 8 | Restore last night's backup on a spare PC (`install-windows.md`, "Disaster recovery") | the sales up to the backup are there |
+| 8 | Restore the backup from step 6 on the spare PC (`install-windows.md`, "Disaster recovery"), and start the till there with `npm run till` | the products and this morning's sales are there |
 
 - [ ] All eight came out as written.
 
@@ -175,8 +179,10 @@ Go on 29 December only if each of these is true. Anything else can be fixed late
 - [ ] A cashier saw no hire purchase money and no private details.
 - [ ] A backup was restored on another PC.
 
-If only the sync fails, the shop can still open: the tills sell without it, and hire purchase
-and payroll work in the office pages. The records wait on the server PC until it is mended.
+If only the sync fails, the shop can still open: the tills sell without it, and their records
+wait on the server PC until it is mended. But the office gets its products from the tills. Until
+they have arrived there once, no hire purchase contract can be made, and new ones go on paper
+(see "To go back", step 4).
 
 ## 7. From rehearsal to rollout (29 December, before opening)
 
@@ -197,6 +203,8 @@ Keep to this order: the office pages always show the project that the server PC 
 - [ ] Every migration is applied, the check in `SETUP.md` §6 returns no rows, and new sign-ups are off.
 - [ ] Only the new kind of API keys (`sb_publishable_…`) is in use.
 - [ ] The admin's and the manager's accounts are made, each with its row in `profiles`.
+- [ ] The admin's phone has the phone app that is **built for production**. The other one would go on
+      showing the rehearsal.
 
 ### An empty till
 
@@ -215,8 +223,8 @@ once more. The new settings know no printers and no brand pack, so bring those o
 
 ```powershell
 $dir = 'C:\ProgramData\BusinessStore'
-$old = Get-Content "$dir\rehearsal\till.config.json" -Raw | ConvertFrom-Json
-$new = Get-Content "$dir\till.config.json" -Raw | ConvertFrom-Json
+$old = Get-Content "$dir\rehearsal\till.config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$new = Get-Content "$dir\till.config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($name in 'printers', 'brand') { if ($old.$name) { $new | Add-Member $name $old.$name -Force } }
 [IO.File]::WriteAllText("$dir\till.config.json", ($new | ConvertTo-Json -Depth 9))
 Restart-Service BusinessStoreTill
@@ -224,12 +232,12 @@ Restart-Service BusinessStoreTill
 
 - [ ] The till is empty: no sales, no staff but the first admin. The shop's logo is on the screen.
 - [ ] The other tills are paired again, **under the same names as before**: the printers are kept by name. The old pairing belonged to the rehearsal.
-- [ ] Every till prints a receipt.
 - [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own.
 - [ ] The real interest rate is set in the office pages, which now show production. Without it no contract can be made.
-- [ ] The opening stock is right as of this morning: what was really sold since the count, also on paper on the 28th, is taken off.
+- [ ] The rehearsal's made-up products (part 1) are out of **both** files. No page can take a product away again later.
+- [ ] The opening stock file is right as of this morning: what was really sold since the count, also on paper on the 28th, is taken off. A product with none left has no line there, because the import takes only 1 or more.
 - [ ] The real products, opening stock, staff and PINs are in. No PIN from the rehearsal is used again.
-- [ ] One sale of a cheap item, its receipt, and a refund of it. Both reach the office.
+- [ ] On **every** till: one sale of a cheap item, its receipt, and a refund of it. All of them reach the office.
 
 ### The first two days
 
@@ -241,12 +249,35 @@ Restart-Service BusinessStoreTill
 **To go back:** the tills need nothing from the internet. If the office pages or the sync cause
 trouble, the shop sells on without them, and hire purchase goes on paper for the day:
 
-1. Copy `till.config.json` to `till.config.with-sync.json`, in the same folder. It holds the
-   **only copy of the shop key**.
-2. Take `sync` out of `till.config.json` and restart the service.
-3. When it is mended, put the same `sync` part back and restart the service again. Then
-   everything that waited is sent. **Don't make a new shop key for this:** a Ghana card or a
-   witness that was typed in at a till and not sent yet can be read only with the old one, and
-   would have to be typed in again.
+1. On the server PC, in an administrator PowerShell, take `sync` out of the settings. This keeps
+   a copy first, because the settings hold the **only copy of the shop key**:
+
+   ```powershell
+   $dir = 'C:\ProgramData\BusinessStore'
+   $now = Get-Content "$dir\till.config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+   if ($now.sync) {
+     Copy-Item "$dir\till.config.json" "$dir\till.config.with-sync.json"
+     $now.PSObject.Properties.Remove('sync')
+     [IO.File]::WriteAllText("$dir\till.config.json", ($now | ConvertTo-Json -Depth 9))
+     Restart-Service BusinessStoreTill
+   }
+   ```
+
+2. Sell on. What the tills would have sent waits on the server PC.
+3. When it is mended, put the same `sync` back. Then everything that waited is sent:
+
+   ```powershell
+   $dir = 'C:\ProgramData\BusinessStore'
+   $now = Get-Content "$dir\till.config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+   $old = Get-Content "$dir\till.config.with-sync.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+   $now | Add-Member sync $old.sync -Force
+   [IO.File]::WriteAllText("$dir\till.config.json", ($now | ConvertTo-Json -Depth 9))
+   Restart-Service BusinessStoreTill
+   ```
+
+   **Don't make a new shop key for this.** A Ghana card or a witness that was typed in at a till
+   and not sent yet can be read only with the old one, and would have to be typed in again.
+4. Enter every contract and every payment from the paper forms in the office pages, with their
+   real dates. Nothing does that by itself, and a contract can start at most 31 days back.
 
 If the till itself fails, sell on paper and restore the last backup (`install-windows.md`).

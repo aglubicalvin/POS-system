@@ -47,7 +47,7 @@ the full-screen till window (step 5), which each till PC sets up for itself.
 
    ```powershell
    $f = 'C:\ProgramData\BusinessStore\till.config.json'
-   $c = Get-Content $f -Raw | ConvertFrom-Json
+   $c = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
    $c | Add-Member brand 'stan-prestige-plus' -Force
    [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 9))
    Restart-Service BusinessStoreTill
