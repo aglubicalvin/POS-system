@@ -68,7 +68,7 @@ Counts change with every pull request, so they are in its description, not here.
 | `PayrollRulesTest` (53) | monthly rows, the employer's report, the review list, payroll money and taking it back, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (37) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
+| `CleanReplayMigrationTest` (38) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.

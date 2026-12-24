@@ -29,7 +29,7 @@ export async function customersPage(app) {
   async function start(customer) {
     let approvalId = null;
     if (app.user.role === 'cashier') {
-      approvalId = await managerApproval(`Typing in ${customer ? `details of ${customer.fullName}` : 'a new customer'} needs a manager.`);
+      approvalId = await managerApproval(`Typing in ${customer ? `details of ${customer.fullName}` : 'a new customer'} needs a manager.`, customer?.customerId ?? null);
       if (!approvalId) return;
     }
     app.show(customerForm(app, customer, approvalId));
@@ -91,7 +91,7 @@ function customerForm(app, customer, approved) {
         } catch (error) {
           if (error.body?.code !== 'approval_required') throw error;
           // The manager's approval counts for a quarter of an hour.
-          approvalId = await managerApproval('The approval has run out. A manager has to approve this again.');
+          approvalId = await managerApproval('The approval has run out. A manager has to approve this again.', details.customerId);
           if (!approvalId) throw Object.assign(new Error('Not saved: a manager has to approve this.'), { answered: true });
           return send();
         }

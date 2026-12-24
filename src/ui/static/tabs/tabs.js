@@ -1,4 +1,5 @@
 import { el, fill } from '../shared/dom.js';
+import { answered } from '../shared/parts.js';
 import { customersPage } from './customers.js';
 import { contractsPage, payrollPage } from './office-lists.js';
 import { syncPage } from './sync.js';
@@ -36,6 +37,7 @@ export async function openTab(name, holder, { user, isOpen, showSync }) {
     /** What the server says now. */
     async reload(note = '') {
       try {
+        await answered(); // what is being saved right now may belong in this list
         const nodes = await page.show(app);
         app.show(nodes, note && el('p', { role: 'status' }, note));
       } catch (error) {
