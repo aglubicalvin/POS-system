@@ -1,103 +1,100 @@
 ---
 name: hire-purchase-rules
-description: Money and data rules for hire purchase, payroll deductions and customers in the POS (schedules, rounding, statuses, who may do what, the shop's paper forms). Load before designing, coding, testing or reviewing anything that touches hire purchase, payroll deductions, customers or instalments.
+description: Money and data rules for hire purchase, payroll deductions and customers in the POS (interest, schedules, rounding, reversals, statuses, who may do what, private details, the shop's paper forms). Load before designing, coding, testing or reviewing anything that touches hire purchase, payroll deductions, customers or instalments.
 user-invocable: false
 ---
 
 # Hire purchase and payroll deductions: the rules
 
-These rules come from what already exists: `supabase/migrations/0005_customers_payroll_hirepurchase.sql`,
-`supabase/migrations/0006_phase43_workflows.sql` (`admin_create_hire_purchase_contract`,
-`admin_pay_hire_purchase_installment`), `src/domain/money.ts`, the Phase 4.3 brief in
-`phase-4-3-customer-payroll-hirepurchase-pos-enhancements/README.md`, and the shop's
-paper forms. Where something is not decided, it is listed under **Open decisions**:
-never invent an answer to one. Ask the owner.
+The owner decided these on 22 and 23 December 2026. They are built in the migrations
+`0011_hire_purchase_rules`, `0012_payroll_deductions`, `0013_private_details` and
+`0015_payroll_take_back`. If a task needs a rule that isn't here, ask the owner: never invent one.
 
 ## Money
 
 - All amounts are integer pesewas (`bigint` in SQL, `Minor` in TypeScript). Never floats.
-- Money maths in the till goes through `src/domain/money.ts`. Don't write a second version.
-- Rounding is half away from zero (`roundHalfAwayFromZero`). The SQL equivalent for the
-  non-negative amounts used here is `floor(x + 0.5)`. Tax is in basis points (`tax_rate_bp`).
+- The figures of a contract are worked out **in SQL only**. A page shows them and sends back
+  the total it showed, and the database refuses if that is no longer right.
+- Everywhere else money goes through `src/domain/money.ts`. Rounding is half away from zero.
 
-## A contract (as `admin_create_hire_purchase_contract` does it today)
+## A contract
 
-1. `subtotal = retail_price × quantity`, with an overflow check.
-2. `tax = round(subtotal × tax_rate_bp / 10000)`; `total = subtotal + tax`.
-3. `deposit ≤ total`, else refuse. `financed = total − deposit`.
-4. `base_instalment = financed ÷ duration_months` (integer division, rounds down).
-5. Instalments are due monthly from `start_date + 1 month`. Every instalment is the base
-   amount except the **last, which takes whatever remains**, so the schedule always adds
-   up exactly to `financed`. Test that sum for awkward numbers (financed not divisible
-   by the months, 1 month, deposit = total, deposit = 0). Instalments of 0 are not
-   written: 5 pesewas over 12 months is one row, the last.
-6. A deposit is recorded as a confirmed cash payment with idempotency key
-   `hp-deposit:<contract_id>`.
-7. The financed balance is recorded as one `payroll_deductions` row
-   (`deduction_month` = start month, status `pending`). Its amount is what is **still
-   owed**: each payment lowers it, so it is 0 by the time the row is `paid`.
-8. `financed = 0` makes the contract `completed` at once.
+1. `price = unit price × quantity`; `tax = price × tax_rate_bp / 10000`, on the price only.
+2. `interest = price × monthly rate × months`, rounded once. No tax on the interest.
+3. `total = price + tax + interest`; `financed = total − deposit`; `deposit ≤ total`.
+4. The rate is in basis points. An admin sets it (`admin_set_hp_rate`), and each contract keeps
+   the rate it was made with.
+5. Instalments are due monthly from `start_date + 1 month`. All are `financed ÷ months`, rounded
+   down, except the last, which takes what remains: the schedule always adds up to `financed`.
+6. Example: GHS 3,000.00, 12 months, 2.5% a month: interest 900.00, total 3,900.00, 12 × 325.00.
+   With 20% tax and a deposit of 500.00: financed 4,000.00, 11 × 333.33 and then 333.37.
 
-## Paying an instalment (`admin_pay_hire_purchase_installment`)
+## Money that comes in
 
-- Admins only. Paying one that is already `paid` does nothing (safe to retry).
-- Only `pending` or `overdue` instalments are payable, on an `active` contract.
-- An instalment can never exceed the contract's `remaining_balance`.
-- The contract's balance drops by the amount; at zero it becomes `completed`.
-- The money received is a confirmed `payments` row: method `credit`, idempotency key
-  `hp-installment:<hp_payment_id>`. Add up received money from those rows and the
-  deposit, not from the deduction row.
+- **Only money that was received counts.** A payment pays the oldest instalment first, also in part.
+- MoMo, card and bank transfers need a transaction number, once per method.
+- **Waiving** lowers what is owed. It is never counted as received. Admin only, with a reason.
+- **Reversing** (`admin_reverse_hp_payment`): the payment stays as it was written and counts nowhere
+  any more. What it had paid is owed again, and its number can be used again. Once per payment,
+  admin only, with a reason. Whatever adds up `payments` has to leave out those in
+  `hire_purchase_reversals`.
+- Every function that saves money takes a request ID: the same request twice changes nothing.
 
-## Gaps in today's code (don't copy them)
+## Late payment
 
-- Creating a contract and paying an instalment write nothing to `audit_log`.
-- The contract's sale names the oldest active user as cashier, not the admin who made it.
-- `customer_purchase_summary.total_payroll_deductions` adds up what is still owed, so a
-  customer who has paid everything shows 0.
+The oldest instalment that isn't fully paid or waived decides, on the shop's date
+(`public.shop_today()`): a warning one month after its due date, `defaulted` two months after it
+(31 January: 28 February, 31 March). A defaulted contract still takes payments and becomes active
+again once it is less than two months late.
+
+## Payroll deductions
+
+- One `payroll_deductions` row per customer and month, made from the schedule.
+- The employer's monthly report is matched by staff number. The same report twice changes nothing.
+- It counts as received only when an admin marks the line as paid, with the bank's transaction
+  number and the whole amount of the transfer. One transfer never counts for more than it brought in.
+- A line that matches nobody, or whose amount differs, waits for a decision. **Never adjust it
+  automatically.** What came in is recorded, and the rest stays on that month.
+- **Part paid**: some payroll money came in and something is still due. **Paid**: nothing is due.
+- Payroll money is never reversed one payment at a time: an admin takes back the whole line
+  (`admin_take_back_payroll_line`).
+
+## Who may do what
+
+| | Cashier | Manager | Admin |
+| --- | :---: | :---: | :---: |
+| Sees contracts, balances and payroll months | — | yes | yes |
+| Makes contracts, records, waives or reverses money, imports and marks payroll | — | — | yes |
+| Writes a note on a payroll line | — | yes | yes |
+| Opens private details in full (office pages only) | — | yes | yes |
+| Types in a customer, a Ghana card or a witness at the till | with a manager's PIN | yes | yes |
+
+- The database decides this (`is_admin()`, `is_manager()`, row level security), not the page. The
+  till's Hire purchase and Payroll deductions tabs only read a copy.
+- **Private details** are the Ghana card, district or station, and the witness. No role can open
+  their tables. Lists show them masked, on the till to everybody. One exception: the hire
+  purchase list shows the district or station, a column of the paper form.
+- Every change, and every view of private details, goes in the activity log with who and when,
+  never with the value.
 
 ## Statuses (CHECK constraints: don't add values without a migration)
 
 | Table | Statuses |
 | --- | --- |
 | `hire_purchase_contracts` | `active`, `completed`, `defaulted`, `cancelled` |
-| `hire_purchase_payments` | `pending`, `paid`, `overdue`, `waived` |
-| `payroll_deductions` | `pending`, `processed`, `paid`, `cancelled` |
-| `sales.payment_channel`, `customers.payment_method_preference` | `cash`, `ghana_card`, `payroll_deduction`, `momo` |
-
-The admin view shows `overdue` when `end_date` has passed on an `active` contract.
-
-## Safety rules that always apply
-
-- **Money not received is never counted as received.** A payroll deduction counts as money
-  in only when it is `paid`, never at `pending` or `processed` (and see above for where
-  today's code keeps the amount). MoMo counts only once it is `confirmed`.
-- **No double counting.** Importing or recording the same month's payroll file twice must
-  change nothing the second time (use idempotency keys or unique constraints, and test it).
-- **Every change to a contract, instalment or deduction must be in the activity log**: who,
-  when, what, and the approver.
-- **Authorization lives in SQL** (`public.is_admin()`, RLS), not only in the UI. The till
-  still refuses hire purchase today and tells cashiers to use the paper forms; keep that
-  until the owner approves the till flow.
-- **Customers are identified by `staff_number`** (unique) for payroll deduction.
+| `hire_purchase_payments` (instalments) | `pending`, `paid`, `overdue`, `waived` |
+| `payroll_deductions` | `pending`, `processed`, `part_paid`, `paid`, `cancelled` |
+| `payroll_report_lines.state` | `review`, `matched`, `paid`, `set_aside` |
 
 ## The shop's paper forms (STAN Prestige Plus)
 
 - **Goods Received Form** columns: name of staff, staff no., district/station, telephone,
-  item, brand, qty, unit price, interest, total amount, duration.
-- Customer details also need the **Ghana card number**.
-- **Witness**: name, phone, Ghana card number, digital address/house number, signature.
+  item, brand, qty, unit price, interest, total amount, duration. Lists keep them in this order.
+- **Witness**: name, phone, Ghana card number, digital address or house number, signature. The
+  signed paper stays in the file; the system knows when it was signed and who checked it.
 
-## Open decisions (ask the owner, never guess)
+## Not decided or not built yet
 
-1. **Interest.** The paper form has an "interest" column, but the schema has no interest
-   field: today `total` is price plus tax only. How is interest set (flat amount, percentage,
-   per month?) and how is it rounded?
-2. **Payroll deductions over time.** Today one `payroll_deductions` row holds the whole
-   financed balance. Should there be one row per month per customer, matched to the
-   employer's monthly payroll report?
-3. **Customer and witness fields.** Ghana card number, district/station and the witness
-   details are on the paper forms but not in `customers`. Where are they stored, and who
-   may see them (personal data)?
-4. **Defaulted.** What makes a contract `defaulted`, and who may waive an instalment?
-5. **Till or admin app.** Which parts are done at the till (cashier) and which only in the
-   admin app (admin)? Today all creation and payment is admin-only.
+- A form for the paper agreements that already run (January).
+- How long private details, phone numbers and the activity log are kept
+  (`docs/production-readiness.md` §4.4 and §4.5).
