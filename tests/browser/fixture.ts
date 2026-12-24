@@ -61,7 +61,8 @@ function seed(): Omit<Till, 'base' | 'printer'> {
       { productId: products['TV-32'].product_id, quantity: 2, unitCost: 150_000 },
     ],
   });
-  db.exec('DELETE FROM outbox');
+  // As if nothing was queued yet: `sync_rows` says of each row what was, and such a row isn't sent again.
+  db.exec('DELETE FROM outbox; DELETE FROM sync_rows');
   return { db, deviceId, cashier, manager, admin, products };
 }
 
