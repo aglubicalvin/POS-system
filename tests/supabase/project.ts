@@ -26,6 +26,12 @@ export async function owner(sql: string, ...values: unknown[]): Promise<Array<Re
   return [answer].flat().at(-1)!.rows as Array<Record<string, unknown>>;
 }
 
+/** The same, each row as a list of texts. As objects, columns that share a name (`sum`) would replace each other. */
+export async function table(sql: string): Promise<string[][]> {
+  const { rows } = await pool.query<unknown[]>({ text: sql, rowMode: 'array' });
+  return rows.map((row) => row.map(String));
+}
+
 export interface Person {
   id: string;
   name: string;

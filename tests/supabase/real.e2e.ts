@@ -7,7 +7,7 @@ import { ShopClient } from '../../src/sync/shop-client.ts';
 import { ShopSync } from '../../src/sync/shop-sync.ts';
 import { addToCart, expect, login, PIN, test as base, type Till } from '../browser/fixture.ts';
 import { heading } from '../browser/office-fixture.ts';
-import { api, owner, person, publicKey, url, type Person } from './project.ts';
+import { api, owner, person, publicKey, table, url, type Person } from './project.ts';
 
 /**
  * The office pages, the till's sync and the access rules against a real Supabase: what the
@@ -43,7 +43,6 @@ async function office(page: Page, till: Till, who: Person, hash = ''): Promise<v
   await expect(page.getByRole('heading', { level: 1 })).not.toHaveText('');
 }
 const sure = (page: Page, button: string) => page.getByRole('dialog').getByRole('button', { name: button }).click();
-const strings = (rows: Array<Record<string, unknown>>) => rows.map((row) => Object.values(row).map(String));
 
 test('one paste sets up an empty project: all of it or nothing, and once', async () => {
   // As the SQL Editor sends it: everything in one go. With something in the way of a file in the
@@ -95,7 +94,7 @@ test('a day at the tills arrives once, with the till\'s own books', async () => 
     people: `select c.full_name, c.staff_number, p.ghana_card, p.district_station, w.full_name as witness, w.address, w.form_signed_on::text, w.form_checked_by
                from public.customers c join public.customer_private_details p using (customer_id) join public.hire_purchase_witnesses w using (customer_id)`,
   };
-  for (const [what, sql] of Object.entries(books)) expect(strings(await owner(sql)), what).toEqual(strings(day.books[what]));
+  for (const [what, sql] of Object.entries(books)) expect(await table(sql), what).toEqual(day.books[what].map((row: object) => Object.values(row).map(String)));
 });
 
 test('an admin sets the rate and makes the two contracts of the rehearsal', async ({ page, till }) => {
@@ -135,9 +134,9 @@ test('an admin sets the rate and makes the two contracts of the rehearsal', asyn
     await sure(page, 'Make the contract');
     await expect(page.getByText(`The contract for ${name} is saved.`)).toBeVisible();
   }
-  expect(strings(await owner(`select c.full_name, x.interest_amount, x.tax_amount, x.total_amount, x.remaining_balance,
+  expect(await table(`select c.full_name, x.interest_amount, x.tax_amount, x.total_amount, x.remaining_balance,
       (select sum(p.amount) from public.hire_purchase_payments p where p.contract_id = x.contract_id and p.installment_no > 0)
-    from public.hire_purchase_contracts x join public.customers c using (customer_id) order by c.staff_number`))).toEqual([
+    from public.hire_purchase_contracts x join public.customers c using (customer_id) order by c.staff_number`)).toEqual([
     ['Kofi Boateng', '90000', '0', '390000', '390000', '390000'],
     ['Esi Mensah', '90000', '60000', '450000', '400000', '400000'],
   ]);
@@ -166,7 +165,7 @@ test('money that came in is recorded once, needs its number, and can be reversed
   await page.getByRole('dialog').getByLabel('Why').fill('Typed in twice');
   await sure(page, 'Reverse it');
   await expect(received).toContainText('Reversed, not counted: Typed in twice');
-  expect(strings(await owner('select remaining_balance from public.hire_purchase_contracts order by total_amount limit 1'))).toEqual([['385000']]);
+  expect(await table('select remaining_balance from public.hire_purchase_contracts order by total_amount limit 1')).toEqual([['385000']]);
 });
 
 test('a payroll report counts once, becomes money with its transfer, and can be taken back', async ({ page, till }) => {
@@ -181,10 +180,10 @@ test('a payroll report counts once, becomes money with its transfer, and can be 
   await expect(page.getByText('Imported before, and left as it is: 2 lines.')).toBeVisible();
   await page.getByRole('button', { name: 'Import this report' }).click();
   await expect(page.getByText('Everything in this file was imported before.')).toBeVisible();
-  expect(strings(await owner('select staff_number, amount, state from public.payroll_report_lines order by staff_number'))).toEqual([
+  expect(await table('select staff_number, amount, state from public.payroll_report_lines order by staff_number')).toEqual([
     ['S-200', '33333', 'matched'], ['S-999', '5000', 'review'],
   ]);
-  const owed = async () => strings(await owner('select remaining_balance from public.hire_purchase_contracts order by total_amount desc limit 1'));
+  const owed = () => table('select remaining_balance from public.hire_purchase_contracts order by total_amount desc limit 1');
   expect(await owed(), 'a report is not money yet').toEqual([['400000']]);
   await page.getByLabel('Bank\'s transaction number').fill('TR-1');
   await page.getByLabel('Whole transfer in GHS').fill('333.33');
@@ -208,7 +207,7 @@ test('a manager opens private details, which is logged, and changes no money', a
   await page.getByRole('button', { name: 'Show private details' }).click();
   await page.getByLabel('Ghana card no.').first().fill('GHA-123456789-0');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(async () => strings(await owner('select ghana_card from public.customer_private_details p join public.customers c using (customer_id) where c.staff_number = \'S-100\'')))
+  await expect.poll(() => table('select ghana_card from public.customer_private_details p join public.customers c using (customer_id) where c.staff_number = \'S-100\''))
     .toEqual([['GHA-123456789-0']]);
   const log = await owner('select action, details::text as details from public.audit_log where actor_id = $1', manager!.id);
   expect(log.map((line) => line.action)).toContain('customer.private_opened');
