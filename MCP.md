@@ -81,8 +81,8 @@ allow-listed tables, `auth` denied). Use the Supabase CLI and `server/tools/*`
 // request
 { "tool": "probe_state", "arguments": { "project": "verify" } }
 // response
-{ "tables": 42, "views": 7, "policies": 38, "policies_to_authenticated": 37,
-  "functions": 90, "triggers": 11, "migrations": ["0000", "0001", "…", "0015"] }
+{ "tables": 43, "views": 7, "policies": 38, "policies_to_authenticated": 37,
+  "functions": 95, "triggers": 12, "migrations": ["0000", "0001", "…", "0016"] }
 ```
 
 ## 7. Error handling and logging

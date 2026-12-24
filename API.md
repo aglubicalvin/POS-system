@@ -106,8 +106,8 @@ without a sign-in are **refused** (`0010`). It can run two functions, `till_push
 | `customers` | POST, PATCH | admin (the office page, which saves by `customer_id` with `Prefer: resolution=merge-duplicates`, and the phone app's form); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
 | `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
-`customer_private_details` and `hire_purchase_witnesses` can't be read or written directly
-by anyone, the service key included: only through the `office_` functions below.
+`customer_private_details`, `hire_purchase_witnesses` and `hire_purchase_form_photos` can't be
+read or written directly by anyone, the service key included: only through the `office_` functions below.
 
 Since `0010` nothing else can be written directly, not even by an admin. Prices,
 payments, contracts, instalments and payroll change only through the functions below, which
@@ -156,10 +156,13 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_correct_payroll_transfer` | `(uuid, text, bigint, bigint, text)` | The whole amount of a bank transfer was typed wrong: correct it from that amount to the right one, with a reason. Never below what is recorded, and refused if somebody corrected it meanwhile |
 | `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
 | `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |
-| `office_read_private_details` | `(uuid) → jsonb` | One customer's Ghana card, district or station and witnesses, in full; manager or admin; each call goes in the activity log |
+| `office_read_private_details` | `(uuid) → jsonb` | One customer's Ghana card, district or station and witnesses, in full, and who added a photo of the signed form; manager or admin; each call goes in the activity log |
 | `office_save_private_details` | `(uuid, text, text)` | Save the Ghana card and the district or station; `null` leaves a field, an empty text removes it; manager or admin |
 | `office_save_witness` | `(uuid, uuid, uuid, text, text, text, text, date)` | A witness, before or after the contract is made; manager or admin |
-| `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake, for good; manager or admin |
+| `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake, for good, with the photo of the form; manager or admin |
+| `office_save_form_photo` | `(uuid, text)` | The photo of a witness's signed form, a JPEG of up to 500 KB as base64; another one takes its place; manager or admin; logged |
+| `office_open_form_photo` | `(uuid) → text` | That photo, as base64; manager or admin; each call goes in the activity log |
+| `office_remove_form_photo` | `(uuid)` | Remove it for good; manager or admin; logged |
 | `office_private_details_masked` | `(uuid = null) → jsonb` | The same details masked, for lists; manager or admin |
 | `office_hp_list` | `() → jsonb` | Every contract with the paper form's columns, district or station in full; manager or admin; each call goes in the activity log |
 | `admin_create_shop_key` | `(uuid, text) → text` | Connect a shop's till server. The answer is its secret, shown this once: the database keeps only a hash. The same request again gives the same key a new secret, until a till has used it |

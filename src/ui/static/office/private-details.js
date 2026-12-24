@@ -1,6 +1,7 @@
 import { el, fill, timeText, today } from '../shared/dom.js';
 import { newId } from '../shared/ids.js';
 import { ask, facts, field, input, saveForm } from '../shared/parts.js';
+import { formPhoto } from './form-photo.js';
 
 const CARD = { maxlength: 20, placeholder: 'GHA-123456789-0' };
 
@@ -86,7 +87,7 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
           el('div', { class: 'office-fields' },
             field('Name', name), field('Telephone', phone), field('Ghana card no.', card),
             field('Digital address / house no.', address),
-            field('Signed form checked: date on it', signed, 'The signed paper stays in your file.')),
+            field('Signed form checked: date on it', signed, 'The signed paper stays in your file. A photo of it can be added below.')),
           mine?.form_checked_by && facts([['Form checked by', `${mine.form_checked_by}, ${timeText(mine.form_checked_at)}`]]),
         ],
         read() {
@@ -99,6 +100,7 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
         save: (_, fields) => save(id, fields),
         saved: () => show(),
       }),
+      mine && formPhoto(connection, mine, () => show()),
       mine && el('button', { type: 'button', class: 'is-danger', onclick: () => remove(mine) }, 'Remove this witness'),
     ];
   }

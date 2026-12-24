@@ -41,7 +41,7 @@ test('a photo from a phone is made small and loses the place it was taken, befor
   const buffer = Buffer.concat([photo.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, place.length + 2]), place, photo.subarray(2)]);
   expect(buffer.length).toBeGreaterThan(1_000_000);
   office.loseAnswerOf.push('office_save_form_photo');
-  await page.getByLabel('Photo').setInputFiles({ name: 'form.jpg', mimeType: 'image/jpeg', buffer });
+  await page.locator('input[type=file]').setInputFiles({ name: 'form.jpg', mimeType: 'image/jpeg', buffer });
   await page.getByRole('button', { name: 'Add the photo' }).click();
   await page.getByRole('button', { name: 'Ask again' }).click();
   await expect(page.getByText('Added on 23 Dec 2026, 10:00 by Mansa Manager.')).toBeVisible();
@@ -75,16 +75,18 @@ test('the photo is fetched only when somebody opens it, and leaves the page agai
   expect(office.callsOf('office_remove_form_photo')).toEqual([{ p_witness_id: 'w-1' }]);
 });
 
-test('something that is no photo is not sent, and a form without a date takes none', async ({ page, till, office }) => {
+test('something that is no photo is not sent', async ({ page, till, office }) => {
   await showWitness(page, till, office);
   await page.getByRole('button', { name: 'Add the photo' }).click();
   await expect(page.getByText('Choose the photo first.')).toBeVisible();
-  await page.getByLabel('Photo').setInputFiles({ name: 'form.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not a photo') });
+  await page.locator('input[type=file]').setInputFiles({ name: 'form.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not a photo') });
   await page.getByRole('button', { name: 'Add the photo' }).click();
   await expect(page.getByText('This file is not a photo that the browser can open.')).toBeVisible();
   expect(office.callsOf('office_save_form_photo')).toEqual([]);
+});
 
+test('a form without a date takes no photo', async ({ page, till, office }) => {
   await showWitness(page, till, office, { form_signed_on: null, form_checked_by: null, form_checked_at: null });
   await expect(page.getByText('Save the date on the form first.')).toBeVisible();
-  await expect(page.getByLabel('Photo')).toHaveCount(0);
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
 });
