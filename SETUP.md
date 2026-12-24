@@ -207,7 +207,7 @@ PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
 Expected: 30 tables, all with row level security, 6 views, 21 policies,
-16 functions, 5 triggers.
+17 functions, 6 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of
@@ -240,7 +240,7 @@ where p.pronamespace = 'public'::regnamespace
   and has_function_privilege('anon', p.oid, 'EXECUTE')
 union all
 select 'missing: ' || t.name, null, null, null, null, null
-from (values ('faults_payment_block_refresh'), ('customers_log_change')) as t (name)
+from (values ('faults_payment_block_refresh'), ('customers_log_change'), ('customers_keep_id')) as t (name)
 where not exists (select 1 from pg_trigger g where g.tgname = t.name and g.tgenabled <> 'D')
 order by 1;
 ```

@@ -8,10 +8,10 @@ PostgreSQL 18 (Supabase). Canonical DDL: `server/src/main/resources/db/schema.sq
 Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views,
 20 policies, 12 functions, 5 triggers, 60 foreign keys, 111 CHECK constraints,
 68 UNIQUE constraints, 0 sequences, 0 tables without a primary key.**
-`0010` adds one policy (21), 4 functions (16) and 2 triggers, and turns on row level
+`0010` adds one policy (21), 5 functions (17) and 3 triggers, and turns on row level
 security for the 14 tables that had none, so all 30 have it (checked by
 `CleanReplayMigrationTest`; not yet measured on a project). `ProbeState` counts each
-trigger once now: 3 after 0009, 5 after `0010`. The 5 above counted their events.
+trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events.
 
 ## 1. Table structures
 
