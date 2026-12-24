@@ -5,13 +5,17 @@
 -- lost, and the same line could not be recorded once more.
 --
 -- All of it is one statement. So whatever runs this file undoes everything or nothing, and
--- nobody can take a line back between the check at the top and the end.
+-- nobody can take a line back between the check at the top and the end. If it stops with
+-- "could not obtain lock", somebody was using payroll just then: run it again.
 
 do $rollback$
 begin
   -- Whoever is taking one back right now finishes first, so nothing is missed.
   perform public.payroll_lock();
-  lock table public.payroll_receipts, public.payroll_report_lines, public.payroll_take_backs in access exclusive mode;
+  -- Every payroll function reads profiles and then waits for this lock. Waiting for them here
+  -- would be a deadlock.
+  lock table public.profiles, public.payroll_receipts, public.payroll_report_lines, public.payroll_take_backs
+    in access exclusive mode nowait;
   if exists (select 1 from public.payroll_take_backs) then
     raise exception 'payroll money was taken back, and that would be lost: nothing was undone';
   end if;
