@@ -246,14 +246,15 @@ export interface MobileMoneyPayment {
   created_at: string;
   /** Why a hire purchase payment was taken back, or null. A reversed payment counts nowhere. */
   reversed: string | null;
-  /** The till paid this back to the customer, for a refund: money that went out. */
+  /** This belongs to a refund: money that goes out to the customer. Out only once it is confirmed. */
   paid_back: boolean;
 }
 
-/** What a payment is headed with. Only money that came in may read as if it did. */
+/** What a payment is headed with. Only money that came in, or went out, may read as if it did. */
 export function mobileMoneyState({ status, reversed, paid_back }: Pick<MobileMoneyPayment, 'status' | 'reversed' | 'paid_back'>): string {
   if (reversed !== null) return 'REVERSED, not counted';
-  return paid_back ? 'PAID BACK to the customer' : status.toUpperCase();
+  if (paid_back) return status === 'confirmed' ? 'PAID BACK to the customer' : `REFUND ${status.toUpperCase()}`;
+  return status.toUpperCase();
 }
 
 export async function listMobileMoneyPayments(): Promise<MobileMoneyPayment[]> {
