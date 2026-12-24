@@ -102,8 +102,8 @@ without a sign-in are **refused** (`0010`).
 | `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
 | the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers` | POST, PATCH | admin (the phone app's form) |
-| `faults` | POST, PATCH | supervisor; a fault sent for approval adds its `approval_queues` row |
+| `customers` | POST, PATCH | admin (the phone app's form); a changed `staff_number` goes in `audit_log` |
+| `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
 Since `0010` nothing else can be written directly, not even by an admin. Prices,
 payments, contracts, instalments and payroll change only through the functions below, which

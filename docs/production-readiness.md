@@ -46,9 +46,9 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Functions | 12 — all `search_path=""` |
 | Triggers | 5 |
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
-| Changed by `0010` | 21 policies (20 `TO authenticated`), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
-| Changed by `0011` | 34 tables, all with RLS; 25 policies (24 `TO authenticated`); 36 functions; 4 triggers (the state probe counts each one once since `6d7ee15`; counted that way, the 5 above are 3) |
-| Changed by `0012` | 38 tables, all with RLS; 7 views; 37 policies (36 `TO authenticated`); 54 functions; 8 triggers |
+| Changed by `0010` | 21 policies (20 `TO authenticated`), 16 functions, 5 triggers (each counted once: 3 before), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
+| Changed by `0011` | 34 tables, all with RLS; 25 policies (24 `TO authenticated`); 38 functions; 6 triggers (the state probe counts each one once since `6d7ee15`; counted that way, the 5 above are 3) |
+| Changed by `0012` | 38 tables, all with RLS; 7 views; 37 policies (36 `TO authenticated`); 56 functions; 10 triggers |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -127,8 +127,15 @@ Found later (2026-12-22, by reading the SQL):
   the public key, any view that skips the access rules, and any table that signed-in
   users can change when only a function should. Run it on every project after applying
   the migrations.
-- **Still open:** from the phone app an admin can change a customer's staff number with
-  nothing in the activity log. The customer details migration replaces that form.
+
+Found later (2026-12-24, in the review of `0010`):
+- A supervisor could block any payment, by reporting a fault on one sale that named
+  another sale's payment. A second fault could clear the first one's block.
+- An admin could change a customer's staff number without a trace, and payroll money is
+  matched by it.
+- Fixed by `0010` too: a fault can only name a payment of its own sale, the block is
+  worked out from every fault on the payment, and a changed staff number goes in the
+  activity log. The query in `SETUP.md` also names these triggers when they are missing.
 
 ### 4.1 `profiles_self_read` — precise semantics
 
