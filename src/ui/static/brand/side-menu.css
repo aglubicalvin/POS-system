@@ -1,0 +1,242 @@
+/*
+ * The side menu (see side-menu.js). Open: about 270px, the open tab solid red
+ * with white text. Folded: a 76px icon strip with short labels, the open tab
+ * light red with dark red text. The menu scrolls on its own. On a narrow screen
+ * the open menu lies over the page, which is dimmed behind it.
+ */
+
+.till-menu {
+  position: fixed;
+  z-index: 15;
+  top: calc(var(--brand-bar-height) + var(--brand-line));
+  bottom: 0;
+  left: 0;
+  width: var(--menu-open);
+  overflow: hidden;
+  background: var(--brand-surface);
+  border-right: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.till-menu-folded .till-menu {
+  width: var(--menu-folded);
+}
+
+/* It also takes the tap that closes the menu, so nothing on the page is pressed by it. */
+.till-menu-over::after {
+  content: '';
+  position: fixed;
+  z-index: 14;
+  inset: calc(var(--brand-bar-height) + var(--brand-line)) 0 0;
+  background: var(--ui-overlay);
+}
+
+.till-menu-scroll {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 8px 10px 12px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.till-menu ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.till-menu li[hidden],
+.till-menu li:has(> button[hidden]) {
+  display: none;
+}
+
+.till-section {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.till-section h2 {
+  margin: 0;
+  font-size: inherit;
+}
+
+.till-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.till-tab,
+.till-section-head,
+.till-more {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.till-tab {
+  gap: 18px;
+}
+
+.till-tab:hover,
+.till-section-head:hover,
+.till-more:hover {
+  background: var(--soft);
+}
+
+/* The open tab: solid red, white bold text. */
+.till-tab.is-current {
+  background: var(--brand);
+  color: var(--brand-on);
+  font-weight: 800;
+}
+
+.till-tab.is-current:hover {
+  background: var(--brand-strong);
+}
+
+.till-section-head {
+  justify-content: space-between;
+  font-weight: 800;
+  color: var(--brand-strong);
+}
+
+.till-section-head .till-icon,
+.till-more .till-icon {
+  width: 18px;
+  height: 18px;
+  transition: transform 150ms ease;
+}
+
+.till-section-head[aria-expanded='false'] .till-icon {
+  transform: rotate(-90deg);
+}
+
+.till-more {
+  gap: 8px;
+  padding-left: 18px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--brand-strong);
+}
+
+.till-more[aria-expanded='true'] .till-icon {
+  transform: rotate(180deg);
+}
+
+.till-badge {
+  margin-left: auto;
+  min-width: 22px;
+  padding: 1px 7px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.till-tab.is-current .till-badge {
+  background: var(--brand-on);
+}
+
+.till-menu-foot {
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+.till-menu-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+
+.till-menu-who strong {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.till-menu-address {
+  margin: 6px 12px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.till-menu :focus-visible {
+  outline: 3px solid var(--brand-strong);
+  outline-offset: 2px;
+}
+
+/* Folded to icons (option C's strip): icon over a short label, light red when open. */
+.till-menu-folded .till-menu-scroll {
+  padding: 6px 4px;
+}
+
+.till-menu-folded .till-tab {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-height: 66px;
+  padding: 6px 2px;
+  text-align: center;
+}
+
+.till-menu-folded .till-menu-who,
+.till-menu-folded .till-menu-address {
+  display: none;
+}
+
+/* Folded, the full label is hidden visually (it still names the tab) and the
+   short label shows in its place. */
+.till-menu-folded .till-tab-label,
+.till-menu-folded .till-foot-label {
+  font-size: 0;
+  line-height: 0;
+}
+
+.till-menu-folded .till-tab-label::after,
+.till-menu-folded .till-foot-label::after {
+  content: attr(data-short);
+  display: block;
+  font-size: 11px;
+  line-height: 1.1;
+}
+
+.till-menu-folded .till-tab.is-current {
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+}
+
+.till-menu-folded .till-badge {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .till-section-head .till-icon,
+  .till-more .till-icon {
+    transition: none;
+  }
+}
