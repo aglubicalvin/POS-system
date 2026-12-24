@@ -7,6 +7,7 @@ import {
   masked,
   queueCustomerEntry,
   readCustomerEntry,
+  readCustomerId,
   savedBefore,
   type CustomerEntry,
 } from '../domain/customer-details.ts';
@@ -53,6 +54,9 @@ export type CheckManager = (
 
 const NOT_CONNECTED = "This till isn't connected to the office yet. An admin does that on the server PC.";
 const APPROVAL_COUNTS_FOR_MS = 15 * 60_000;
+/** What an approval names until it is used: this, with the customer's ID or `NEW_CUSTOMER`. */
+const APPROVED_FOR = 'customer.approved';
+const NEW_CUSTOMER = 'new';
 
 type Row = Record<string, any>;
 
@@ -110,7 +114,7 @@ export class ShopDesk {
       }
       case 'POST /api/shop/customers/approve':
         this.#connected();
-        return this.#approve(person, checkManager(body, 'customer.details'));
+        return this.#approve(person, readCustomerId(body), checkManager(body, 'customer.details'));
       case 'POST /api/shop/customers':
         return this.#save(person, body);
       default:
@@ -178,7 +182,7 @@ export class ShopDesk {
     return [...list.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
-  #approve(person: Person, verdict: ReturnType<CheckManager>): DeskReply {
+  #approve(person: Person, customerId: string | null, verdict: ReturnType<CheckManager>): DeskReply {
     if ('status' in verdict) return verdict;
     const approval = createApproval(this.#db, {
       deviceId: person.deviceId,
@@ -186,6 +190,8 @@ export class ShopDesk {
       approverId: verdict.approverId,
       approverRole: verdict.approverRole,
       action: 'customer.details',
+      entityType: APPROVED_FOR,
+      entityId: customerId ?? NEW_CUSTOMER,
       reason: verdict.reason,
     });
     return { status: 201, body: { approvalId: approval.approval_id } };
@@ -213,13 +219,15 @@ export class ShopDesk {
     return { status: 201, body: { customerId } };
   }
 
-  /** One approval is for one customer, by the same cashier on the same till, soon after. Returns who approved. */
+  /** One approval is for the customer the manager was asked about, by the same cashier on the same till, soon after. Returns who approved. */
   #useApproval(person: Person, approvalId: unknown, entry: CustomerEntry): string {
     const approval = assertApproval(this.#db, typeof approvalId === 'string' ? approvalId : null, 'customer.details', person.deviceId);
     const age = Date.now() - Date.parse(approval.created_at);
-    if (approval.requested_by !== person.userId || approval.entity_id !== null || age > APPROVAL_COUNTS_FOR_MS) {
+    const meant = approval.entity_type === APPROVED_FOR && approval.entity_id === (entry.customerId ?? NEW_CUSTOMER);
+    if (approval.requested_by !== person.userId || !meant || age > APPROVAL_COUNTS_FOR_MS) {
       throw new PermissionError('this approval was for something else');
     }
+    // Used now, and never again.
     run(
       this.#db,
       "UPDATE approvals SET entity_type = 'customer', entity_id = ? WHERE approval_id = ?",
@@ -238,6 +246,8 @@ export class ShopDesk {
       }
       return;
     }
+    // The page makes this ID anew for every form. Somebody in the list would get the details of somebody else.
+    if (customers.some((each) => each.customerId === entry.requestId)) throw new ChangedRequestError('Open this form again.');
     const key = staffKey(entry.staffNumber);
     const same = key && customers.find((each) => staffKey(each.staffNumber) === key);
     if (same) throw new ChangedRequestError(`Staff number ${same.staffNumber} is ${same.fullName}. Open that customer in the list instead.`);

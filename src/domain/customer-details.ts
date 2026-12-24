@@ -52,9 +52,7 @@ const CUSTOMER = 'customer';
 /** What was typed, put right, or a message for the person who typed it. Never with a value in it. */
 export function readCustomerEntry(typed: Record<string, unknown>): CustomerEntry {
   if (!isId(typed.requestId)) throw new CustomerDetailsError('Open this form again.');
-  const customerId = typed.customerId ?? null;
-  if (customerId !== null && !isId(customerId)) throw new CustomerDetailsError('Open the list of customers again.');
-
+  const customerId = readCustomerId(typed);
   const isNew = customerId === null;
   const entry: CustomerEntry = {
     requestId: typed.requestId,
@@ -70,6 +68,13 @@ export function readCustomerEntry(typed: Record<string, unknown>): CustomerEntry
   if (isNew && !entry.fullName) throw new CustomerDetailsError("Enter the customer's name.");
   if (!isNew && !entry.ghanaCard && !entry.districtStation && !entry.witness) throw new CustomerDetailsError('Enter at least one detail.');
   return entry;
+}
+
+/** Whose details these are. null for somebody new. */
+export function readCustomerId(typed: Record<string, unknown>): string | null {
+  const customerId = typed.customerId ?? null;
+  if (customerId !== null && !isId(customerId)) throw new CustomerDetailsError('Open the list of customers again.');
+  return customerId;
 }
 
 function witness(typed: unknown): WitnessEntry | null {
@@ -169,7 +174,10 @@ export function queueCustomerEntry(db: Db, sealer: Sealer, { entry, deviceId, en
       });
     // In this order: the office needs the customer first.
     if (entry.customerId === null) queue('customer.added', { customerId, staffNumber, fullName, company, phone, email: null });
-    if (ghanaCard || districtStation) queue('customer.private_saved', { customerId, ghanaCard, districtStation });
+    if (ghanaCard || districtStation) {
+      leaveToNewer(db, sealer, customerId, { ghanaCard, districtStation });
+      queue('customer.private_saved', { customerId, ghanaCard, districtStation });
+    }
     if (entry.witness) queue('hp.witness_saved', { witnessId: entry.requestId, customerId, contractId: null, ...entry.witness });
 
     appendAudit(db, {
@@ -189,6 +197,27 @@ export function queueCustomerEntry(db: Db, sealer: Sealer, { entry, deviceId, en
     });
     return customerId;
   });
+}
+
+/**
+ * Entries wait, fail and are sent again, so an older one can arrive last and bring a wrong
+ * card number back. What a newer entry says is therefore taken out of the older ones that
+ * aren't sent yet. The rest of them stays, with the names of those who typed and approved it.
+ */
+function leaveToNewer(db: Db, sealer: Sealer, customerId: string, newer: Record<string, string | null>): void {
+  const older = all<OutboxRow>(
+    db,
+    `SELECT * FROM outbox WHERE ${KEPT} AND event_type = 'customer.private_saved' AND aggregate_id = ? AND status <> 'acked'`,
+    customerId,
+  );
+  for (const { event_id: id, payload } of older) {
+    const values = sealer.open(JSON.parse(payload));
+    if (!values) continue; // sealed with an earlier shop key: it is never sent
+    for (const field of Object.keys(newer)) if (newer[field]) values[field] = null;
+    const left = Object.keys(newer).some((field) => values[field]);
+    if (left) run(db, 'UPDATE outbox SET payload = ? WHERE event_id = ?', JSON.stringify(sealer.seal(values)), id);
+    else run(db, "UPDATE outbox SET status = 'acked', acked_at = ?, payload = '{}', last_error = 'a newer entry took its place' WHERE event_id = ?", nowIso(), id);
+  }
 }
 
 function filled(values: Record<string, unknown>): string[] {

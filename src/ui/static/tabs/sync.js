@@ -21,7 +21,10 @@ export async function syncPage(app) {
   const takeOut = (row) => async (event) => {
     const sure = await question({
       title: `Take out "${row.what}"?`,
-      lines: ['It is deleted from this till and never reaches the office. If it is still needed, type it in again.'],
+      lines: [
+        'It is deleted from this till and not sent any more. If it is still needed, type it in again.',
+        "If the office's answer got lost before, the office may have it already.",
+      ],
       button: 'Take out',
     });
     if (sure) await act('/api/shop/problems/remove', { eventId: row.eventId })(event);
