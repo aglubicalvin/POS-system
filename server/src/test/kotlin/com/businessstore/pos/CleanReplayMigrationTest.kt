@@ -729,7 +729,7 @@ class CleanReplayMigrationTest {
                 customers.joinToString { (id, name, number) -> "('$id', '$name', '$number')" } +
                 " ON CONFLICT ($key) DO UPDATE SET customer_id = EXCLUDED.customer_id, full_name = EXCLUDED.full_name, staff_number = EXCLUDED.staff_number",
         )
-        fun numbers() = strings(db, "SELECT customer_id || ' ' || staff_number FROM public.customers ORDER BY staff_number")
+        fun numbers() = strings(db, "SELECT staff_number || ' ' || customer_id FROM public.customers")
         save("customer_id", Triple(ama, "Ama", "9001"), Triple(kofi, "Kofi", "9002"))
         db.read { conn -> // as the owner: nobody adds a deduction by hand since 0012
             conn.createStatement().use { it.execute("INSERT INTO public.payroll_deductions (customer_id, amount, deduction_month) VALUES ('$ama', 50000, '2026-12')") }
@@ -740,11 +740,11 @@ class CleanReplayMigrationTest {
             save("staff_number", Triple(UUID.randomUUID(), "Ama", "9001"), Triple(ama, "Kofi", "9002"))
         }
         assertTrue("never changes" in refused.message.orEmpty(), refused.message)
-        assertEquals(listOf("$ama 9001", "$kofi 9002"), numbers())
+        assertEquals(listOf("9001 $ama", "9002 $kofi"), numbers())
 
         // Saving by ID still works, and a changed number is logged.
         assertEquals(2, save("customer_id", Triple(ama, "Ama Mensah", "9001"), Triple(kofi, "Kofi", "9003")))
-        assertEquals(listOf("$ama 9001", "$kofi 9003"), numbers())
+        assertEquals(listOf("9001 $ama", "9003 $kofi"), numbers())
         assertEquals(
             listOf("$kofi"),
             strings(db, "SELECT entity_id FROM public.audit_log WHERE action = 'customer.changed' AND details->'staff_number' IS NOT NULL"),
