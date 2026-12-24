@@ -100,7 +100,7 @@ without a sign-in are **refused** (`0010`).
 | `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
 | the six views | SELECT | admin only; `security_invoker` |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers`, `payroll_deductions` | POST, PATCH | admin (the phone app's forms); a changed `staff_number` goes in `audit_log` |
+| `customers`, `payroll_deductions` | POST, PATCH | admin (the phone app's forms); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
 | `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
 Since `0010` nothing else can be written directly, not even by an admin. Prices,
