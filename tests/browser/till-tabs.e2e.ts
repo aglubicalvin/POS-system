@@ -3,7 +3,7 @@ import { newUuid } from '../../src/domain/ids.ts';
 import { Sealer } from '../../src/domain/sealed-payload.ts';
 import { ShopSync } from '../../src/sync/shop-sync.ts';
 import { FakeSupabase, SHOP_KEY } from '../helpers/fake-supabase.ts';
-import { approveWith, expect, login, PIN, selectByText, test as base, type Till } from './fixture.ts';
+import { approveWith, count, expect, login, PIN, selectByText, test as base, type Till } from './fixture.ts';
 
 /**
  * The till's pages with the office's data: hire purchase and payroll to read, customers to
@@ -153,6 +153,12 @@ test('a cashier types in a customer after a manager\'s PIN, and then sees only m
   expect(await page.content()).not.toMatch(/999888777|0209998887|AK-039-5028|Kojo Baah/);
   await expect.poll(() => supabase.savedOf('hp.witness_saved').length).toBe(1);
   expect(supabase.savedOf('customer.added')[0]!.payload).toMatchObject({ fullName: 'Efua Sarpong', enteredBy: till.cashier.user_id, approvedBy: till.manager.user_id });
+
+  // Once the office's copy has them, the till forgets what was typed. The list still shows the masks.
+  await expect.poll(() => count(till.db, "SELECT COUNT(*) AS n FROM outbox WHERE aggregate_type = 'customer' AND payload <> '{}'")).toBe(0);
+  await tab(page, 'Customers').click();
+  await expect(row).toContainText('GHA-*******77-6');
+  await expect(row).toContainText('K*** B***');
 });
 
 test('details for somebody who is in the list: a manager needs no PIN, and nothing typed is lost while the menu changes', async ({ page, till, supabase }) => {
