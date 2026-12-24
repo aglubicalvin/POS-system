@@ -164,24 +164,38 @@ export function readReason(from, what) {
 const METHODS = [['cash', 'Cash'], ['mobile_money', 'Mobile money'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];
 export const methodText = (method) => METHODS.find(([value]) => value === method)?.[1] ?? method;
 
-/** How money came in. Anything but cash counts only once somebody has seen it in the account. */
-export function howItCame() {
+/** "I have seen this money": what these fields say. Once one of them changes, it has to be looked up again. */
+export function seenInAccount(...fields) {
+  const tick = input('checkbox');
+  const clear = () => {
+    tick.checked = false;
+  };
+  for (const box of fields) box.addEventListener('input', clear);
+  return {
+    clear,
+    line: el('label', { class: 'office-tick' }, tick, el('span', null, 'I have seen this money in the account')),
+    check() {
+      if (!tick.checked) throw new Error('Look in the account first, then tick that you have seen the money there.');
+    },
+  };
+}
+
+/** How this amount came in. Anything but cash counts only once somebody has seen it in the account. */
+export function howItCame(amount) {
   const method = el('select', null, METHODS.map(([value, text]) => el('option', { value }, text)));
   const reference = input('text', { maxlength: 64 });
-  const seen = input('checkbox');
-  const more = el('div', { class: 'office-fields', hidden: true },
-    field('Transaction number', reference),
-    el('label', { class: 'office-tick' }, seen, el('span', null, 'I have seen this money in the account')));
+  const seen = seenInAccount(amount, reference);
+  const more = el('div', { class: 'office-fields', hidden: true }, field('Transaction number', reference), seen.line);
   method.addEventListener('change', () => {
     more.hidden = method.value === 'cash';
-    seen.checked = false;
+    seen.clear();
   });
   return {
     fields: [field('Paid by', method), more],
     read() {
       if (method.value === 'cash') return { method: 'cash', reference: null };
       if (!reference.value.trim()) throw new Error('Enter the transaction number.');
-      if (!seen.checked) throw new Error('Look in the account first, then tick that you have seen the money there.');
+      seen.check();
       return { method: method.value, reference: reference.value.trim() };
     },
   };
