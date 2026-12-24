@@ -17,16 +17,17 @@ import java.sql.Connection
  */
 object SupabaseMigrations {
 
-    /** Every migration in the repo, in apply order. */
-    val FILES = listOf(
-        "0001_admin_foundation.sql",
-        "0002_product_management.sql",
-        "0003_dashboard_aggregation_and_authz.sql",
-        "0004_rpc_search_path_hardening.sql",
-        "0005_customers_payroll_hirepurchase.sql",
-        "0006_phase43_workflows.sql",
-        "0007_mobile_money_reconciliation.sql",
-    )
+    private val MIGRATION_FILE = Regex("""\d{4}_[a-z0-9_]+\.sql""")
+
+    /**
+     * Every migration in the repo, in apply order. Read from the folder, so a new
+     * file is covered without anyone adding it to a list. Rollbacks don't match.
+     */
+    val FILES: List<String> by lazy {
+        Files.list(migrationsDir()).use { paths ->
+            paths.map { it.fileName.toString() }.filter { MIGRATION_FILE.matches(it) }.sorted().toList()
+        }
+    }
 
     @Volatile
     private var applied = false
@@ -50,16 +51,6 @@ object SupabaseMigrations {
             sql = sql.replace("\r\n", "\n").replace('\r', '\n')
             db.read { conn -> conn.createStatement().use { it.execute(sql) } }
         }
-        // Supabase's default privileges grant `authenticated` DML on every new table
-        // in `public`, including ones a later migration creates. Re-running the grant
-        // after the migrations reproduces that, so RLS (not a missing GRANT) decides
-        // what a client can reach.
-        db.read { conn ->
-            conn.createStatement().use {
-                it.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated")
-                it.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated")
-            }
-        }
         applied = true
     }
 
@@ -75,7 +66,7 @@ object SupabaseMigrations {
     /**
      * The slice of Supabase the migrations run against. Exposed because the
      * clean-replay test builds its own throwaway database and must install the
-     * same shim before applying 0001-0009 in one pass.
+     * same shim before applying the migrations in one pass.
      */
     fun installSupabaseShim(conn: Connection) {
         conn.createStatement().use { st ->
@@ -95,8 +86,16 @@ object SupabaseMigrations {
                 """.trimIndent(),
             )
             st.execute("GRANT USAGE ON SCHEMA public TO authenticated, anon, service_role")
-            // Supabase's default privileges: RLS decides rows, grants only decide reachability.
-            st.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated")
+            // Until 30 October 2026 Supabase gave its API roles every right on every new
+            // table and function in `public`, and projects made before then still have
+            // them. Start from the same place, so a table or function that a migration
+            // forgets to close is open here too, and the tests see it.
+            for (kind in listOf("TABLES", "FUNCTIONS")) {
+                st.execute(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON $kind TO anon, authenticated, service_role",
+                )
+            }
+            st.execute("GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role")
         }
     }
 }

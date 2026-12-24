@@ -1,0 +1,18 @@
+{
+  "businessName": "Business Store Till",
+  "shortName": "Till",
+  "tagline": "",
+  "address": "",
+  "phones": [],
+  "email": "",
+  "receiptHeader": "",
+  "receiptFooter": "",
+  "colours": {
+    "primary": "#52525b",
+    "primary-dark": "#27272a",
+    "primary-light": "#f4f4f5",
+    "background": "#ffffff",
+    "text": "#18181b"
+  },
+  "logos": {}
+}

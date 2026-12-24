@@ -60,9 +60,14 @@ and writes `product_price_audit` in the same transaction.
 amount, sets `reconciled_at`, is idempotent on retry, and refuses mismatches
 without touching the row.
 
-**Fault side effect.** Escalating a fault inserts an approval-queue row; posting a
-defect sets `payments.blocked = true` via a `SECURITY DEFINER` trigger (the only
-sanctioned writer of that flag), denial clears it.
+**Fault side effect.** Escalating a fault inserts an approval-queue row. A payment is
+blocked (`payments.blocked`) for as long as any fault on it is a posted defect. A
+`SECURITY DEFINER` trigger works that out from all of them (the only sanctioned writer
+of that flag), and a fault can only name a payment of its own sale.
+
+**Staff number.** Payroll money is matched by `customers.staff_number`, so a trigger
+writes every change of it in `audit_log`, with the old and the new number. A customer's ID
+never changes: swapping two IDs would move a debt to another number with nothing in the log.
 
 ## 4. Folder structure
 
@@ -78,7 +83,7 @@ sanctioned writer of that flag), denial clears it.
 │   ├── src/main/resources/db/schema.sql   # canonical PostgreSQL DDL
 │   ├── src/test/kotlin/…    # unit + embedded-PostgreSQL integration tests
 │   └── tools/               # ApplyMigration, ProbeState, Check/Verify scripts
-├── supabase/migrations/     # 0001–0009 + rollback scripts
+├── supabase/migrations/     # 0001–0010 + rollback scripts
 ├── admin-mobile/            # Expo app
 ├── scripts/                 # demo, till, contract emit, Supabase E2E
 ├── contract/                # generated cross-language event fixtures
@@ -91,7 +96,7 @@ sanctioned writer of that flag), denial clears it.
 - Server: plain SQL with explicit transactions (no ORM) because the idempotency
   claim and stock upsert depend on exact `ON CONFLICT` semantics.
 - Startup never writes schema: it calls `SchemaVerifier.requireProvisioned` and fails closed when baseline `0000` is absent. `Schema.apply` (the canonical DDL plus the `0000` history row, in one transaction) is reachable only through the explicit `./gradlew provisionDatabase` task, which validates its target before connecting.
-- Migrations 0001–0009 layer the admin surface on top; each file is applied in
+- Migrations 0001–0010 layer the admin surface on top; each file is applied in
   one transaction and recorded in `supabase_migrations.schema_migrations`.
 - Sync writes go through `EventApplier` only; every event is claimed by unique
   `event_id` before its effects are applied, so replays are no-ops.

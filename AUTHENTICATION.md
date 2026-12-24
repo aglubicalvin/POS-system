@@ -24,7 +24,7 @@ Effective capabilities:
 | Read admin data | RLS policies using `public.is_admin()` |
 | Write admin data | RPCs that raise `only administrators may …` |
 | Post/escalate/deny/close faults | RLS `faults_supervisor_all` + `is_supervisor()` + transition trigger |
-| Block/unblock a payment | `SECURITY DEFINER` trigger only (no client write path) |
+| Block/unblock a payment | `SECURITY DEFINER` trigger only, from the faults on that payment (no client write path) |
 | Process approvals | `process_approval_queues(p_user_id)` restricted to the caller |
 | Till permissions | `src/domain/permissions.ts` (discount ceilings, overrides) |
 
@@ -88,9 +88,10 @@ $$;
 create or replace function public.is_supervisor() returns boolean … is_admin() and is_supervisor …
 ```
 
-19 of 20 policies target `authenticated`; the one `{public}` policy
-(`profiles_self_read`) filters on `auth.uid() = id` and is verified to return zero
-rows to anon.
+20 of 21 policies target `authenticated`; the one `{public}` policy
+(`profiles_self_read`) filters on `auth.uid() = id`. Since `0010` the public key
+(`anon`) holds no right on any table or view, so it is refused before any policy
+is read.
 
 ## 10. Profile management and deactivation
 

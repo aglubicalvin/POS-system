@@ -10,6 +10,8 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -20,8 +22,8 @@ import kotlin.test.assertTrue
  *
  * Every test here creates its own throwaway database inside the embedded
  * PostgreSQL cluster, bootstraps only the canonical POS schema plus the Supabase
- * shim (roles, `auth.users`, `auth.uid()`), and then applies
- * `supabase/migrations/0001..0009` in filename order — one `execute` per file,
+ * shim (roles, `auth.users`, `auth.uid()`), and then applies every file in
+ * `supabase/migrations` in filename order — one `execute` per file,
  * no manual steps, no repair statements. The development project is never
  * touched: this cluster is a disposable local instance.
  *
@@ -67,28 +69,27 @@ class CleanReplayMigrationTest {
         }
     }
 
-    /** Canonical schema, then the shim, then 0001-0009 in order. No intervention. */
-    private fun bootstrap(replay: Replay) {
+    /** The shim, then the canonical schema, then every migration in order, [upTo] being the last. No intervention. */
+    private fun bootstrap(replay: Replay, upTo: String = "9999") {
         replay.db.read { conn -> SupabaseMigrations.installSupabaseShim(conn) }
         Schema.apply(replay.db)
-        grantClientAccess(replay.db)
-        for (file in MIGRATIONS) apply(replay.db, file)
-        // Supabase's default privileges cover tables created by later migrations.
-        grantClientAccess(replay.db)
+        for (file in SupabaseMigrations.FILES.filter { it.take(4) <= upTo }) apply(replay.db, file)
+    }
+
+    private fun onCleanDatabase(upTo: String = "9999", block: (Database) -> Unit) {
+        val replay = replay()
+        try {
+            bootstrap(replay, upTo)
+            block(replay.db)
+        } finally {
+            discard(replay)
+        }
     }
 
     private fun apply(db: Database, file: String) {
-        val sql = Files.readString(SupabaseMigrations.migrationsDir().resolve(file))
+        // Windows checkouts have \r\n, which would end up inside the functions' text.
+        val sql = Files.readString(SupabaseMigrations.migrationsDir().resolve(file)).replace("\r\n", "\n")
         db.read { conn -> conn.createStatement().use { it.execute(sql) } }
-    }
-
-    private fun grantClientAccess(db: Database) {
-        db.read { conn ->
-            conn.createStatement().use {
-                it.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated, anon")
-                it.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated, anon")
-            }
-        }
     }
 
     // ------------------------------------------------------------------
@@ -120,6 +121,90 @@ class CleanReplayMigrationTest {
         db,
         "SELECT roles::text FROM pg_policies WHERE schemaname = 'public' AND policyname = '$policy'",
     )
+
+    private fun strings(db: Database, sql: String): List<String> =
+        query(db, sql) { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.sorted()
+
+    private fun tablesWithoutRules(db: Database): List<String> = strings(
+        db,
+        """
+        SELECT relname FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND NOT relrowsecurity
+        """.trimIndent(),
+    )
+
+    /** Every right a role holds on a table or view, or on a single column of it, as `users SELECT`. */
+    private fun rightsOf(db: Database, role: String): List<String> = strings(
+        db,
+        """
+        SELECT c.relname || ' ' || r.name
+          FROM pg_class c
+         CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS r(name)
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm')
+           AND CASE WHEN r.name IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')
+                    THEN has_any_column_privilege('$role', c.oid, r.name)
+                    ELSE has_table_privilege('$role', c.oid, r.name) END
+        """.trimIndent(),
+    )
+
+    /** Functions `role` can call. Trigger functions are left out: PostgreSQL never lets anyone call those directly. */
+    private fun functionsFor(db: Database, role: String): List<String> = strings(
+        db,
+        """
+        SELECT p.oid::regprocedure::text FROM pg_proc p
+         WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype <> 'trigger'::regtype
+           AND has_function_privilege('$role', p.oid, 'EXECUTE')
+         ORDER BY 1
+        """.trimIndent(),
+    )
+
+    /** Everything a migration can change in `public`, one line each, so two moments can be compared. */
+    private fun schemaOf(db: Database): List<String> = strings(
+        db,
+        """
+        SELECT 'table ' || c.relname || ' ' || c.relkind::text || ' rules=' || c.relrowsecurity
+          FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
+        UNION ALL
+        SELECT 'column ' || c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+               || ' notnull=' || a.attnotnull || ' default=' || coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+          FROM pg_class c
+          JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+          LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
+        UNION ALL
+        SELECT 'constraint ' || conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid)
+          FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+        UNION ALL
+        SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname = 'public'
+        UNION ALL
+        SELECT 'policy ' || tablename || ' ' || policyname || ' ' || cmd || ' ' || roles::text
+               || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '')
+          FROM pg_policies WHERE schemaname = 'public'
+        UNION ALL
+        SELECT 'view ' || viewname || ' ' || definition FROM pg_views WHERE schemaname = 'public'
+        UNION ALL
+        SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+        UNION ALL
+        SELECT 'trigger ' || pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+         WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
+        """.trimIndent(),
+    ) + listOf("anon", "authenticated", "service_role").flatMap { role ->
+        // The other rights a table can have mean nothing on a view.
+        val rights = rightsOf(db, role).filter { it.substringAfter(' ') in listOf("SELECT", "INSERT", "UPDATE", "DELETE") }
+        (rights + functionsFor(db, role)).map { "$role: $it" }
+    }
+
+    /** What is in one and not in the other. */
+    private fun changes(before: List<String>, after: List<String>): List<String> =
+        (before - after.toSet()).map { "gone: $it" } + (after - before.toSet()).map { "new: $it" }
+
+    /** The statement must be refused for lack of rights, not just match no rows. */
+    private fun assertRefused(db: Database, role: String, userId: UUID?, sql: String) {
+        val failure = assertFailsWith<SQLException>("$role could run: $sql") {
+            asRole(db, role, userId) { conn -> conn.createStatement().use { it.execute(sql) } }
+        }
+        assertEquals("42501", failure.sqlState, "$sql: ${failure.message}")
+    }
 
     private fun <T> asRole(db: Database, role: String, userId: UUID?, block: (Connection) -> T): T =
         db.read { conn ->
@@ -159,10 +244,10 @@ class CleanReplayMigrationTest {
         return id
     }
 
-    private fun seedSaleAndPayment(db: Database): Pair<String, String> {
-        val saleId = "replay-sale"
-        val paymentId = "replay-payment"
-        val cashierId = "replay-cashier"
+    private fun seedSaleAndPayment(db: Database, name: String = "replay"): Pair<String, String> {
+        val saleId = "$name-sale"
+        val paymentId = "$name-payment"
+        val cashierId = "$name-cashier"
         db.transaction { conn ->
             conn.prepareStatement(
                 """
@@ -178,27 +263,57 @@ class CleanReplayMigrationTest {
                 """
                 INSERT INTO sales (sale_id, device_id, receipt_number, cashier_id, currency, subtotal,
                                    discount_total, tax_total, total, kind, status, sync_state, created_at)
-                VALUES (?, 'replay-device', 'REPLAY-0001', ?, 'GHS', 500, 0, 0, 500, 'sale', 'completed',
+                VALUES (?, 'replay-device', ?, ?, 'GHS', 500, 0, 0, 500, 'sale', 'completed',
                         'synced', now())
                 """.trimIndent(),
             ).use { st ->
                 st.setString(1, saleId)
-                st.setString(2, cashierId)
+                st.setString(2, "${name.uppercase()}-0001")
+                st.setString(3, cashierId)
                 st.executeUpdate()
             }
+        }
+        addPayment(db, saleId, paymentId)
+        return saleId to paymentId
+    }
+
+    private fun addPayment(db: Database, saleId: String, paymentId: String) {
+        db.transaction { conn ->
             conn.prepareStatement(
                 """
                 INSERT INTO payments (payment_id, sale_id, method, amount, status, idempotency_key,
                                       provider, provider_ref, created_at, updated_at)
-                VALUES (?, ?, 'mobile_money', 500, 'confirmed', 'replay-key', 'mtn', 'MM-REPLAY', now(), now())
+                VALUES (?, ?, 'mobile_money', 500, 'confirmed', ?, 'mtn', ?, now(), now())
                 """.trimIndent(),
             ).use { st ->
                 st.setString(1, paymentId)
                 st.setString(2, saleId)
+                st.setString(3, "$paymentId-key")
+                st.setString(4, "MM-$paymentId")
                 st.executeUpdate()
             }
         }
-        return saleId to paymentId
+    }
+
+    private fun seedStockMovement(db: Database) {
+        db.transaction { conn ->
+            conn.createStatement().use {
+                it.execute(
+                    """
+                    INSERT INTO products (product_id, device_id, sku, name, unit_price, created_at, updated_at)
+                    VALUES ('replay-product', 'replay-device', 'REPLAY-SKU', 'Replay product', 500, now(), now())
+                    """.trimIndent(),
+                )
+                it.execute(
+                    """
+                    INSERT INTO stock_movements (movement_id, device_id, product_id, quantity_delta, reason_code,
+                                                 user_id, occurred_at, created_at)
+                    VALUES ('replay-movement', 'replay-device', 'replay-product', 5, 'goods_received',
+                            'replay-cashier', now(), now())
+                    """.trimIndent(),
+                )
+            }
+        }
     }
 
     private fun postFault(
@@ -233,18 +348,25 @@ class CleanReplayMigrationTest {
         scalarString(db, "SELECT blocked::text FROM public.payments WHERE payment_id = '$paymentId'")?.toBoolean()
 
     private fun moveFault(db: Database, userId: UUID, faultId: String, setClause: String): Int =
-        asRole(db, "authenticated", userId) { conn ->
-            conn.createStatement().use { st ->
-                st.executeUpdate("UPDATE public.faults SET $setClause WHERE fault_id = '$faultId'")
-            }
-        }
+        write(db, userId, "UPDATE public.faults SET $setClause WHERE fault_id = '$faultId'")
+
+    /** A direct write to a table, the way the API does it for a signed-in person. */
+    private fun write(db: Database, userId: UUID, sql: String): Int =
+        asRole(db, "authenticated", userId) { conn -> conn.createStatement().use { it.executeUpdate(sql) } }
+
+    /** Already posted as a defect, which blocks its payment. */
+    private fun newDefect(faultId: String, saleId: String, paymentId: String, by: UUID) =
+        """
+        INSERT INTO public.faults (fault_id, sale_id, payment_id, reported_by_user_id, issue_summary, status, is_defect)
+        VALUES ('$faultId', '$saleId', '$paymentId', '$by', 'paid twice', 'posted', TRUE)
+        """.trimIndent()
 
     // ------------------------------------------------------------------
     // 1. Clean replay
     // ------------------------------------------------------------------
 
     @Test
-    fun `0001 to 0009 apply in order to a clean database`() {
+    fun `every migration applies in order to a clean database`() {
         val replay = replay()
         try {
             bootstrap(replay)
@@ -255,7 +377,7 @@ class CleanReplayMigrationTest {
                 assertTrue(tableExists(db, table), "canonical table $table missing")
             }
 
-            // Every object 0001-0009 advertises.
+            // Every object the migrations up to 0009 advertise.
             for (table in listOf(
                 "profiles", "product_categories", "product_price_audit", "customers",
                 "payroll_deductions", "hire_purchase_contracts", "hire_purchase_payments",
@@ -386,7 +508,7 @@ class CleanReplayMigrationTest {
                 moveFault(db, supervisor, faultId, "status = 'denied', denial_reason = 'too late'")
             }
 
-            // A second fault proves the reasonless-denial rule and denial unblocking.
+            // A second fault proves the reasonless-denial rule.
             val secondFault = postFault(db, supervisor, saleId, paymentId, faultId = "replay-fault-2")
             assertEquals(1, moveFault(db, supervisor, secondFault, "status = 'with_approvals'"))
             assertFailsWith<SQLException> {
@@ -406,8 +528,10 @@ class CleanReplayMigrationTest {
             assertFalse(
                 scalarString(db, "SELECT payment_blocked::text FROM public.faults WHERE fault_id = '$secondFault'")!!.toBoolean(),
             )
-            assertEquals(false, paymentBlocked(db, paymentId))
+            assertEquals(true, paymentBlocked(db, paymentId), "the first fault is still a posted defect")
             assertEquals(1, moveFault(db, supervisor, secondFault, "status = 'closed'"))
+            assertEquals(1, moveFault(db, supervisor, faultId, "is_defect = FALSE"))
+            assertEquals(false, paymentBlocked(db, paymentId))
 
             // The queue processor is limited to the caller's own queue.
             val processed = asRole(db, "authenticated", supervisor) { conn ->
@@ -427,55 +551,402 @@ class CleanReplayMigrationTest {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 4. Anonymous access
-    // ------------------------------------------------------------------
+    @Test
+    fun `a fault can only name a payment of its own sale`() = onCleanDatabase { db ->
+        val supervisor = seedIdentity(db, "admin", supervisor = true)
+        val (sale, payment) = seedSaleAndPayment(db)
+        val (otherSale, otherPayment) = seedSaleAndPayment(db, "other")
+
+        fun assertNotItsPayment(change: () -> Unit) {
+            val refused = assertFailsWith<SQLException> { change() }
+            assertTrue("is not a payment of sale" in refused.message.orEmpty(), refused.message)
+        }
+        assertNotItsPayment { write(db, supervisor, newDefect("wrong", sale, otherPayment, supervisor)) }
+        assertEquals(false, paymentBlocked(db, otherPayment), "a supervisor blocked a payment of another sale")
+
+        write(db, supervisor, newDefect("right", sale, payment, supervisor))
+        assertNotItsPayment { moveFault(db, supervisor, "right", "payment_id = '$otherPayment'") }
+        assertNotItsPayment { moveFault(db, supervisor, "right", "sale_id = '$otherSale'") }
+        assertEquals(listOf(true, false), listOf(payment, otherPayment).map { paymentBlocked(db, it) })
+
+        // It can move to the other sale with its payment, or be about a sale as a whole.
+        assertEquals(1, moveFault(db, supervisor, "right", "sale_id = '$otherSale', payment_id = '$otherPayment'"))
+        assertEquals(listOf(false, true), listOf(payment, otherPayment).map { paymentBlocked(db, it) })
+        assertEquals(1, moveFault(db, supervisor, "right", "payment_id = NULL"))
+        assertEquals(listOf(false, false), listOf(payment, otherPayment).map { paymentBlocked(db, it) })
+    }
 
     @Test
-    fun `anonymous requests reach no protected rows and no privileged function`() {
-        val replay = replay()
-        try {
-            bootstrap(replay)
-            val db = replay.db
-            val supervisor = seedIdentity(db, "admin", supervisor = true)
-            val (saleId, paymentId) = seedSaleAndPayment(db)
-            postFault(db, supervisor, saleId, paymentId)
+    fun `a payment stays blocked for as long as any fault on it is a posted defect`() = onCleanDatabase { db ->
+        val supervisor = seedIdentity(db, "admin", supervisor = true)
+        val (sale, payment) = seedSaleAndPayment(db)
+        write(db, supervisor, newDefect("first", sale, payment, supervisor))
+        assertEquals(true, paymentBlocked(db, payment))
 
-            for (table in listOf("payments", "customers", "faults", "approval_queues", "profiles", "sales")) {
-                val rows = asRole(db, "anon", null) { conn ->
-                    conn.createStatement().use { st ->
-                        st.executeQuery("SELECT count(*) FROM public.$table").use { rs -> rs.next(); rs.getLong(1) }
-                    }
-                }
-                assertEquals(0L, rows, "anon must not see $table")
-            }
+        postFault(db, supervisor, sale, payment, faultId = "second")
+        assertEquals(true, paymentBlocked(db, payment), "a second report cleared the first one's block")
+        moveFault(db, supervisor, "second", "status = 'posted', is_defect = TRUE")
+        moveFault(db, supervisor, "second", "is_defect = FALSE")
+        assertEquals(true, paymentBlocked(db, payment), "withdrawing the second cleared the first one's block")
+        moveFault(db, supervisor, "first", "is_defect = FALSE")
+        assertEquals(false, paymentBlocked(db, payment))
 
-            // EXECUTE is revoked from anon on both 0009 helpers.
-            assertFailsWith<SQLException> {
-                asRole(db, "anon", null) { conn ->
-                    conn.createStatement().use { it.execute("SELECT public.is_supervisor()") }
-                }
+        // The API can be told to skip a fault that is already there. Then nothing is saved, and nothing may change.
+        assertEquals(0, write(db, supervisor, newDefect("first", sale, payment, supervisor) + " ON CONFLICT (fault_id) DO NOTHING"))
+        assertEquals(false, paymentBlocked(db, payment), "a fault that wasn't saved blocked the payment")
+    }
+
+    @Test
+    fun `moving or removing a fault updates the payment it was on and the one it is on now`() = onCleanDatabase { db ->
+        val supervisor = seedIdentity(db, "admin", supervisor = true)
+        val (sale, one) = seedSaleAndPayment(db)
+        addPayment(db, sale, "two")
+        fun blocked() = listOf(one, "two").map { paymentBlocked(db, it) }
+
+        write(db, supervisor, newDefect("defect", sale, one, supervisor))
+        postFault(db, supervisor, sale, "two", faultId = "report")
+        assertEquals(listOf(true, false), blocked())
+        moveFault(db, supervisor, "defect", "payment_id = 'two'")
+        assertEquals(listOf(false, true), blocked())
+        // Both at once, each to where the other was.
+        moveFault(db, supervisor, "report", "payment_id = '$one'")
+        write(db, supervisor, "UPDATE public.faults SET payment_id = CASE payment_id WHEN 'two' THEN '$one' ELSE 'two' END")
+        assertEquals(listOf(true, false), blocked())
+        moveFault(db, supervisor, "defect", "payment_id = 'two', is_defect = FALSE")
+        assertEquals(listOf(false, false), blocked())
+        moveFault(db, supervisor, "defect", "is_defect = TRUE")
+        assertEquals(listOf(false, true), blocked())
+
+        // Removing the person who reported it removes the fault, and with it the block.
+        db.read { conn -> conn.createStatement().use { it.execute("DELETE FROM auth.users WHERE id = '$supervisor'") } }
+        assertEquals("0", scalarString(db, "SELECT count(*)::text FROM public.faults"))
+        assertEquals(listOf(false, false), blocked())
+    }
+
+    @Test
+    fun `a block isn't lost when two faults on one payment change at the same moment`() = onCleanDatabase { db ->
+        val supervisor = seedIdentity(db, "admin", supervisor = true)
+        val (sale, payment) = seedSaleAndPayment(db)
+        postFault(db, supervisor, sale, payment, faultId = "first")
+        write(db, supervisor, newDefect("second", sale, payment, supervisor))
+
+        // One person posts the first as a defect. Before that is saved, another withdraws the second.
+        val withdrawn = asRole(db, "authenticated", supervisor) { conn ->
+            conn.autoCommit = false
+            conn.createStatement().use {
+                it.executeUpdate("UPDATE public.faults SET status = 'posted', is_defect = TRUE WHERE fault_id = 'first'")
             }
-            assertFailsWith<SQLException> {
-                asRole(db, "anon", null) { conn ->
-                    conn.createStatement().use { it.execute("SELECT public.process_approval_queues('$supervisor')") }
-                }
-            }
-        } finally {
-            discard(replay)
+            val other = CompletableFuture.supplyAsync { moveFault(db, supervisor, "second", "is_defect = FALSE") }
+            waitUntilSomeoneWaits(conn)
+            conn.commit()
+            conn.autoCommit = true
+            other
+        }
+        assertEquals(1, withdrawn.get(30, TimeUnit.SECONDS))
+        assertEquals(true, paymentBlocked(db, payment), "the first fault is a posted defect")
+    }
+
+    /** Returns once another connection waits for a lock. */
+    private fun waitUntilSomeoneWaits(conn: Connection) {
+        val waits = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)"
+        val patience = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (conn.createStatement().use { st -> st.executeQuery(waits).use { it.next(); !it.getBoolean(1) } }) {
+            check(System.nanoTime() < patience) { "nobody waited" }
+            Thread.sleep(20)
         }
     }
 
     // ------------------------------------------------------------------
-    // 5. Rollbacks, then reapply
+    // 4. A customer's staff number decides whose debt a payroll report pays
     // ------------------------------------------------------------------
 
     @Test
-    fun `0009 then 0008 roll back cleanly and reapply`() {
+    fun `a changed staff number goes in the activity log with the old and the new one`() = onCleanDatabase { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val customer = UUID.randomUUID()
+        write(db, admin, "INSERT INTO public.customers (customer_id, full_name, staff_number) VALUES ('$customer', 'Ama Mensah', '9001')")
+
+        // What the phone app's customer form does: it sends every field each time.
+        fun save(staffNumber: String?, phone: String) = assertEquals(
+            1,
+            write(
+                db, admin,
+                """
+                UPDATE public.customers
+                   SET full_name = 'Ama Mensah', staff_number = ${staffNumber?.let { "'$it'" } ?: "NULL"}, company = 'GES',
+                       phone = '$phone', email = NULL, payment_method_preference = 'payroll_deduction',
+                       is_active = TRUE, updated_at = now()
+                 WHERE customer_id = '$customer'
+                """.trimIndent(),
+            ),
+        )
+        save("9001", "0240000001")
+        save("9002", "0240000001")
+        save("9002", "0240000002")
+        save(null, "0240000002")
+        save("9003", "0240000003")
+
+        val lines = query(
+            db,
+            "SELECT concat_ws(' ', actor_id, action, entity_type, entity_id), details::text FROM public.audit_log ORDER BY seq",
+        ) { rs -> buildList { while (rs.next()) add(rs.getString(1) to rs.getString(2)) } }
+        fun changed(from: String, to: String) =
+            "$admin customer.changed customer $customer" to
+                """{"fields": ["staff_number"], "staff_number": {"to": $to, "from": $from}}"""
+        assertEquals(
+            listOf(changed("\"9001\"", "\"9002\""), changed("\"9002\"", "null"), changed("null", "\"9003\"")),
+            lines,
+        )
+
+        // Each line carries the hash of the one before, so a changed or missing line shows.
+        val broken = """
+            SELECT count(*)::text FROM (
+              SELECT *, lag(hash, 1, repeat('0', 64)) OVER (ORDER BY seq) AS before FROM public.audit_log WHERE device_id = 'office'
+            ) a
+             WHERE a.prev_hash <> a.before
+                OR a.hash <> public.office_audit_hash(
+                     a.seq, a.occurred_at, a.actor_id, a.action, a.entity_type, a.entity_id, a.details, a.prev_hash)
+        """.trimIndent()
+        assertEquals("0", scalarString(db, broken))
+        // Nobody signed in can write a line, so nobody can make one up.
+        assertRefused(db, "authenticated", admin, "SELECT public.office_audit('customer.changed', 'customer', 'x', NULL)")
+        assertRefused(db, "authenticated", admin, "INSERT INTO public.audit_log SELECT * FROM public.audit_log")
+        db.read { conn -> conn.createStatement().use { it.execute("UPDATE public.audit_log SET details = '{}' WHERE seq = 2") } }
+        assertEquals("1", scalarString(db, broken))
+    }
+
+    @Test
+    fun `a debt can't move to another staff number by swapping two customers' IDs`() = onCleanDatabase { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val (ama, kofi) = List(2) { UUID.randomUUID() }
+        /** How the API saves several customers at once: whoever has [key] already is changed. */
+        fun save(key: String, vararg customers: Triple<UUID, String, String>) = write(
+            db, admin,
+            "INSERT INTO public.customers (customer_id, full_name, staff_number) VALUES " +
+                customers.joinToString { (id, name, number) -> "('$id', '$name', '$number')" } +
+                " ON CONFLICT ($key) DO UPDATE SET customer_id = EXCLUDED.customer_id, full_name = EXCLUDED.full_name, staff_number = EXCLUDED.staff_number",
+        )
+        fun numbers() = strings(db, "SELECT staff_number || ' ' || customer_id FROM public.customers")
+        save("customer_id", Triple(ama, "Ama", "9001"), Triple(kofi, "Kofi", "9002"))
+        write(db, admin, "INSERT INTO public.payroll_deductions (customer_id, amount, deduction_month) VALUES ('$ama', 50000, '2026-12')")
+
+        // Both numbers stay on their rows, so nothing would be logged. But Ama's debt would be Kofi's.
+        val refused = assertFailsWith<SQLException> {
+            save("staff_number", Triple(UUID.randomUUID(), "Ama", "9001"), Triple(ama, "Kofi", "9002"))
+        }
+        assertTrue("never changes" in refused.message.orEmpty(), refused.message)
+        assertEquals(listOf("9001 $ama", "9002 $kofi"), numbers())
+
+        // Saving by ID still works, and a changed number is logged.
+        assertEquals(2, save("customer_id", Triple(ama, "Ama Mensah", "9001"), Triple(kofi, "Kofi", "9003")))
+        assertEquals(listOf("9001 $ama", "9003 $kofi"), numbers())
+        assertEquals(listOf("$kofi"), strings(db, "SELECT entity_id FROM public.audit_log"))
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Who can reach which table
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `every table has access rules`() = onCleanDatabase { db ->
+        assertEquals(emptyList(), tablesWithoutRules(db), "tables without row level security")
+    }
+
+    @Test
+    fun `every table and view is on a list that says who may read it`() = onCleanDatabase { db ->
+        val all = strings(
+            db,
+            "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm')",
+        )
+        // New tables start closed, so a migration must grant what the app reads. A forgotten one shows up here.
+        assertEquals((APP_TABLES + APP_VIEWS + LOCKED_BY_0010).sorted(), all)
+    }
+
+    @Test
+    fun `the public key reaches no table, no view and no function`() = onCleanDatabase { db ->
+        val supervisor = seedIdentity(db, "admin", supervisor = true)
+        val (saleId, paymentId) = seedSaleAndPayment(db)
+        postFault(db, supervisor, saleId, paymentId)
+
+        assertEquals(emptyList(), rightsOf(db, "anon"), "rights the public key still holds")
+        // PostgreSQL lets everyone run a new function, so each migration has to take that away.
+        assertEquals(emptyList(), functionsFor(db, "anon"), "functions the public key can run")
+        // And the refusals are real. `users` holds the staff PIN hashes.
+        assertRefused(db, "anon", null, "SELECT pin_hash FROM public.users")
+        assertRefused(db, "anon", null, "UPDATE public.users SET role = 'admin'")
+        for (table in listOf("payments", "customers", "faults", "approval_queues", "profiles", "sales")) {
+            assertRefused(db, "anon", null, "SELECT count(*) FROM public.$table")
+        }
+        assertRefused(db, "anon", null, "SELECT public.is_supervisor()")
+        assertRefused(db, "anon", null, "SELECT public.process_approval_queues('$supervisor')")
+    }
+
+    @Test
+    fun `signed-in users read the app's tables and write only four of them`() = onCleanDatabase { db ->
+        val expected = (APP_TABLES + APP_VIEWS + "stock_movements").map { "$it SELECT" } + APP_WRITES
+        assertEquals(expected.sorted(), rightsOf(db, "authenticated"))
+    }
+
+    @Test
+    fun `an admin can't change money around the functions that check it`() = onCleanDatabase { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        for (sql in listOf(
+            "UPDATE public.hire_purchase_payments SET status = 'paid'",
+            "UPDATE public.hire_purchase_contracts SET remaining_balance = 0",
+            "DELETE FROM public.payroll_deductions",
+            "UPDATE public.payments SET status = 'confirmed'",
+            "UPDATE public.sales SET total = 0",
+            "DELETE FROM public.audit_log",
+        )) {
+            assertRefused(db, "authenticated", admin, sql)
+        }
+    }
+
+    @Test
+    fun `only an admin reads the stock history, and no signed-in user changes it`() = onCleanDatabase { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val cashier = seedIdentity(db, "cashier", supervisor = false)
+        seedStockMovement(db)
+
+        fun rowsSeenBy(user: UUID): Long = asRole(db, "authenticated", user) { conn ->
+            conn.createStatement().use { st ->
+                st.executeQuery("SELECT count(*) FROM public.stock_movements").use { rs -> rs.next(); rs.getLong(1) }
+            }
+        }
+        assertEquals(1L, rowsSeenBy(admin), "the phone app's stock history needs this")
+        assertEquals(0L, rowsSeenBy(cashier))
+        assertRefused(db, "authenticated", admin, "UPDATE public.stock_movements SET quantity_delta = 50")
+        assertRefused(db, "authenticated", admin, "DELETE FROM public.stock_movements")
+        // Staff PIN hashes: closed even to a signed-in admin.
+        assertRefused(db, "authenticated", admin, "SELECT pin_hash FROM public.users")
+    }
+
+    @Test
+    fun `the check in the set-up guide finds nothing, and names whatever is left open`() = onCleanDatabase { db ->
+        val guide = Files.readString(SupabaseMigrations.migrationsDir().resolve("../../SETUP.md")).replace("\r\n", "\n")
+        val check = Regex("```sql\n(select c\\.relname as .*?)```", RegexOption.DOT_MATCHES_ALL)
+            .find(guide)?.groupValues?.get(1) ?: error("SETUP.md has no check to run")
+        assertEquals(emptyList(), strings(db, check))
+
+        for ((mistake, name) in listOf(
+            "ALTER TABLE public.users DISABLE ROW LEVEL SECURITY" to "users",
+            "GRANT SELECT ON public.low_stock_overview TO anon" to "low_stock_overview",
+            "GRANT TRUNCATE ON public.sales TO anon" to "sales",
+            "GRANT UPDATE ON public.hire_purchase_payments TO authenticated" to "hire_purchase_payments",
+            "GRANT DELETE ON public.customers TO authenticated" to "customers",
+            // A right on a single column is enough to mark an instalment paid, or to read a hash.
+            "GRANT UPDATE (status) ON public.hire_purchase_payments TO authenticated" to "hire_purchase_payments",
+            "GRANT SELECT (pin_hash) ON public.users TO anon" to "users",
+            // These read their tables with the owner's rights, so the access rules don't apply.
+            "ALTER VIEW public.hire_purchase_overview SET (security_invoker = false)" to "hire_purchase_overview",
+            "CREATE MATERIALIZED VIEW public.staff AS SELECT * FROM public.users; GRANT SELECT ON public.staff TO authenticated"
+                to "staff",
+            // The public key can call every function it may run, and some run with the owner's rights.
+            "GRANT EXECUTE ON FUNCTION public.is_supervisor() TO anon" to "is_supervisor()",
+            // PostgreSQL lets everyone run a new function until a migration takes that away.
+            "CREATE FUNCTION public.added_later() RETURNS int LANGUAGE sql AS 'select 1'" to "added_later()",
+            // Without these, a direct write can block a payment, or change a staff number without a trace.
+            "DROP TRIGGER faults_payment_block_refresh ON public.faults" to "missing: faults_payment_block_refresh",
+            "ALTER TABLE public.customers DISABLE TRIGGER customers_log_change" to "missing: customers_log_change",
+            "DROP TRIGGER customers_keep_id ON public.customers" to "missing: customers_keep_id",
+        )) {
+            db.read { conn ->
+                conn.autoCommit = false
+                try {
+                    conn.createStatement().use { st ->
+                        st.execute(mistake)
+                        val found = st.executeQuery(check).use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+                        assertEquals(listOf(name), found, mistake)
+                    }
+                } finally {
+                    conn.rollback()
+                    conn.autoCommit = true
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a table added by a later migration starts closed`() = onCleanDatabase { db ->
+        db.read { conn -> conn.createStatement().use { it.execute("CREATE TABLE public.added_later (id int)") } }
+        for (role in listOf("anon", "authenticated", "service_role")) {
+            assertEquals(emptyList(), rightsOf(db, role).filter { it.startsWith("added_later ") }, role)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 6. Rollbacks, then reapply
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `0010 puts right what the old fault trigger left, and rolls back to the exact earlier functions`() =
+        onCleanDatabase(upTo = "0009") { db ->
+            // Not who may do what: the rollback gives less back than 0010 took, on purpose. The next test covers that.
+            fun parts() = schemaOf(db).filterNot { Regex("^(anon|authenticated|service_role): ").containsMatchIn(it) }
+            val before = parts()
+            val supervisor = seedIdentity(db, "admin", supervisor = true)
+            val (sale, payment) = seedSaleAndPayment(db)
+            val (_, otherPayment) = seedSaleAndPayment(db, "other")
+            fun blocked() = listOf(payment, otherPayment).map { paymentBlocked(db, it) }
+
+            // A second report clears the first one's block, and a fault on one sale blocks another's payment.
+            write(db, supervisor, newDefect("first", sale, payment, supervisor))
+            postFault(db, supervisor, sale, payment, faultId = "second")
+            write(db, supervisor, newDefect("wrong", sale, otherPayment, supervisor))
+            assertEquals(listOf(false, true), blocked(), "what 0009 did")
+
+            apply(db, "0010_lock_open_tables.sql")
+            assertEquals(listOf(true, false), blocked())
+            val after = parts()
+            // The wrong one can still be put right.
+            assertFailsWith<SQLException> { moveFault(db, supervisor, "wrong", "issue_summary = 'paid once'") }
+            assertEquals(1, moveFault(db, supervisor, "wrong", "payment_id = '$payment'"))
+
+            apply(db, "0010_lock_open_tables.rollback.sql")
+            assertEquals(emptyList(), changes(before, parts()))
+            assertEquals(listOf(true, false), blocked())
+            repeat(2) {
+                apply(db, "0010_lock_open_tables.sql")
+                assertEquals(emptyList(), changes(after, parts()))
+                assertEquals(listOf(true, false), blocked())
+            }
+        }
+
+    @Test
+    fun `0010 rolls back without showing anyone the PIN hashes, and reapplies`() = onCleanDatabase { db ->
+        val signedIn = rightsOf(db, "authenticated")
+        seedStockMovement(db)
+
+        apply(db, "0010_lock_open_tables.rollback.sql")
+        assertEquals(LOCKED_BY_0010.sorted(), tablesWithoutRules(db))
+        val back = rightsOf(db, "authenticated")
+        assertTrue("hire_purchase_payments UPDATE" in back, "the write rights 0010 took are not back")
+        // Of the 14, the phone app reads one. `users` holds the staff PIN hashes, and now has no rules.
+        assertEquals(
+            listOf("stock_movements SELECT"),
+            back.filter { it.substringBefore(' ') in LOCKED_BY_0010 },
+            "a rollback must not open the others to everyone who can sign in",
+        )
+        assertEquals(emptyList(), rightsOf(db, "anon"), "a rollback must not publish the tables again")
+
+        // Reapply, twice: a second run changes nothing.
+        repeat(2) {
+            apply(db, "0010_lock_open_tables.sql")
+            assertEquals(emptyList(), tablesWithoutRules(db))
+            assertEquals(signedIn, rightsOf(db, "authenticated"))
+        }
+        assertEquals("1", scalarString(db, "SELECT count(*)::text FROM public.stock_movements"), "data must survive")
+    }
+
+    @Test
+    fun `0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
+
+            // Newest first.
+            apply(db, "0010_lock_open_tables.rollback.sql")
 
             // ---- 0009 rollback: fault infrastructure is gone ----
             apply(db, "0009_phase47_faults.rollback.sql")
@@ -506,11 +977,10 @@ class CleanReplayMigrationTest {
             val notPublic = ADMIN_POLICIES.filter { policyRoles(db, it) != "{public}" }
             assertTrue(notPublic.isEmpty(), "policies not restored to public: $notPublic")
 
-            // ---- reapply both, in order, and prove the lifecycle again ----
+            // ---- reapply all three, in order, and prove the lifecycle again ----
             apply(db, "0008_authorize_admin_policies.sql")
             apply(db, "0009_phase47_faults.sql")
-            // Supabase's default privileges cover the recreated tables too.
-            grantClientAccess(db)
+            apply(db, "0010_lock_open_tables.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -525,17 +995,32 @@ class CleanReplayMigrationTest {
     }
 
     private companion object {
-        /** The committed migration files, applied in filename order. */
-        val MIGRATIONS = listOf(
-            "0001_admin_foundation.sql",
-            "0002_product_management.sql",
-            "0003_dashboard_aggregation_and_authz.sql",
-            "0004_rpc_search_path_hardening.sql",
-            "0005_customers_payroll_hirepurchase.sql",
-            "0006_phase43_workflows.sql",
-            "0007_mobile_money_reconciliation.sql",
-            "0008_authorize_admin_policies.sql",
-            "0009_phase47_faults.sql",
+        /** Tables a signed-in user may read; each one's rules decide the rows. */
+        val APP_TABLES = listOf(
+            "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
+            "product_categories", "product_price_audit", "customers", "payroll_deductions",
+            "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
+        )
+
+        val APP_VIEWS = listOf(
+            "dashboard_sales_daily", "low_stock_overview", "admin_product_catalog", "admin_inventory_overview",
+            "customer_purchase_summary", "hire_purchase_overview",
+        )
+
+        /**
+         * Everything a signed-in user may write directly: the phone app's customer and
+         * deduction forms, and a supervisor's faults. All other changes go through functions.
+         */
+        val APP_WRITES = listOf(
+            "customers INSERT", "customers UPDATE", "payroll_deductions INSERT", "payroll_deductions UPDATE",
+            "faults INSERT", "faults UPDATE", "approval_queues INSERT",
+        )
+
+        /** The tables that had no access rules before 0010. */
+        val LOCKED_BY_0010 = listOf(
+            "users", "devices", "device_tokens", "device_sync_state", "shifts", "stock_movements", "suppliers",
+            "goods_received", "goods_received_items", "receipt_counters", "outbox", "processed_events",
+            "pending_events", "rejected_events",
         )
 
         /** The 15 policies migration 0008 retargets. */

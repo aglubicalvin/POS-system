@@ -48,7 +48,7 @@ the E2E script).
 | `Phase43WorkflowTest` (17) | customers, payroll, hire purchase, reconciliation |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (6) | 0001–0009 replay, rollbacks, anon denial |
+| `CleanReplayMigrationTest` (21) | 0001–0010 replay, rollbacks, who can reach what, faults, staff numbers |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test` (11 classes, 0 failures on the last full run).
@@ -134,6 +134,10 @@ public table and 0 auth users after the run).
 | Reconcile | wrong amount | error, row untouched |
 | Faults | plain admin escalates | 0 rows updated |
 | Faults | deny without reason | error, state unchanged |
+| Faults | names a payment of another sale | refused, no payment blocked |
+| Faults | a second fault on a blocked payment | stays blocked until no fault on it is a posted defect |
+| Customers | staff number changed | the old and the new one are in the activity log |
+| Customers | two IDs swapped, both numbers kept | refused, so no debt moves unseen |
 | Hire purchase | pay installment | balance reduced by exactly the installment |
 | Payroll | deduction for a month | summary totals include it |
 
