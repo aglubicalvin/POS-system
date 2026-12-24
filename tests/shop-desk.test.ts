@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { all, get, run } from '../src/db/db.ts';
+import { queueCustomerEntry, readCustomerEntry } from '../src/domain/customer-details.ts';
 import { newUuid } from '../src/domain/ids.ts';
 import { Sealer } from '../src/domain/sealed-payload.ts';
 import { ShopSync } from '../src/sync/shop-sync.ts';
@@ -56,7 +57,9 @@ const typed = (more: Record<string, unknown> = {}) => ({
   requestId: newUuid(), fullName: 'Yaw Boateng', staffNumber: '777', phone: '0207654321', ghanaCard: 'GHA1112223334', districtStation: 'Kumasi',
   witness: { fullName: 'Ama Serwaa', phone: '0201112223', ghanaCard: '', address: 'AK-1', formSignedOn: '2026-12-21' }, ...more,
 });
-const approved = async (client = cashier, by = kofi()) => (await client.call('POST', '/api/shop/customers/approve', by)).body.approvalId as string;
+/** Kofi's PIN for the details of this customer, or of somebody new. */
+const approved = async (customerId: string | null = null) =>
+  (await cashier.call('POST', '/api/shop/customers/approve', { ...kofi(), customerId })).body.approvalId as string;
 
 describe('hire purchase and payroll at a till', () => {
   it('managers get the lists with the time they are from, and every opening is in the activity log', async () => {
@@ -151,7 +154,7 @@ describe('customers at a till', () => {
     await supabase.stop();
     const { body: { customerId } } = await cashier.call('POST', '/api/shop/customers', { ...typed({ witness: null }), approvalId: await approved() });
     const more = { requestId: newUuid(), customerId, witness: { fullName: 'Ama Serwaa' } };
-    expect((await cashier.call('POST', '/api/shop/customers', { ...more, approvalId: await approved() })).status).toBe(201);
+    expect((await cashier.call('POST', '/api/shop/customers', { ...more, approvalId: await approved(customerId) })).status).toBe(201);
     expect((await cashier.call('GET', '/api/shop/customers')).body.customers).toContainEqual({
       customerId, fullName: 'Yaw Boateng', staffNumber: '777', company: null, phone: '*******321', isActive: true, waiting: true,
       ghanaCard: 'GHA-*******33-4', hasDistrictStation: true,
@@ -204,6 +207,71 @@ describe('customers at a till', () => {
     run(shop.db, 'UPDATE approvals SET created_at = ? WHERE approval_id = ?', new Date(Date.now() - 16 * 60_000).toISOString(), late);
     expect((await cashier.call('POST', '/api/shop/customers', { ...typed({ staffNumber: '888' }), approvalId: late })).status, 'too late').toBe(403);
     expect(get(shop.db, "SELECT COUNT(DISTINCT aggregate_id) AS n FROM outbox WHERE aggregate_type = 'customer'")).toEqual({ n: 1 });
+  });
+
+  it('an approval counts only for the customer the manager was asked about', async () => {
+    const save = async (approvalId: string, body: Record<string, unknown>) => (await cashier.call('POST', '/api/shop/customers', { ...body, approvalId })).status;
+    const card = (customerId: string) => ({ requestId: newUuid(), customerId, ghanaCard: 'GHA9999999999' });
+    const { body: { customerId: yaw } } = await manager.call('POST', '/api/shop/customers', typed({ witness: null }));
+
+    const forEsi = await approved(ESI);
+    expect(await save(forEsi, card(yaw)), 'somebody else').toBe(403);
+    expect(await save(forEsi, typed({ staffNumber: '888' })), 'somebody new').toBe(403);
+    const forNew = await approved();
+    expect(await save(forNew, card(ESI)), 'somebody in the list').toBe(403);
+    expect(await save(forEsi, card(ESI))).toBe(201);
+    expect(await save(forEsi, card(ESI)), 'a second time').toBe(403);
+    expect((await cashier.call('POST', '/api/shop/customers/approve', { ...kofi(), customerId: 'Esi' })).status).toBe(400);
+
+    await sync.syncNow();
+    expect(supabase.savedOf('customer.private_saved').map(({ payload }) => [payload.customerId, payload.ghanaCard])).toEqual([
+      [yaw, 'GHA-111222333-4'], [ESI, 'GHA-999999999-9'],
+    ]);
+  });
+
+  it('somebody new gets an ID of their own, whatever ID a call names', async () => {
+    for (const requestId of [ESI, ESI.toUpperCase()]) {
+      await cashier.call('POST', '/api/shop/customers', { ...typed({ staffNumber: null }), requestId, approvalId: await approved() });
+      await sync.syncNow();
+    }
+    await sync.syncNow();
+    const sent = ['customer.added', 'customer.private_saved', 'hp.witness_saved'].flatMap((type) => supabase.savedOf(type));
+    expect(sent.map(({ payload }) => [payload.customerId, payload.witnessId].join().toLowerCase()).filter((ids) => ids.includes(ESI)), 'nothing is saved on Esi').toEqual([]);
+    expect(sent).toHaveLength(6);
+  });
+
+  it('of two entries for one customer the newer one counts, whichever arrives last', async () => {
+    const entry = (more: Record<string, unknown>) => ({ requestId: newUuid(), customerId: ESI, ...more });
+    const type = (more: Record<string, unknown>) => queueCustomerEntry(shop.db, new Sealer(SHOP_KEY), {
+      entry: readCustomerEntry(entry(more)), deviceId: shop.tills[0]!.deviceId, enteredBy: shop.manager.user_id, approvedBy: shop.manager.user_id,
+    });
+    /** What the office has in the end: every value as it came last. */
+    const office = () => supabase.savedOf('customer.private_saved').reduce((has, { payload }) => ({
+      ghanaCard: payload.ghanaCard ?? has.ghanaCard, districtStation: payload.districtStation ?? has.districtStation,
+    }), { ghanaCard: null, districtStation: null } as Record<string, unknown>);
+    /** The first of them doesn't get through at once, so it goes after the others. */
+    const holdFirst = (meanwhile: () => void) => {
+      const { event_id: first } = get<{ event_id: string }>(shop.db, "SELECT event_id FROM outbox WHERE aggregate_type = 'customer' AND status <> 'acked'")!;
+      let held = false;
+      supabase.fail = (events) => {
+        if (held || events.length !== 1 || events[0]!.eventId !== first) return events.length > 1 ? 504 : undefined;
+        held = true;
+        meanwhile();
+        return 504;
+      };
+    };
+
+    type({ ghanaCard: 'GHA1111111111', districtStation: 'Kumasi' });
+    type({ ghanaCard: 'GHA2222222222' });
+    holdFirst(() => {});
+    await sync.syncNow();
+    expect(office(), 'the district was only in the first one').toEqual({ ghanaCard: 'GHA-222222222-2', districtStation: 'Kumasi' });
+
+    type({ ghanaCard: 'GHA3333333333' });
+    holdFirst(() => type({ ghanaCard: 'GHA4444444444' }));
+    await sync.syncNow();
+    expect(office().ghanaCard, 'typed in while the older one was on its way').toBe('GHA-444444444-4');
+    expect(sync.status()).toMatchObject({ toSend: 0, refused: 0 });
   });
 
   it('a manager needs nobody else, and the record names them twice', async () => {

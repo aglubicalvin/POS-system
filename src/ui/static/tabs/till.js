@@ -18,8 +18,11 @@ export async function ask(path, body) {
   }
 }
 
-/** Asks a manager to approve customer details with their PIN. Null when somebody pressed Cancel. */
-export function managerApproval(message) {
+/**
+ * Asks a manager to approve customer details with their PIN: for the customer with this ID, or
+ * null for somebody new. Gives null when somebody pressed Cancel.
+ */
+export function managerApproval(message, customerId) {
   const dialog = document.getElementById('approval-dialog');
   return new Promise((resolve) => {
     let approvalId = null;
@@ -28,7 +31,7 @@ export function managerApproval(message) {
       if (asking) return;
       asking = true;
       try {
-        ({ approvalId } = await ask('/api/shop/customers/approve', typed));
+        ({ approvalId } = await ask('/api/shop/customers/approve', { ...typed, customerId }));
         dialog.close();
       } catch (error) {
         document.getElementById('approval-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;

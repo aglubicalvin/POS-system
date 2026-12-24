@@ -191,6 +191,25 @@ test('an answer that got lost: pressing again finds out, and the customer is sav
   await expect.poll(() => supabase.savedOf('customer.added').length).toBe(1);
 });
 
+test('somebody who opens another tab while a customer is being saved finds them in the list', async ({ page, till }) => {
+  await open(page, till, 'Kofi Manager', PIN.manager, 'Customers');
+  await content(page).getByRole('button', { name: 'New customer' }).click();
+  await content(page).getByLabel('Customer\'s name').fill('Efua Sarpong');
+  let letGo = () => {};
+  const held = new Promise<void>((done) => { letGo = done; });
+  await page.route('**/api/shop/customers', async (route) => {
+    if (route.request().method() === 'POST') await held;
+    await route.fallback();
+  });
+  await content(page).getByRole('button', { name: 'Save' }).click();
+  await tab(page, 'Hire purchase').click();
+  await tab(page, 'Customers').click();
+  // A list from before the answer doesn't have this customer, and then somebody types them in again.
+  await expect(content(page)).toContainText('Loading…');
+  letGo();
+  await expect(rows(page, 'Customers').filter({ hasText: 'Efua Sarpong' })).toHaveCount(1);
+});
+
 test('a refusal after a lost answer is an answer: the form can be put right', async ({ page, till, supabase }) => {
   await open(page, till, 'Kofi Manager', PIN.manager, 'Customers');
   await content(page).getByRole('button', { name: 'New customer' }).click();

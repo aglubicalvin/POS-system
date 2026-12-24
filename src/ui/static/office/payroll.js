@@ -73,7 +73,8 @@ export async function payrollPage(app, asked) {
   }));
   const isOf = (receipt) => (line) => line.receipt_id === receipt.request_id
     || takenBack.some((back) => back.line_id === line.line_id && back.receipt_id === receipt.request_id);
-  const transfers = receipts.filter((receipt) => lines.some(isOf(receipt)));
+  // Also those of a discarded report: its money was taken back, but the whole amount may still be wrong.
+  const transfers = receipts.filter((receipt) => all.some(isOf(receipt)));
 
   const chosen = input('month', { value: month, max: thisMonth, onchange: () => chosen.value && app.go(`payroll/${chosen.value}`) });
   const count = { text: 'Count it', act: (line) => countIt(app, line, lines) };
@@ -150,6 +151,12 @@ const buttons = (choicesOf) => ({
   cell: (line) => el('div', { class: 'office-buttons' }, choicesOf(line).map(({ text, act }) => small(text, line.staff_number, () => act(line)))),
 });
 
+const readWhole = (whole) => {
+  const total = readMoney(whole, 'the whole transfer');
+  if (total === 0) throw new Error('Enter the whole amount of the transfer, as the bank shows it.');
+  return total;
+};
+
 /** On the first days of a month everybody has last month's report in hand, so no month is filled in. */
 function askMonth(app, thisMonth) {
   const month = input('month', { max: thisMonth, onchange: () => month.value && app.go(`payroll/${month.value}`) });
@@ -197,8 +204,7 @@ function moneyForm(app, month, lines, receipts, more) {
       const paid = chosen();
       if (paid.length === 0) throw new Error('Tick the lines that this transfer paid.');
       if (!reference.value.trim()) throw new Error('Enter the bank\'s transaction number.');
-      const total = readMoney(whole, 'the whole transfer');
-      if (total === 0) throw new Error('Enter the whole amount of the transfer, as the bank shows it.');
+      const total = readWhole(whole);
       if (!received.value) throw new Error('Choose the day the money came in.');
       if (!seen.checked) throw new Error('Look in the account first, then tick that you have seen the money there.');
       return { p_line_ids: paid.map((line) => line.line_id), p_received_on: received.value, p_reference: reference.value.trim(), p_transfer_total: total };
@@ -272,7 +278,10 @@ const takeBack = (app, line) => reasonDialog(app, {
   title: `Take back ${moneyLong(line.amount)} of staff number ${line.staff_number}?`,
   lines: ['All payments that this line made stop counting. What it paid is owed again, and the line waits for a decision.'],
   button: 'Take it back', what: 'Say why the money is taken back.',
-  save: (id, reason) => app.connection.call('admin_take_back_payroll_line', { p_request_id: id, p_line_id: line.line_id, p_reason: reason }),
+  // The receipt this page shows goes along, so money that was recorded since is never taken back.
+  save: (id, reason) => app.connection.call('admin_take_back_payroll_line', {
+    p_request_id: id, p_line_id: line.line_id, p_receipt_id: line.receipt_id, p_reason: reason,
+  }),
   saved: `${moneyLong(line.amount)} of staff number ${line.staff_number} is taken back.`,
 });
 
@@ -299,7 +308,7 @@ function correct(app, receipt) {
     lines: [`It is recorded with ${moneyLong(receipt.transfer_total)}. What the customers paid stays as it is.`],
     fields: [field('Whole transfer in GHS', whole, 'As the bank shows it.'), field('Why', why, 'The activity log keeps this.')],
     button: 'Correct it',
-    read: () => ({ total: readMoney(whole, 'the whole transfer'), reason: readReason(why, 'Say why it is corrected.') }),
+    read: () => ({ total: readWhole(whole), reason: readReason(why, 'Say why it is corrected.') }),
     // The amount this page showed goes along, so somebody else's correction is never undone.
     save: (id, { total, reason }) => app.connection.call('admin_correct_payroll_transfer', {
       p_request_id: id, p_reference: receipt.reference, p_from: receipt.transfer_total, p_transfer_total: total, p_reason: reason,
