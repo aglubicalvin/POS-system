@@ -1056,7 +1056,7 @@ class CleanReplayMigrationTest {
     }
 
     /** Starts a rollback while somebody's change isn't saved yet. It has to wait for the change, see it and refuse. */
-    private fun assertRollbackWaitsFor(db: Database, file: String, who: UUID, change: String) {
+    private fun assertRollbackWaitsFor(db: Database, file: String, who: UUID, change: String, meanwhile: String? = null) {
         val thread = Executors.newSingleThreadExecutor()
         try {
             val rollback = asRole(db, "authenticated", who) { conn ->
@@ -1064,6 +1064,7 @@ class CleanReplayMigrationTest {
                 conn.createStatement().use { it.execute(change) }
                 val running = thread.submit<String> { runCatching { apply(db, file) }.exceptionOrNull()?.message.orEmpty() }
                 waitUntilSomeoneWaits(conn)
+                meanwhile?.let { sql -> conn.createStatement().use { it.execute(sql) } }
                 conn.commit()
                 conn.autoCommit = true
                 running
@@ -1345,7 +1346,7 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `the 0015 rollback waits for a line that is being taken back, and then refuses`() =
+    fun `the 0015 rollback waits for a take-back that has only just begun, and then refuses`() =
         onCleanDatabase(upTo = "0015") { db ->
             val admin = seedIdentity(db, "admin", supervisor = false)
             seedSaleAndPayment(db) // brings the cashier that the next line needs
@@ -1367,7 +1368,9 @@ class CleanReplayMigrationTest {
 
             assertRollbackWaitsFor(
                 db, "0015_payroll_take_back.rollback.sql", admin,
-                "SELECT admin_take_back_payroll_line(gen_random_uuid(), '$line', 'Wrong month')",
+                // What it does first: the payroll lock, and a look whether the request came before.
+                "SELECT pg_advisory_xact_lock(hashtextextended('payroll', 0)), (SELECT count(*) FROM payroll_take_backs)",
+                meanwhile = "SELECT admin_take_back_payroll_line(gen_random_uuid(), line_id, receipt_id, 'Wrong month') FROM payroll_report_lines",
             )
             assertEquals("Wrong month", scalarString(db, "SELECT reason FROM payroll_take_backs"))
         }
@@ -1480,7 +1483,7 @@ class CleanReplayMigrationTest {
             "admin_preview_payroll_report(text,jsonb)", "admin_import_payroll_report(uuid,text,text,jsonb)",
             "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
             "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(uuid,text,bigint,bigint,text)",
-            "admin_take_back_payroll_line(uuid,uuid,text)", "office_note_payroll_line(uuid,text)",
+            "admin_take_back_payroll_line(uuid,uuid,uuid,text)", "office_note_payroll_line(uuid,text)",
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
             "office_remove_witness(uuid)", "office_hp_list()",

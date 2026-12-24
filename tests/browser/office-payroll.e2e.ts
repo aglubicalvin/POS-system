@@ -292,8 +292,11 @@ test('a wrong transfer amount and a wrong file can be put right, with a reason',
   await open(page, till, office, 'admin', '#payroll');
   await page.getByRole('button', { name: 'Correct: BT-1' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Whole transfer in GHS').fill('1,200');
   await dialog.getByLabel('Why').fill('Typed wrong');
+  await dialog.getByLabel('Whole transfer in GHS').fill('');
+  await dialog.getByRole('button', { name: 'Correct it' }).click();
+  await expect(dialog).toContainText('Enter the whole amount of the transfer, as the bank shows it.');
+  await dialog.getByLabel('Whole transfer in GHS').fill('1,200');
   office.loseAnswerOf.push('admin_correct_payroll_transfer');
   await dialog.getByRole('button', { name: 'Correct it' }).click();
   await dialog.getByRole('button', { name: 'Ask again' }).click();
@@ -335,15 +338,22 @@ test('money that was recorded by mistake is taken back once, with a reason', asy
   await expect(page.getByText('GHS 325.00 of staff number S-1 is taken back.')).toBeVisible();
   const [first, again, ...more] = office.callsOf('admin_take_back_payroll_line');
   expect(more).toEqual([]);
-  expect(first).toEqual({ p_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), p_line_id: 'line-S-1-first', p_reason: 'Not in the bank yet' });
+  // The receipt this page showed goes along, so money that was recorded since is never taken back.
+  expect(first).toEqual({
+    p_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), p_line_id: 'line-S-1-first', p_receipt_id: 'receipt-1', p_reason: 'Not in the bank yet',
+  });
   expect(again).toEqual(first);
 });
 
-test('what was taken back is free again on its transfer, which can still be corrected', async ({ page, till, office }) => {
-  december(office);
-  // The line that receipt-1 had paid waits for a decision again.
+/** The line that receipt-1 had paid waits for a decision again. */
+function takenBack(office: FakeOffice) {
   office.rows.payroll_report_lines![0] = line('S-1', 'first', { state: 'review', reason: 'its money was taken back: Wrong month' });
   office.rows.payroll_take_backs = [{ request_id: 'take-1', line_id: 'line-S-1-first', receipt_id: 'receipt-1', amount: 32_500, reason: 'Wrong month', taken_back_at: '2026-12-30T12:00:00Z' }];
+}
+
+test('what was taken back is free again on its transfer, which can still be corrected', async ({ page, till, office }) => {
+  december(office);
+  takenBack(office);
   await open(page, till, office, 'admin', '#payroll');
   await expect(page.getByRole('region', { name: 'Needs a decision' })).toContainText('its money was taken back: Wrong month');
   const transfer = page.getByRole('region', { name: 'Bank transfers' }).locator('tbody tr');
@@ -352,6 +362,15 @@ test('what was taken back is free again on its transfer, which can still be corr
   await page.getByLabel('Whole transfer in GHS').focus();
   await expect(page.getByText('GHS 675.00 of the transfer is on no payroll list yet.')).toBeVisible();
   await expect(page.getByText('Payroll lists used')).toHaveCount(0);
+});
+
+test('a transfer can still be corrected once the report it paid is discarded', async ({ page, till, office }) => {
+  december(office);
+  takenBack(office);
+  office.rows.payroll_reports![0] = report('first', { discarded_at: '2026-12-30T13:00:00Z', discard_reason: 'Wrong file' });
+  await open(page, till, office, 'admin', '#payroll');
+  await page.getByRole('button', { name: 'Correct: BT-1' }).click();
+  await expect(page.getByRole('dialog')).toContainText('It is recorded with GHS 1,000.00.');
 });
 
 test('a manager sees the received lines, but can\'t take one back', async ({ page, till, office }) => {
