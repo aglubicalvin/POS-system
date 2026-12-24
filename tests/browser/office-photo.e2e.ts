@@ -76,7 +76,8 @@ test('the photo is fetched only when somebody opens it, and leaves the page agai
   expect((await image.boundingBox())!.width).toBeLessThanOrEqual(360);
   await page.getByRole('button', { name: 'Close' }).click();
   await expect(image).toHaveCount(0);
-  expect(await page.content()).not.toContain('data:image');
+  // Out of sight at once, and out of the page with the dialog's "close" event, a moment later.
+  await expect.poll(() => page.content()).not.toContain('data:image');
 
   await page.getByRole('button', { name: 'Remove the photo' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
