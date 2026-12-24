@@ -8,7 +8,8 @@
 --     what they had paid is owed again.
 --   - The line waits for a decision again. It can then count for the right customer, or be
 --     set aside, and its money can be recorded once more.
---   - That part of the bank transfer is free again.
+--   - That part of the bank transfer is free again. Once no payroll money is left on it, its
+--     number goes on one payment, like any other.
 --   - It needs a reason and a request ID, so a request sent twice does nothing more. The
 --     activity log names the line, and each payment.
 --
@@ -35,6 +36,40 @@ create policy payroll_take_backs_manager_read on public.payroll_take_backs
 grant select on public.payroll_take_backs to authenticated, service_role;
 grant insert, update, delete on public.payroll_take_backs to service_role;
 
+-- A receipt keeps the total it was recorded with. Once that money is taken back, the whole
+-- transfer can turn out to be smaller.
+alter table public.payroll_receipts drop constraint payroll_receipts_check;
+alter table public.payroll_receipts add constraint payroll_receipts_transfer_total_check check (transfer_total > 0);
+
+-- As 0012 made it, except that a transfer counts as the employer's only while a line is
+-- still recorded on it.
+create or replace function public.hp_check_reference(p_method text, p_reference text) returns text
+language plpgsql set search_path = '' as $$
+declare
+  v_reference text := nullif(trim(p_reference), '');
+begin
+  if p_method is null or p_method not in ('cash', 'mobile_money', 'card', 'bank_transfer') then
+    raise exception 'choose how the money came in';
+  end if;
+  if v_reference is null then
+    if p_method <> 'cash' then raise exception 'enter the transaction number'; end if;
+    return null;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('payment_reference:' || p_method || ':' || upper(v_reference), 0));
+  if exists (
+    select 1 from public.payments p
+     where p.method = p_method and upper(trim(p.provider_ref)) = upper(v_reference) and p.status <> 'failed'
+       and not public.hp_is_reversed(p.payment_id)
+  ) and not (p_method = 'bank_transfer' and exists (
+    select 1 from public.payroll_receipts r join public.payroll_report_lines l on l.receipt_id = r.request_id
+     where upper(r.reference) = upper(v_reference)
+  )) then
+    raise exception 'transaction number % is already on another payment', v_reference;
+  end if;
+  return v_reference;
+end;
+$$;
+
 -- As 0012 made it, except that a line whose money was taken back can be booked once more:
 -- the ID then also says how often that happened.
 create or replace function public.payroll_booking_id(p_line_id uuid, p_contract_id uuid) returns uuid
@@ -43,7 +78,11 @@ language sql stable set search_path = '' as $$
     from public.payroll_take_backs t where t.line_id = p_line_id;
 $$;
 
-create function public.admin_take_back_payroll_line(p_request_id uuid, p_line_id uuid, p_reason text) returns void
+-- p_receipt_id is the money that the admin saw on this line: if it was recorded anew
+-- meanwhile, that is not what they meant.
+create function public.admin_take_back_payroll_line(
+  p_request_id uuid, p_line_id uuid, p_receipt_id uuid, p_reason text
+) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   v_reason   text := trim(p_reason);
@@ -60,7 +99,7 @@ begin
   perform public.payroll_lock();
   select * into v_done from public.payroll_take_backs t where t.request_id = p_request_id;
   if found then
-    if (v_done.line_id, v_done.reason) is distinct from (p_line_id, v_reason) then
+    if (v_done.line_id, v_done.receipt_id, v_done.reason) is distinct from (p_line_id, p_receipt_id, v_reason) then
       raise exception 'this request already took back another line, or gave another reason';
     end if;
     return;
@@ -68,6 +107,9 @@ begin
   select * into v_line from public.payroll_report_lines l where l.line_id = p_line_id;
   if not found then raise exception 'line not found'; end if;
   if v_line.state <> 'paid' then raise exception 'this line is not recorded as received'; end if;
+  if v_line.receipt_id is distinct from p_receipt_id then
+    raise exception 'this line was recorded again meanwhile: look at the list again';
+  end if;
   select * into v_receipt from public.payroll_receipts r where r.request_id = v_line.receipt_id;
 
   -- Contracts, then payments, then the months, each in order, as every other function takes
@@ -104,6 +146,6 @@ $$;
 
 revoke execute on function
   public.payroll_booking_id(uuid, uuid),
-  public.admin_take_back_payroll_line(uuid, uuid, text)
+  public.admin_take_back_payroll_line(uuid, uuid, uuid, text)
 from public, anon, authenticated, service_role;
-grant execute on function public.admin_take_back_payroll_line(uuid, uuid, text) to authenticated;
+grant execute on function public.admin_take_back_payroll_line(uuid, uuid, uuid, text) to authenticated;
