@@ -1376,6 +1376,29 @@ class CleanReplayMigrationTest {
         }
 
     @Test
+    fun `the 0015 rollback stops at once while somebody uses payroll, and changes nothing`() = onCleanDatabase(upTo = "0015") { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val before = schemaOf(db)
+        val rollback = { runCatching { apply(db, "0015_payroll_take_back.rollback.sql") }.exceptionOrNull()?.message.orEmpty() }
+        val thread = Executors.newSingleThreadExecutor()
+        try {
+            asRole(db, "authenticated", admin) { conn ->
+                conn.autoCommit = false
+                // Every payroll function reads who is asking, and only then waits for its turn.
+                conn.createStatement().use { it.execute("SELECT is_admin()") }
+                val answer = thread.submit<String> { rollback() }.get(20, TimeUnit.SECONDS)
+                assertTrue("could not obtain lock" in answer, "the rollback answered '$answer'")
+                conn.commit()
+                conn.autoCommit = true
+            }
+        } finally {
+            thread.shutdownNow()
+        }
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        assertEquals("", rollback(), "it goes through once nobody does")
+    }
+
+    @Test
     fun `0015, 0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
