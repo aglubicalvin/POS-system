@@ -231,7 +231,12 @@ export function onHand(till: Till, sku: keyof Till['products']): number {
 
 /** Add a product to the cart by clicking its catalog card. */
 export async function addToCart(page: Page, name: string, times = 1): Promise<void> {
-  for (let i = 0; i < times; i += 1) await page.locator('#catalog .product', { hasText: name }).click();
+  for (let i = 0; i < times; i += 1) {
+    // A single payment follows the total: what a test types next has to come after this answer.
+    const quoted = page.waitForResponse('**/api/quote');
+    await page.locator('#catalog .product', { hasText: name }).click();
+    await (await quoted).finished();
+  }
 }
 
 /** Fill payment line `index` (0-based): method value, amount in GHS text, reference. */
