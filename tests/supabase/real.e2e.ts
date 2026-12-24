@@ -12,13 +12,17 @@ import { api, owner, person, publicKey, url, type Person } from './project.ts';
 /**
  * The office pages, the till's sync and the access rules against a real Supabase: what the
  * stand-ins in `tests/helpers` and the server tests can't show. One story, in order, with the
- * figures of `docs/rehearsal-checklist.md`. All people are invented.
+ * two contracts that the owner approved. All people are invented.
  */
 let [admin, manager, cashier]: Person[] = [];
 let shopKey = '';
 let sync: ShopSync | undefined;
-/** The first of last month, so that an instalment is due on the first of this month. */
-const START = (() => { const now = new Date(); return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 10); })();
+/** Today a month ago, or the last day of that month: the first instalment is then due this month. */
+const START = (() => {
+  const now = new Date();
+  const lastDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)).getUTCDate();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, Math.min(now.getUTCDate(), lastDay))).toISOString().slice(0, 10);
+})();
 const MONTH = new Date().toISOString().slice(0, 7);
 
 const test = base.extend({
@@ -41,11 +45,16 @@ async function office(page: Page, till: Till, who: Person, hash = ''): Promise<v
 const sure = (page: Page, button: string) => page.getByRole('dialog').getByRole('button', { name: button }).click();
 const strings = (rows: Array<Record<string, unknown>>) => rows.map((row) => Object.values(row).map(String));
 
-test('one paste sets up an empty project, once', async () => {
-  // As the SQL Editor sends it: everything in one go.
+test('one paste sets up an empty project: all of it or nothing, and once', async () => {
+  // As the SQL Editor sends it: everything in one go. An error in the last line undoes it all,
+  // or the second try would be refused.
+  await expect(owner(`${newProjectSql('.')}\nselect 1 / 0;`)).rejects.toThrow('division by zero');
   await owner(newProjectSql('.'));
-  const migrations = readdirSync('supabase/migrations').filter((file) => !file.endsWith('.rollback.sql'));
-  expect(strings(await owner('select count(*) from supabase_migrations.schema_migrations'))).toEqual([[String(migrations.length + 1)]]);
+  // The history holds every file as it is in the repository.
+  const migrations = readdirSync('supabase/migrations').filter((file) => !file.endsWith('.rollback.sql')).sort();
+  const files = ['server/src/main/resources/db/schema.sql', ...migrations.map((file) => `supabase/migrations/${file}`)];
+  const history = await owner('select statements from supabase_migrations.schema_migrations order by version');
+  expect(history.map((row) => row.statements)).toEqual(files.map((file) => [readFileSync(file, 'utf8').replaceAll('\r\n', '\n')]));
   await expect(owner(newProjectSql('.'))).rejects.toThrow('nothing was changed');
   // The API needs a moment to see the new tables. Until then it answers "not found".
   await owner("notify pgrst, 'reload schema'");
@@ -80,6 +89,9 @@ test('a day at the tills arrives once, with the till\'s own books', async () => 
               from public.sale_items i join public.sales s using (sale_id) group by s.kind order by s.kind collate "C"`,
     payments: `select method, status, count(*), sum(amount)
                  from public.payments group by method, status order by method collate "C", status collate "C"`,
+    stock: 'select product_id, quantity from public.stock_on_hand order by product_id collate "C"',
+    people: `select c.full_name, c.staff_number, p.ghana_card, p.district_station, w.full_name as witness, w.address, w.form_signed_on::text, w.form_checked_by
+               from public.customers c join public.customer_private_details p using (customer_id) join public.hire_purchase_witnesses w using (customer_id)`,
   };
   for (const [what, sql] of Object.entries(books)) expect(strings(await owner(sql)), what).toEqual(strings(day.books[what]));
 });
@@ -170,13 +182,14 @@ test('a payroll report counts once, becomes money with its transfer, and can be 
   expect(strings(await owner('select staff_number, amount, state from public.payroll_report_lines order by staff_number'))).toEqual([
     ['S-200', '33333', 'matched'], ['S-999', '5000', 'review'],
   ]);
+  const owed = async () => strings(await owner('select remaining_balance from public.hire_purchase_contracts order by total_amount desc limit 1'));
+  expect(await owed(), 'a report is not money yet').toEqual([['400000']]);
   await page.getByLabel('Bank\'s transaction number').fill('TR-1');
   await page.getByLabel('Whole transfer in GHS').fill('333.33');
   await page.getByLabel('I have seen this money in the account').check();
   await page.getByRole('button', { name: 'Record this money' }).click();
   await sure(page, 'Record this money');
   await expect(page.getByText('GHS 333.33 from payroll is recorded.')).toBeVisible();
-  const owed = async () => strings(await owner('select remaining_balance from public.hire_purchase_contracts order by total_amount desc limit 1'));
   expect(await owed()).toEqual([['366667']]);
   await page.getByRole('button', { name: 'Take back: S-200' }).click();
   await page.getByRole('dialog').getByLabel('Why').fill('It never came');
@@ -222,6 +235,8 @@ test('the till sells, its sale reaches the office once, and its manager reads th
 });
 
 test('the public key and a cashier see nothing, a manager only what the office shows', async () => {
+  await owner(`insert into public.faults (fault_id, sale_id, reported_by_user_id, issue_summary)
+    select gen_random_uuid()::text, sale_id, $1, 'Broken on arrival' from public.sales limit 1`, admin!.id);
   const names = (await owner(`select relname as name from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'v') order by 1`)).map((row) => String(row.name));
   expect(names.length).toBeGreaterThan(45);
   const seen = async (who: Person | null) => {
@@ -234,9 +249,13 @@ test('the public key and a cashier see nothing, a manager only what the office s
   };
   expect(await seen(null)).toEqual([]);
   expect(await seen(cashier!)).toEqual(['profiles']);
-  const open = await seen(manager!);
-  expect(open).toContain('hire_purchase_contracts');
-  for (const closed of ['audit_log', 'customer_private_details', 'hire_purchase_witnesses', 'payments', 'shop_keys', 'users']) expect(open).not.toContain(closed);
+  // Not among them, though each has rows by now: the activity log, sales, payments, products, stock, faults and private details.
+  expect(await seen(manager!)).toEqual([
+    'customer_purchase_summary', 'customers', 'hire_purchase_allocations', 'hire_purchase_contracts', 'hire_purchase_overview',
+    'hire_purchase_payments', 'hire_purchase_receipts', 'hire_purchase_reversals', 'hp_settings', 'payroll_deductions', 'payroll_month_overview',
+    'payroll_receipts', 'payroll_report_lines', 'payroll_reports', 'payroll_take_backs', 'profiles',
+  ]);
+  for (const who of [cashier!, manager!]) expect((await api(who, 'profiles?select=id')).body, 'only their own').toEqual([{ id: who.id }]);
   for (const [who, status] of [[null, 401], [cashier!, 403], [manager!, 403]] as const) {
     expect((await api(who, 'rpc/admin_set_hp_rate', { p_monthly_rate_bp: 1 })).status).toBe(status);
   }

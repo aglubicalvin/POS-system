@@ -16,14 +16,16 @@ describe('the SQL for a new Supabase project', () => {
     }
   });
 
-  it('records each one in the migration history', () => {
-    const recorded = [...sql.matchAll(/^insert into supabase_migrations\.schema_migrations \(version, name\) values \('(\d{4})', '(\w+)'\);$/gm)];
+  it('records each one in the migration history, with its SQL, as the Supabase CLI does', () => {
+    expect(sql).toContain('(version text primary key, statements text[], name text)');
+    const recorded = [...sql.matchAll(/^\('(\d{4})', '(\w+)', \$file_\1\$/gm)];
     expect(recorded.map(([, version, name]) => `${version}_${name}.sql`)).toEqual(['0000_baseline_schema.sql', ...files]);
   });
 
-  it('is done as a whole or not at all, and looks first whether the project is empty', () => {
-    // A transaction inside the file would end the one that holds it all together.
-    expect(sql.match(/^\s*(begin|commit|rollback|start transaction)\s*(work|transaction)?;/im)).toBeNull();
+  it('is one statement, so it is done as a whole or not at all, and looks first whether the project is empty', () => {
+    const [before, , after, ...more] = sql.split('$new_project$');
+    expect(before!.replace(/^--.*\n/gm, '')).toBe('do ');
+    expect([after, more]).toEqual([';\n', []]);
     expect(sql.indexOf('already has tables')).toBeLessThan(sql.search(/^create /im));
   });
 
