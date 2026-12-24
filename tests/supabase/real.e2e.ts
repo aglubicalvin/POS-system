@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import { newProjectSql } from '../../scripts/new-project-sql.ts';
 import { newUuid } from '../../src/domain/ids.ts';
 import { Sealer } from '../../src/domain/sealed-payload.ts';
 import { ShopClient } from '../../src/sync/shop-client.ts';
@@ -39,6 +40,16 @@ async function office(page: Page, till: Till, who: Person, hash = ''): Promise<v
 }
 const sure = (page: Page, button: string) => page.getByRole('dialog').getByRole('button', { name: button }).click();
 const strings = (rows: Array<Record<string, unknown>>) => rows.map((row) => Object.values(row).map(String));
+
+test('one paste sets up an empty project, once', async () => {
+  // As the SQL Editor sends it: everything in one go.
+  await owner(newProjectSql('.'));
+  expect(strings(await owner('select count(*), max(version) from supabase_migrations.schema_migrations'))[0]![0]).toBe('16');
+  await expect(owner(newProjectSql('.'))).rejects.toThrow('nothing was changed');
+  // The API needs a moment to see the new tables. Until then it answers "not found".
+  await owner("notify pgrst, 'reload schema'");
+  await expect.poll(async () => (await api(null, 'customers?limit=1')).status, { timeout: 30_000 }).toBe(401);
+});
 
 test('the check in SETUP.md finds nothing open after every migration', async () => {
   const check = [...readFileSync('SETUP.md', 'utf8').replaceAll('\r\n', '\n').matchAll(/```sql\n([\s\S]*?)```/g)]

@@ -184,7 +184,26 @@ guarantee and reports `database_identity=confirmed_by_tls_and_expected_target`
 when the session does not expose a project suffix. The project identity is
 ultimately the operator's `POS_EXPECTED_TARGET` assertion, backed by verified TLS.
 
-To apply migrations `0001`-`0015` afterwards (deliberate, separate step):
+### A new, empty project for the shop, in one go
+
+This is the short way for staging and production, without a database password on
+the PC:
+
+```powershell
+npm run supabase:new-project
+Get-Content supabase\.temp\new-project.sql -Raw -Encoding UTF8 | Set-Clipboard
+```
+
+The file holds the baseline and every migration, and records them in the history.
+Open the **new** project's SQL Editor, paste all of it and run it once. The
+dashboard asks whether you are sure, because the file also changes and drops things
+it has just made. It does everything or nothing, and refuses a project that already
+has tables. CI sets up a throwaway Supabase with the same file on every pull request.
+Then run the check at the end of this section.
+
+### One migration at a time
+
+To apply migrations `0001`-`0015` after the baseline (deliberate, separate step):
 
 ```bash
 supabase projects list

@@ -44,23 +44,13 @@ jobs:
           version: '2.122.0'
 
       # In a folder of its own: the CLI would otherwise run the rollback files as migrations.
+      # It starts empty, like a new project. The first test sets it up.
       - name: Start a throwaway Supabase
         run: |
           mkdir -p "$SHOP"
           supabase init --workdir "$SHOP"
           supabase start --workdir "$SHOP" -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           supabase status --workdir "$SHOP" -o env > "$SHOP/keys.env"
-
-      - name: Apply the base tables and every migration
-        run: |
-          set -a; . "$SHOP/keys.env"; set +a
-          psql "$DB_URL" -q -v ON_ERROR_STOP=1 -f server/src/main/resources/db/schema.sql
-          for file in supabase/migrations/[0-9][0-9][0-9][0-9]_*.sql; do
-            case "$file" in *.rollback.sql) continue ;; esac
-            echo "$file"
-            psql "$DB_URL" -q -v ON_ERROR_STOP=1 -f "$file"
-          done
-          psql "$DB_URL" -q -c "notify pgrst, 'reload schema'"
 
       - name: Install Playwright's Chromium
         run: npx playwright install --with-deps chromium
