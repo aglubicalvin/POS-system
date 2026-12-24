@@ -162,7 +162,9 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 
 Functions that make a contract, import a report, or record, reverse or correct money take a request ID made
 by the page (`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
-first answer; the same ID with other figures is refused.
+first answer; the same ID with other figures is refused. One exception: an import that had nothing
+new isn't remembered. Sent again after a newer report of that month, its lines go to the review list
+as changes. No money moves.
 
 ```json
 // POST /rest/v1/rpc/admin_quote_hire_purchase   (rate 2.5% a month, a GHS 3,000.00 TV)
