@@ -64,9 +64,13 @@ and writes `product_price_audit` in the same transaction.
 amount, sets `reconciled_at`, is idempotent on retry, and refuses mismatches
 without touching the row.
 
-**Fault side effect.** Escalating a fault inserts an approval-queue row; posting a
-defect sets `payments.blocked = true` via a `SECURITY DEFINER` trigger (the only
-sanctioned writer of that flag), denial clears it.
+**Fault side effect.** Escalating a fault inserts an approval-queue row. A payment is
+blocked (`payments.blocked`) for as long as any fault on it is a posted defect. A
+`SECURITY DEFINER` trigger works that out from all of them (the only sanctioned writer
+of that flag), and a fault can only name a payment of its own sale.
+
+**Staff number.** Payroll money is matched by `customers.staff_number`, so a trigger
+writes every change of it in `audit_log`, with the old and the new number.
 
 ## 4. Folder structure
 
