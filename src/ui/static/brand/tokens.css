@@ -1,0 +1,29 @@
+/*
+ * STAN Prestige Plus colours, in one place: red and white, with near-black and
+ * greys for readability. Swap values here only. Checked pairs (WCAG AA 4.5:1):
+ *   white on --brand (#e01c23)                4.82:1  (any size)
+ *   --brand on white                          4.82:1
+ *   --brand-strong (#630f0b) on --brand-tint  11.16:1
+ *   white on --brand-strong                   13.09:1
+ *   --ink-2 (#4a4f57) on white                 8.24:1
+ * Not used: --brand text on --brand-tint (4.10:1, fails); the open tab uses
+ * --brand-strong instead. The logo is shown as supplied and is not recoloured.
+ * Other apps can use these by putting class="brand-theme" on <html>.
+ */
+:root[data-ui='new'],
+.brand-theme {
+  --brand: #e01c23;
+  --brand-strong: #630f0b;
+  --brand-tint: #fde8e9;
+  --brand-on: #ffffff;
+  --brand-surface: #ffffff;
+  --brand-page: #f6f7f9;
+  --ink: #141414;
+  --ink-2: #4a4f57;
+  --line: #d5d7db;
+  --soft: #f6f7f9;
+  --brand-bar-height: 64px;
+  --brand-line: 3px;
+  --menu-open: 270px;
+  --menu-folded: 76px;
+}
