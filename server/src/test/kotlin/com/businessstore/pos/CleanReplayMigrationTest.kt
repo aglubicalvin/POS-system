@@ -1424,9 +1424,9 @@ class CleanReplayMigrationTest {
         callAs(db, manager, ADD_PHOTO)
         val refused = assertFailsWith<SQLException> { apply(db, "0016_signed_form_photos.rollback.sql") }
         assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
-        assertEquals("1", scalarString(db, "SELECT count(*) FROM hire_purchase_form_photos"))
+        assertEquals("1", scalarString(db, "SELECT count(photo) FROM hire_purchase_form_photos"))
         // Once it is removed there is nothing left to lose.
-        callAs(db, manager, "SELECT office_remove_form_photo('$SIGNED_FORM')")
+        callAs(db, manager, "SELECT office_remove_form_photo('$SIGNED_FORM', '$SIGNED_FORM')")
         apply(db, "0016_signed_form_photos.rollback.sql")
         assertEquals(emptyList(), changes(before, schemaOf(db)))
     }
@@ -1436,7 +1436,7 @@ class CleanReplayMigrationTest {
         val manager = seedIdentity(db, "manager", supervisor = false)
         seedSignedForm(db, manager)
         assertRollbackWaitsFor(db, "0016_signed_form_photos.rollback.sql", manager, ADD_PHOTO)
-        assertEquals("1", scalarString(db, "SELECT count(*) FROM hire_purchase_form_photos"))
+        assertEquals("1", scalarString(db, "SELECT count(photo) FROM hire_purchase_form_photos"))
     }
 
     private fun seedSignedForm(db: Database, manager: UUID) {
@@ -1514,7 +1514,7 @@ class CleanReplayMigrationTest {
 
     private companion object {
         const val SIGNED_FORM = "33333333-3333-4333-8333-333333333333"
-        const val ADD_PHOTO = "SELECT office_save_form_photo('$SIGNED_FORM', '/9j/4AAQ')" // begins like every JPEG
+        const val ADD_PHOTO = "SELECT office_save_form_photo('$SIGNED_FORM', '$SIGNED_FORM', '/9j/4AAQ')" // begins like every JPEG
         /** Tables a signed-in user may read; each one's rules decide the rows. */
         val APP_TABLES = listOf(
             "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
@@ -1560,7 +1560,7 @@ class CleanReplayMigrationTest {
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
             "office_remove_witness(uuid)", "office_hp_list()",
-            "office_open_form_photo(uuid)", "office_remove_form_photo(uuid)", "office_save_form_photo(uuid,text)",
+            "office_open_form_photo(uuid)", "office_remove_form_photo(uuid,uuid)", "office_save_form_photo(uuid,uuid,text)",
             "admin_create_shop_key(uuid,text)", "admin_cancel_shop_key(uuid)", "admin_shop_keys()",
             "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
             "is_admin()", "is_manager()", "is_supervisor()",

@@ -11,7 +11,7 @@ import { moneyLong, parseGhs } from '../src/ui/static/shared/money.js';
 type Answer = { status: number; body?: unknown } | 'lost';
 type Ask = { path: string; method: string; headers: Record<string, string>; body: any };
 
-function office({ role = 'admin', active = true, answer = (_: Ask): Answer | undefined => undefined } = {}) {
+function office({ role = 'admin', active = true, timeoutMs = 20_000, callTakes = 0, answer = (_: Ask): Answer | undefined => undefined } = {}) {
   let time = 1_000_000;
   let tokens = 0;
   const kept = new Map<string, string>();
@@ -29,6 +29,7 @@ function office({ role = 'admin', active = true, answer = (_: Ask): Answer | und
     url: 'https://shop.test',
     publicKey: 'public',
     now: () => time,
+    timeoutMs,
     storage: {
       getItem: (key: string) => kept.get(key) ?? null,
       setItem: (key: string, value: string) => void kept.set(key, value),
@@ -42,6 +43,12 @@ function office({ role = 'admin', active = true, answer = (_: Ask): Answer | und
         body: init.body ? JSON.parse(init.body as string) : undefined,
       };
       asked.push(ask);
+      if (callTakes && ask.path.startsWith('/rest/v1/rpc/')) {
+        await new Promise((done, tooLate) => {
+          setTimeout(done, callTakes);
+          init.signal!.addEventListener('abort', tooLate);
+        });
+      }
       const given = answer(ask) ?? usual(ask);
       if (given === 'lost') throw new TypeError('fetch failed');
       return new Response(given.body === undefined ? null : JSON.stringify(given.body), { status: given.status });
@@ -175,6 +182,13 @@ describe('calling the database from the office pages', () => {
     expect(shop.asked.at(-1)).toMatchObject({
       path: '/rest/v1/customers', method: 'POST', headers: { prefer: 'resolution=merge-duplicates,return=minimal' }, body: { customer_id: 'c-1', full_name: 'Esi' },
     });
+  });
+
+  it('waits longer for the answer to something big, on a slow line', async () => {
+    const shop = office({ timeoutMs: 40, callTakes: 150 });
+    await shop.signIn();
+    await expect(shop.connection.call('office_hp_list')).rejects.toMatchObject({ unsure: true });
+    expect(await shop.connection.call('office_open_form_photo', {}, { waitMs: 10_000 })).toBe('done');
   });
 
   it('reads long lists to the end', async () => {
