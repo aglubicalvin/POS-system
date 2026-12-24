@@ -209,19 +209,20 @@ To apply migrations `0001`-`0015` after the baseline (deliberate, separate step)
 
 ```bash
 supabase projects list
-for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
+(for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
          0004_rpc_search_path_hardening 0005_customers_payroll_hirepurchase \
          0006_phase43_workflows 0007_mobile_money_reconciliation \
          0008_authorize_admin_policies 0009_phase47_faults \
          0010_lock_open_tables 0011_hire_purchase_rules \
          0012_payroll_deductions 0013_private_details 0014_till_sync \
          0015_payroll_take_back; do
-  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql" || break
-done
+  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql" || exit 1
+done)
 ```
 
 The baseline must come first: 0001 references the canonical POS tables. Each one runs
-once, in this order, and the loop stops at the first error. Don't use `supabase db push`
+once, in this order. At the first error the loop stops and reports it: the brackets keep
+`exit` from closing your terminal. Don't use `supabase db push`
 here: it takes the `.rollback.sql` files for migrations too.
 
 ### Check the project
