@@ -1,0 +1,1654 @@
+/*
+ * The new till look: clean, high-contrast, light theme first.
+ * Every rule here applies only under <html data-ui="new"> (see ui-switch.js),
+ * so with the switch off the till looks exactly as before. app.css still loads
+ * and this sheet layers on top of it. Colours live only in the tokens below.
+ */
+
+/* ------------------------------------------------------------------ tokens */
+
+:root[data-ui='new'] {
+  color-scheme: light;
+
+  /* Surfaces and text: white, near-black and the shop's greys */
+  --ui-bg: #f6f7f9;
+  --ui-surface: #ffffff;
+  --ui-surface-sunken: #f6f7f9;
+  --ui-text: #141414;
+  --ui-text-muted: #4a4f57;
+  --ui-border: #d5d7db;
+  /* Input and control edges need 3:1 against white; #d5d7db is for dividers only. */
+  --ui-border-strong: #6b7079;
+  --ui-hairline: #e6e8eb;
+
+  /* Actions: brand red, dark red when pressed; the focus ring is dark red too */
+  --ui-primary: #e01c23;
+  --ui-primary-hover: #630f0b;
+  --ui-on-primary: #ffffff;
+  --ui-focus: #630f0b;
+
+  /* Status. Paid up / confirmed is the one non-brand colour (green). Errors,
+     overdue and not received are dark red on light red with an icon and words.
+     Pending and on track are grey on light grey. */
+  --ui-success: #166534;
+  --ui-success-bg: #dcfce7;
+  --ui-danger: #630f0b;
+  --ui-danger-bg: #fde8e9;
+  --ui-danger-border: #630f0b;
+  --ui-pending: #4a4f57;
+  --ui-pending-bg: #ecedef;
+  --ui-pending-border: #6b7079;
+
+  --ui-overlay: rgba(20, 20, 20, 0.55);
+
+  /* Type: the system font (works offline); money uses tabular figures */
+  --ui-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ui-text-sm: 0.875rem;
+  --ui-text-base: 1rem;
+  --ui-text-lg: 1.125rem;
+  --ui-text-xl: 1.375rem;
+  --ui-text-total: 2rem;
+
+  /* Size and shape: touch targets at least 44px, 48px for the main actions */
+  --ui-tap: 44px;
+  --ui-tap-lg: 48px;
+  --ui-radius: 10px;
+  --ui-radius-sm: 6px;
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-6: 24px;
+  --ui-shadow: 0 1px 2px rgba(20, 20, 20, 0.08), 0 1px 3px rgba(20, 20, 20, 0.06);
+
+  /* Motion: short, and none at all for people who prefer reduced motion.
+     Press feedback is a quick scale (like Framer Motion's whileTap); the
+     spring curve overshoots slightly on release. */
+  --ui-duration: 150ms;
+  --ui-duration-press: 100ms;
+  --ui-duration-enter: 180ms;
+  --ui-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ui-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ui-press-scale: 0.97;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui='new'] {
+    --ui-duration: 0ms;
+    --ui-duration-press: 0ms;
+    --ui-duration-enter: 0ms;
+    --ui-press-scale: 1;
+  }
+}
+
+/* ------------------------------------------------------ guard: hidden is hidden */
+
+/* The till shows and hides elements with the `hidden` attribute, and tests rely
+   on it. No rule in this sheet may override it. */
+[data-ui='new'] [hidden] {
+  display: none !important;
+}
+
+/* -------------------------------------------------------------------- base */
+
+[data-ui='new'] body {
+  font-family: var(--ui-font);
+  font-size: var(--ui-text-base);
+  line-height: 1.45;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+
+[data-ui='new'] :focus-visible {
+  outline: 3px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+/* ===================================================== SALE SCREEN (stage 3) */
+
+/* Shared controls on the sale screen: every tap target at least 44px. */
+[data-ui='new'] #till-view > header button,
+[data-ui='new'] #cart button,
+[data-ui='new'] #cart select,
+[data-ui='new'] #cart input {
+  min-height: var(--ui-tap);
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--ui-text-base);
+  border-radius: var(--ui-radius-sm);
+}
+
+[data-ui='new'] #till-view > header button,
+[data-ui='new'] #cart button {
+  padding: 0 var(--ui-space-4);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-duration) var(--ui-ease),
+    border-color var(--ui-duration) var(--ui-ease),
+    color var(--ui-duration) var(--ui-ease);
+}
+
+[data-ui='new'] #till-view > header button:hover,
+[data-ui='new'] #cart button:hover:not(:disabled) {
+  background: var(--ui-surface-sunken);
+  border-color: var(--ui-primary);
+}
+
+[data-ui='new'] #cart select,
+[data-ui='new'] #cart input {
+  padding: 0 var(--ui-space-3);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  min-width: 0;
+}
+
+[data-ui='new'] #cart select:focus,
+[data-ui='new'] #cart input:focus,
+[data-ui='new'] #product-search:focus {
+  border-color: var(--ui-primary);
+}
+
+/* ------------------------------------------------------------------ header */
+
+[data-ui='new'] #till-view > header {
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-4);
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow);
+}
+
+[data-ui='new'] #till-view > header h1 {
+  font-size: var(--ui-text-xl);
+  font-weight: 700;
+  margin-right: var(--ui-space-2);
+}
+
+[data-ui='new'] #cashier-name {
+  font-weight: 600;
+}
+
+[data-ui='new'] #shift-status {
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border-radius: 999px;
+  background: var(--ui-surface-sunken);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  font-size: var(--ui-text-sm);
+  font-weight: 600;
+}
+
+/* Unconfirmed MoMo and Log out are menu tabs now, styled like the others
+   (brand/side-menu.css); the old header chip colours are gone. */
+
+/* -------------------------------------------------------------- the layout */
+
+[data-ui='new'] #till-view main {
+  grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  [data-ui='new'] #till-view main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ------------------------------------------------------- scan box, catalog */
+
+[data-ui='new'] #products-panel {
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] #product-search {
+  min-height: 52px;
+  padding: 0 var(--ui-space-4);
+  font: inherit;
+  font-size: var(--ui-text-lg);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 2px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  transition: border-color var(--ui-duration) var(--ui-ease);
+}
+
+[data-ui='new'] #catalog {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] .product {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-space-1);
+  min-height: 112px;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  text-align: left;
+  font: inherit;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  transition:
+    border-color var(--ui-duration) var(--ui-ease),
+    background-color var(--ui-duration) var(--ui-ease);
+}
+
+[data-ui='new'] .product:hover {
+  border-color: var(--ui-primary);
+}
+
+[data-ui='new'] .product:active {
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] .product h3 {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+[data-ui='new'] .product p {
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] .product .price {
+  margin-top: auto;
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] .product.out-of-stock {
+  opacity: 1;
+  cursor: not-allowed;
+  background: var(--ui-surface-sunken);
+  border-style: dashed;
+  box-shadow: none;
+}
+
+[data-ui='new'] .product.out-of-stock h3,
+[data-ui='new'] .product.out-of-stock .price {
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] .product.out-of-stock:hover {
+  border-color: var(--ui-border);
+}
+
+/* -------------------------------------------------- errors and status lines */
+
+[data-ui='new'] #scan-message,
+[data-ui='new'] #checkout-error {
+  min-height: 0;
+  margin: 0;
+  color: var(--ui-danger);
+  font-weight: 600;
+}
+
+[data-ui='new'] #scan-message:not(:empty),
+[data-ui='new'] #checkout-error:not(:empty) {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-danger-bg);
+  border: 1px solid var(--ui-danger-border);
+  border-left: 4px solid var(--ui-danger);
+  border-radius: var(--ui-radius-sm);
+}
+
+[data-ui='new'] #payment-status:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  background: var(--ui-pending-bg);
+  border-left: 4px solid var(--ui-pending-border);
+  color: var(--ui-pending);
+  font-weight: 600;
+}
+
+/* -------------------------------------------------------------------- cart */
+
+[data-ui='new'] #cart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-4);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  position: sticky;
+  top: var(--ui-space-4);
+  max-height: calc(100vh - 2 * var(--ui-space-4));
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+/* The cart scrolls as a whole: its parts keep their full height. */
+[data-ui='new'] #cart > * {
+  flex-shrink: 0;
+}
+
+[data-ui='new'] #cart h2,
+[data-ui='new'] #cart h3 {
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #cart h3 {
+  margin-top: var(--ui-space-2);
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-hairline);
+}
+
+[data-ui='new'] #cart-empty {
+  margin: 0;
+  padding: var(--ui-space-6) var(--ui-space-4);
+  text-align: center;
+  color: var(--ui-text-muted);
+  background: var(--ui-surface-sunken);
+  border: 1px dashed var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+[data-ui='new'] #cart-lines li {
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3) 0;
+  border-bottom: 1px solid var(--ui-hairline);
+}
+
+[data-ui='new'] #cart-lines .name {
+  font-size: var(--ui-text-base);
+}
+
+[data-ui='new'] #cart-lines .line-total {
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #cart-lines .controls {
+  gap: var(--ui-space-2);
+}
+
+[data-ui='new'] #cart-lines .controls button {
+  padding: 0 var(--ui-space-3);
+  min-width: var(--ui-tap);
+}
+
+[data-ui='new'] #cart-lines button[data-cart='dec'],
+[data-ui='new'] #cart-lines button[data-cart='inc'] {
+  padding: 0;
+  font-size: var(--ui-text-xl);
+  line-height: 1;
+}
+
+[data-ui='new'] #cart-lines button[data-cart='del'] {
+  padding: 0;
+  font-size: var(--ui-text-xl);
+  line-height: 1;
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] #cart-lines .qty {
+  min-width: 2rem;
+  font-size: var(--ui-text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #cart-lines .notes {
+  font-size: var(--ui-text-sm);
+  color: var(--ui-text-muted);
+}
+
+/* The total: the biggest thing on the screen. */
+[data-ui='new'] #cart-total {
+  margin: 0;
+}
+
+[data-ui='new'] #cart-total:not(:empty) {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-surface-sunken);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-text-xl);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- payments */
+
+[data-ui='new'] #payment-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+[data-ui='new'] .payment-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2);
+  border: 1px solid var(--ui-border);
+  border-left: 4px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  transition:
+    background-color var(--ui-duration) var(--ui-ease),
+    border-color var(--ui-duration) var(--ui-ease);
+}
+
+/* Reference and cash-given fields take a row of their own. */
+[data-ui='new'] .payment-line .pay-ref,
+[data-ui='new'] .payment-line .pay-tendered {
+  grid-column: 1 / 3;
+}
+
+[data-ui='new'] #cart .payment-line .pay-remove {
+  grid-column: 3;
+  grid-row: 1;
+  padding: 0;
+  min-width: var(--ui-tap);
+  font-size: var(--ui-text-xl);
+  line-height: 1;
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] .payment-line .pay-amount,
+[data-ui='new'] .payment-line .pay-tendered {
+  font-variant-numeric: tabular-nums;
+}
+
+/* MoMo stays UNCONFIRMED until someone checks it reached the shop: mark the line. */
+[data-ui='new'] .payment-line:has(.pay-method option[value^='momo_']:checked) {
+  background: var(--ui-pending-bg);
+  border-color: var(--ui-pending-border);
+  border-left-color: var(--ui-pending);
+}
+
+[data-ui='new'] #cart #add-payment {
+  align-self: flex-start;
+  border-style: dashed;
+}
+
+[data-ui='new'] #pay-remaining {
+  margin: 0;
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sell: the one primary action. */
+[data-ui='new'] #cart #checkout {
+  width: 100%;
+  min-height: 56px;
+  margin-top: var(--ui-space-2);
+  font-size: var(--ui-text-xl);
+  font-weight: 800;
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-on-primary);
+}
+
+[data-ui='new'] #cart #checkout:hover:not(:disabled) {
+  background: var(--ui-primary-hover);
+  border-color: var(--ui-primary-hover);
+}
+
+[data-ui='new'] #cart #checkout:disabled {
+  background: var(--ui-hairline);
+  border-color: var(--ui-border);
+  color: var(--ui-text-muted);
+  cursor: not-allowed;
+}
+
+[data-ui='new'] #cart #void-cart {
+  color: var(--ui-danger);
+  border-color: var(--ui-danger-border);
+}
+
+/* ================================================ MICRO-INTERACTIONS (stage 3) */
+
+/* Press feedback on everything a cashier taps on the sale screen. */
+[data-ui='new'] .product,
+[data-ui='new'] #till-view > header button,
+[data-ui='new'] #cart button {
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--ui-duration), var(--ui-duration), var(--ui-duration), var(--ui-duration-press);
+  transition-timing-function: var(--ui-ease), var(--ui-ease), var(--ui-ease), var(--ui-ease-spring);
+}
+
+[data-ui='new'] .product:not(.out-of-stock):active,
+[data-ui='new'] #till-view > header button:active,
+[data-ui='new'] #cart button:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+/* An error or status line slides in when it gets its text. */
+@keyframes ui-enter-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+[data-ui='new'] #scan-message:not(:empty),
+[data-ui='new'] #checkout-error:not(:empty),
+[data-ui='new'] #payment-status:not(:empty) {
+  animation: ui-enter-down var(--ui-duration-enter) var(--ui-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui='new'] #scan-message:not(:empty),
+  [data-ui='new'] #checkout-error:not(:empty),
+  [data-ui='new'] #payment-status:not(:empty) {
+    animation: none;
+  }
+}
+
+/* ================================================ LOGIN AND PAIRING (stage 4) */
+
+[data-ui='new'] #login-view,
+[data-ui='new'] #pair-view {
+  max-width: 360px;
+  margin: 10vh auto;
+  padding: var(--ui-space-6);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  text-align: center;
+}
+
+[data-ui='new'] #login-view h1,
+[data-ui='new'] #pair-view h1 {
+  font-size: var(--ui-text-xl);
+  margin: 0 0 var(--ui-space-4);
+}
+
+[data-ui='new'] #pair-view p {
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #login-form,
+[data-ui='new'] #pair-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] #login-form button[type='submit'],
+[data-ui='new'] #pair-form button[type='submit'] {
+  min-height: var(--ui-tap-lg);
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-on-primary);
+  font-weight: 700;
+}
+
+[data-ui='new'] #login-pin,
+[data-ui='new'] #pair-pin {
+  letter-spacing: 0.3em;
+  text-align: center;
+  font-size: var(--ui-text-lg);
+}
+
+/* ================================================ DIALOGS (stage 4) */
+
+/* Never set `display` on a dialog: closed dialogs must stay hidden. */
+[data-ui='new'] dialog {
+  box-sizing: border-box;
+  min-width: min(420px, calc(100vw - 32px));
+  max-width: min(820px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: var(--ui-space-6);
+  border: none;
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: 0 20px 48px rgba(20, 20, 20, 0.28);
+}
+
+/* app.css sizes these three by id, which beats the rule above: say it again. */
+[data-ui='new'] #sale-dialog,
+[data-ui='new'] #cashup-dialog,
+[data-ui='new'] #zreport-dialog {
+  min-width: min(420px, calc(100vw - 32px));
+  max-width: min(760px, calc(100vw - 32px));
+}
+
+[data-ui='new'] dialog::backdrop {
+  background: var(--ui-overlay);
+}
+
+@keyframes ui-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+[data-ui='new'] dialog[open] {
+  animation: ui-dialog-in var(--ui-duration-enter) var(--ui-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui='new'] dialog[open] {
+    animation: none;
+  }
+}
+
+[data-ui='new'] dialog h3 {
+  margin: 0 0 var(--ui-space-4);
+  font-size: var(--ui-text-lg);
+}
+
+[data-ui='new'] dialog h4 {
+  margin: 0 0 var(--ui-space-3);
+  font-size: var(--ui-text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] dialog p {
+  margin: var(--ui-space-2) 0;
+  line-height: 1.5;
+}
+
+/* Fields and buttons in dialogs: 44 px targets, the same look as the sale screen. */
+[data-ui='new'] dialog input:not([type='checkbox']):not([type='radio']):not([type='file']),
+[data-ui='new'] dialog select,
+[data-ui='new'] #login-view input,
+[data-ui='new'] #login-view select,
+[data-ui='new'] #pair-view input,
+[data-ui='new'] #pair-view select {
+  box-sizing: border-box;
+  /* Never wider than what they are in, however long the text of a drop-down is. */
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--ui-tap);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-text-base);
+}
+
+[data-ui='new'] dialog input[type='file'] {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--ui-tap);
+  font: inherit;
+}
+
+[data-ui='new'] dialog button,
+[data-ui='new'] #login-view button,
+[data-ui='new'] #pair-view button {
+  box-sizing: border-box;
+  min-height: var(--ui-tap);
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--ui-duration), var(--ui-duration), var(--ui-duration), var(--ui-duration-press);
+  transition-timing-function: var(--ui-ease), var(--ui-ease), var(--ui-ease), var(--ui-ease-spring);
+}
+
+[data-ui='new'] dialog button:hover:not(:disabled) {
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] dialog button:active:not(:disabled),
+[data-ui='new'] #login-view button:active,
+[data-ui='new'] #pair-view button:active {
+  transform: scale(var(--ui-press-scale));
+}
+
+[data-ui='new'] dialog button:disabled {
+  cursor: not-allowed;
+  color: var(--ui-text-muted);
+  background: var(--ui-surface-sunken);
+  border-color: var(--ui-border);
+}
+
+/* The one action each dialog is for: blue. */
+[data-ui='new'] dialog button[type='submit'],
+[data-ui='new'] #receipt-close,
+[data-ui='new'] #report-run,
+[data-ui='new'] #zreport-print,
+[data-ui='new'] #import-run:not(:disabled),
+[data-ui='new'] #backup-now,
+[data-ui='new'] #sale-refund {
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-on-primary);
+}
+
+[data-ui='new'] dialog button[type='submit']:hover,
+[data-ui='new'] #receipt-close:hover,
+[data-ui='new'] #report-run:hover,
+[data-ui='new'] #zreport-print:hover,
+[data-ui='new'] #import-run:not(:disabled):hover,
+[data-ui='new'] #backup-now:hover,
+[data-ui='new'] #sale-refund:hover {
+  background: var(--ui-primary-hover);
+}
+
+/* Actions that take money or a sale back, or say MoMo never came: red outline, words kept. */
+[data-ui='new'] #sale-void,
+[data-ui='new'] #momo-rows .momo-not-received {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] #momo-rows .momo-confirm {
+  border-color: var(--ui-success);
+  color: var(--ui-success);
+}
+
+/* Messages: errors boxed red, status green, only when they have text. */
+[data-ui='new'] dialog [role='alert']:not(:empty),
+[data-ui='new'] #login-error:not(:empty),
+[data-ui='new'] #pair-error:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-danger-border);
+  border-left-width: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
+  font-weight: 600;
+  animation: ui-enter-down var(--ui-duration-enter) var(--ui-ease) both;
+}
+
+[data-ui='new'] dialog [role='status']:not(:empty) {
+  color: var(--ui-success);
+  font-weight: 600;
+}
+
+[data-ui='new'] .print-problem:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-left: 4px solid var(--ui-danger);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui='new'] dialog [role='alert']:not(:empty),
+  [data-ui='new'] #login-error:not(:empty),
+  [data-ui='new'] #pair-error:not(:empty) {
+    animation: none;
+  }
+}
+
+/* Tables: readable rows, numbers line up. */
+[data-ui='new'] dialog table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--ui-space-3) 0;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ui-text-sm);
+}
+
+[data-ui='new'] dialog th,
+[data-ui='new'] dialog td {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-bottom: 1px solid var(--ui-hairline);
+  text-align: left;
+  vertical-align: middle;
+}
+
+[data-ui='new'] dialog thead th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-text-muted);
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] .refund-row td,
+[data-ui='new'] .import-bad td {
+  color: var(--ui-danger);
+}
+
+/* Footer buttons sit apart from the content. */
+[data-ui='new'] #manage-close,
+[data-ui='new'] #report-close,
+[data-ui='new'] #momo-close,
+[data-ui='new'] #zreport-close,
+[data-ui='new'] #sale-close,
+[data-ui='new'] #receipt-close {
+  margin-top: var(--ui-space-3);
+}
+
+/* ---- Manager approval */
+[data-ui='new'] #approval-form,
+[data-ui='new'] #momo-approval-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] #approval-message,
+[data-ui='new'] #momo-approval-message {
+  padding: var(--ui-space-3);
+  border-left: 4px solid var(--ui-pending-border);
+  background: var(--ui-pending-bg);
+  color: var(--ui-pending);
+  font-weight: 600;
+}
+
+/* ---- Manage the shop: each form is a card */
+[data-ui='new'] #manage-dialog > form,
+[data-ui='new'] #manage-dialog > section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-bottom: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] #manage-dialog > form > h4,
+[data-ui='new'] #manage-dialog > section > h4,
+[data-ui='new'] #manage-dialog > form > p,
+[data-ui='new'] #manage-dialog > section > p,
+[data-ui='new'] #manage-dialog #import-table {
+  flex-basis: 100%;
+}
+
+[data-ui='new'] #manage-dialog > form input,
+[data-ui='new'] #manage-dialog > form select {
+  flex: 1 1 160px;
+}
+
+/* ---- Sales report */
+[data-ui='new'] #report-dialog > label {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: 0 var(--ui-space-3) var(--ui-space-2) 0;
+  font-weight: 600;
+}
+
+[data-ui='new'] #report-dialog td:nth-child(7) {
+  color: var(--ui-pending);
+  font-weight: 600;
+}
+
+/* Outstanding is often GHS 0.00, and CSS can't tell: bold, never red. */
+[data-ui='new'] #report-dialog td:nth-child(8) {
+  font-weight: 600;
+}
+
+[data-ui='new'] #report-dialog td:first-child {
+  white-space: nowrap;
+}
+
+[data-ui='new'] #report-dialog p strong {
+  white-space: nowrap;
+}
+
+[data-ui='new'] #report-unconfirmed:not(:empty) {
+  padding: 0 var(--ui-space-1);
+  border-radius: 4px;
+  background: var(--ui-pending-bg);
+  color: var(--ui-pending);
+}
+
+/* ---- Unconfirmed MoMo: every row is a payment not yet seen on the statement */
+[data-ui='new'] #momo-rows tr td:first-child {
+  border-left: 4px solid var(--ui-pending-border);
+}
+
+[data-ui='new'] #momo-rows td:last-child {
+  white-space: nowrap;
+}
+
+[data-ui='new'] #momo-rows td:last-child button + button {
+  margin-left: var(--ui-space-2);
+}
+
+/* ---- Cash-up and Z-report */
+[data-ui='new'] #cashup-rows .cashup-count {
+  width: 7rem;
+  text-align: right;
+}
+
+[data-ui='new'] #cashup-rows .cashup-amount,
+[data-ui='new'] #zreport-rows td {
+  text-align: right;
+}
+
+[data-ui='new'] #cashup-total,
+[data-ui='new'] #zreport-rows strong {
+  font-size: var(--ui-text-xl);
+  font-weight: 800;
+}
+
+[data-ui='new'] #cashup-form > input {
+  width: 100%;
+  margin: var(--ui-space-2) 0;
+}
+
+[data-ui='new'] #cashup-approval {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-3) 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-pending-border);
+  border-left-width: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-pending-bg);
+}
+
+[data-ui='new'] #cashup-approval legend {
+  padding: 0 var(--ui-space-1);
+  color: var(--ui-pending);
+  font-weight: 700;
+}
+
+[data-ui='new'] #cashup-approval > * {
+  flex: 1 1 160px;
+}
+
+[data-ui='new'] #zreport-rows th {
+  font-weight: 600;
+  color: var(--ui-text-muted);
+}
+
+/* ---- Find sale and refund */
+[data-ui='new'] #sale-search-form {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+
+[data-ui='new'] #sale-search {
+  flex: 1;
+}
+
+[data-ui='new'] #sale-results {
+  list-style: none;
+  margin: var(--ui-space-3) 0;
+  padding: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+[data-ui='new'] #sale-results li {
+  padding: var(--ui-space-1) 0;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #sale-results .sale-pick {
+  margin-right: var(--ui-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #sale-detail-title {
+  font-size: var(--ui-text-base);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ui-text);
+}
+
+[data-ui='new'] #sale-detail-meta {
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #sale-items .refund-qty {
+  width: 5rem;
+  text-align: right;
+}
+
+[data-ui='new'] #sale-payments,
+[data-ui='new'] #sale-refunds {
+  margin: var(--ui-space-2) 0;
+  padding-left: var(--ui-space-4);
+}
+
+[data-ui='new'] #sale-refunds:not(:empty) {
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] #sale-detail > p > button + button {
+  margin-left: var(--ui-space-2);
+}
+
+[data-ui='new'] #refund-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-3) 0;
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface-sunken);
+}
+
+[data-ui='new'] #refund-summary {
+  flex-basis: 100%;
+  font-weight: 700;
+}
+
+[data-ui='new'] #refund-form > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  font-weight: 600;
+}
+
+/* ---- Receipt */
+[data-ui='new'] #receipt {
+  min-width: min(380px, calc(100vw - 32px));
+}
+
+[data-ui='new'] #receipt-number {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #receipt ul {
+  list-style: none;
+  margin: var(--ui-space-3) 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #receipt-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-2) 0;
+  border-bottom: 1px dashed var(--ui-border);
+}
+
+[data-ui='new'] #receipt-totals {
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #receipt-payments li {
+  padding: var(--ui-space-1) 0;
+  color: var(--ui-text-muted);
+}
+
+[data-ui='new'] #receipt-close {
+  width: 100%;
+  min-height: 56px;
+  font-size: var(--ui-text-lg);
+  font-weight: 700;
+}
+
+/* ---- Refund split by payment method (from #13): one row per way the money goes back */
+[data-ui='new'] #refund-payouts {
+  flex-basis: 100%;
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+}
+
+[data-ui='new'] #refund-payouts legend {
+  padding: 0 var(--ui-space-1);
+  font-weight: 700;
+}
+
+[data-ui='new'] #refund-payouts .refund-payout {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) 8rem auto;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) 0;
+  border-bottom: 1px solid var(--ui-hairline);
+}
+
+[data-ui='new'] #refund-payouts .refund-payout:last-child {
+  border-bottom: none;
+}
+
+[data-ui='new'] #refund-payouts .payout-label {
+  min-width: 0;
+  font-weight: 600;
+}
+
+[data-ui='new'] #refund-payouts .payout-amount {
+  width: 100%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='new'] #refund-payouts small {
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+[data-ui='new'] #refund-payouts .payout-ref {
+  grid-column: 1 / -1;
+}
+
+/* It shows both "Refund GHS x." and a mismatch, and CSS can't tell which: neutral, never green. */
+[data-ui='new'] #refund-payout-total {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+[data-ui='new'] dialog #refund-payout-total:not(:empty) {
+  color: var(--ui-text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+  [data-ui='new'] #refund-payouts .refund-payout {
+    grid-template-columns: 1fr 7rem;
+  }
+
+  [data-ui='new'] #refund-payouts small {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ===================================================== STAN PRESTIGE PLUS */
+/*
+ * Red and white (brand/tokens.css). Red for the main actions, the open menu
+ * tab, badges and the line under the banner; dark red for pressed states and
+ * headings; light red for soft highlights. Secondary buttons are white with a
+ * red border and red text. The banner, side menu and pages come from brand/.
+ * The sale screen stays plain.
+ */
+
+/* ------------------------------------------------ frame: banner and menu */
+
+[data-ui='new'] body {
+  --menu-now: var(--menu-open);
+}
+
+/* Folded, or open over the page on a narrow screen: the page leaves room for the strip only. */
+[data-ui='new'] body.till-menu-folded,
+[data-ui='new'] body.till-menu-over {
+  --menu-now: var(--menu-folded);
+}
+
+[data-ui='new'] #till-view {
+  padding: calc(var(--brand-bar-height) + var(--brand-line)) 0 0 var(--menu-now);
+}
+
+/* Every header control now lives in the banner or the menu. */
+[data-ui='new'] #till-view > header {
+  display: none;
+}
+
+/* The banner and menu belong to the till: hidden whenever the till is (login,
+   pairing). The login screen has its own brand panel. */
+[data-ui='new'] body:has(#till-view[hidden]) > .brand-bar,
+[data-ui='new'] body:has(#till-view[hidden]) > .till-menu {
+  display: none;
+}
+
+/* The scan box in the banner's middle: the till's own box, moved. */
+[data-ui='new'] .brand-bar #product-search-form {
+  width: min(560px, 100%);
+}
+
+[data-ui='new'] .brand-bar #product-search {
+  width: 100%;
+  min-height: 44px;
+  padding-left: 46px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 999px;
+  background-color: var(--soft);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%234a4f57' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 16px center;
+  font-size: var(--ui-text-base);
+}
+
+[data-ui='new'] .brand-bar #product-search:focus {
+  background-color: var(--ui-surface);
+  border-color: var(--brand);
+}
+
+/* Scanning belongs to the sale screen: elsewhere the box steps aside. */
+[data-ui='new'] body[data-till-page]:not([data-till-page='sell']) .brand-bar-middle > form {
+  visibility: hidden;
+}
+
+/* Shift at the right of the banner: a grey chip and white/red buttons. */
+[data-ui='new'] .brand-bar #shift-status {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--ui-surface);
+  color: var(--ink-2);
+  font-size: var(--ui-text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+[data-ui='new'] .brand-bar-right button {
+  min-height: var(--ui-tap);
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--brand);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--brand);
+  font: inherit;
+  font-size: var(--ui-text-sm);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+[data-ui='new'] .brand-bar-right button:hover {
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+}
+
+@media (max-width: 1100px) {
+  [data-ui='new'] .brand-bar .brand-shop-name,
+  [data-ui='new'] .brand-bar #shift-status {
+    display: none;
+  }
+}
+
+/* Phones: the scan box gets a row of its own. Beside the buttons only a few
+   pixels would be left for it. */
+@media (max-width: 640px) {
+  [data-ui='new'] body {
+    --brand-bar-height: 116px;
+  }
+
+  [data-ui='new'] .brand-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-content: center;
+    row-gap: 6px;
+  }
+
+  [data-ui='new'] .brand-bar-middle {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  /* A wide logo shrinks before it pushes a button off the screen. */
+  [data-ui='new'] .brand-bar .brand-logo {
+    flex: 0 1 auto;
+    max-width: min(220px, 100%);
+  }
+
+  /* It is also on the menu's "Cash-up & Z-reports" page. */
+  [data-ui='new'] .brand-bar #last-z {
+    display: none;
+  }
+
+  /* Pages without a scan box: one row again. */
+  [data-ui='new'] body[data-till-page]:not([data-till-page='sell']) {
+    --brand-bar-height: 64px;
+  }
+
+  [data-ui='new'] body[data-till-page]:not([data-till-page='sell']) .brand-bar-middle {
+    display: none;
+  }
+}
+
+/* ------------------------------------------- login: split, brand on the left */
+
+[data-ui='new'] #login-view {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  max-width: none;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  text-align: left;
+}
+
+[data-ui='new'] #login-view > h1 {
+  display: none;
+}
+
+[data-ui='new'] #login-view #login-form {
+  align-self: center;
+  justify-self: center;
+  width: min(360px, 80%);
+}
+
+[data-ui='new'] #login-view #login-form::before {
+  content: 'Log in to this till';
+  margin-bottom: var(--ui-space-2);
+  font-size: var(--ui-text-xl);
+  font-weight: 800;
+  color: var(--brand-strong);
+}
+
+@media (max-width: 720px) {
+  [data-ui='new'] #login-view {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+}
+
+/* -------------------------------------------------------------- pages */
+
+[data-ui='new'] .till-page {
+  max-width: 1200px;
+  padding: var(--ui-space-6) 32px;
+  color: var(--ink);
+}
+
+[data-ui='new'] .till-page h1 {
+  margin: 0 0 var(--ui-space-4);
+  font-size: 26px;
+  color: var(--ink);
+}
+
+[data-ui='new'] .till-notice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ink-2);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+[data-ui='new'] .till-notice::before {
+  content: 'i';
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  color: var(--brand-on);
+  font-size: 13px;
+  font-style: italic;
+  font-weight: 800;
+}
+
+[data-ui='new'] .till-muted {
+  color: var(--ink-2);
+}
+
+[data-ui='new'] .till-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+[data-ui='new'] .till-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ui-text-sm);
+}
+
+[data-ui='new'] .till-table th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  text-align: left;
+  white-space: nowrap;
+}
+
+[data-ui='new'] .till-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+[data-ui='new'] .till-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
+[data-ui='new'] .till-page-actions button {
+  min-height: var(--ui-tap-lg);
+  padding: 0 var(--ui-space-4);
+  border: 1px solid var(--brand);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--brand);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+[data-ui='new'] .till-page-actions button:hover {
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+}
+
+/* ------------------------------------------------------- the sale screen */
+
+[data-ui='new'] #till-view main {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 460px);
+}
+
+/* Too narrow for products and cart side by side: products first, the cart below. */
+@media (max-width: 860px) {
+  [data-ui='new'] #till-view main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+[data-ui='new'] #catalog {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+[data-ui='new'] .product {
+  min-height: 132px;
+  border-top: 4px solid var(--brand);
+}
+
+[data-ui='new'] .product h3 {
+  font-weight: 700;
+}
+
+[data-ui='new'] .product .price {
+  font-size: 1.375rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+[data-ui='new'] .product.out-of-stock {
+  border-top-color: var(--ui-border-strong);
+}
+
+[data-ui='new'] .product:not(.out-of-stock):hover {
+  border-color: var(--brand);
+}
+
+[data-ui='new'] #cart {
+  top: calc(var(--brand-bar-height) + var(--brand-line) + var(--ui-space-4));
+  max-height: calc(100vh - var(--brand-bar-height) - var(--brand-line) - 2 * var(--ui-space-4));
+}
+
+/* Each line: the name on its own row (test 24); buttons and amount below. */
+[data-ui='new'] #cart-lines li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--ui-space-3);
+  row-gap: var(--ui-space-2);
+  margin-bottom: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: none;
+  border-radius: var(--ui-radius-sm);
+  background: var(--soft);
+}
+
+[data-ui='new'] #cart-lines li .name {
+  grid-area: 1 / 1 / 2 / -1;
+  font-weight: 600;
+}
+
+[data-ui='new'] #cart-lines li .line-total {
+  grid-area: 2 / 2;
+  align-self: end;
+  padding-bottom: 10px;
+}
+
+[data-ui='new'] #cart-lines li .controls {
+  grid-area: 2 / 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+[data-ui='new'] #cart-lines li .notes {
+  grid-area: 3 / 1 / 4 / -1;
+}
+
+[data-ui='new'] #cart-lines li .controls button[data-cart='price'],
+[data-ui='new'] #cart-lines li .controls button[data-cart='discount'] {
+  padding: 0 var(--ui-space-2);
+  font-size: var(--ui-text-sm);
+}
+
+[data-ui='new'] #cart-lines .qty {
+  color: var(--brand-strong);
+}
+
+/* Secondary buttons: white, red border, red text. */
+[data-ui='new'] #cart button:not(#checkout),
+[data-ui='new'] dialog button:not([type='submit']):not(#receipt-close):not(#report-run):not(#zreport-print):not(#import-run):not(#backup-now):not(#sale-refund) {
+  border-color: var(--brand);
+  color: var(--brand);
+  background: var(--ui-surface);
+}
+
+[data-ui='new'] #cart button:not(#checkout):hover:not(:disabled),
+[data-ui='new'] dialog button:not([type='submit']):hover:not(:disabled) {
+  background: var(--brand-tint);
+  color: var(--brand-strong);
+}
+
+/* Empty cart: a small icon tile and one line of help. */
+[data-ui='new'] #cart-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--ui-space-2);
+  background: var(--ui-surface);
+  border: 1px dashed var(--line);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+[data-ui='new'] #cart-empty::before {
+  content: '';
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--brand-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%23630f0b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='20' r='1.5'/%3E%3Ccircle cx='18' cy='20' r='1.5'/%3E%3Cpath d='M2 3h3l2.7 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.1L21 7H6'/%3E%3C/svg%3E") center / 28px no-repeat;
+}
+
+[data-ui='new'] #cart-empty::after {
+  content: 'Scan a barcode or tap a product to start a sale.';
+  font-size: var(--ui-text-sm);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+/* The total: a solid dark red block, white figures. */
+[data-ui='new'] #cart-total:not(:empty) {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-radius: var(--ui-radius);
+  background: var(--brand-strong);
+  color: var(--brand-on);
+  font-size: 1.375rem;
+  line-height: 1.25;
+}
+
+/* Sell: the one big red action, always in view at the bottom of the cart. */
+[data-ui='new'] #cart #checkout {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  min-height: 64px;
+  font-size: 1.5rem;
+  box-shadow: 0 -10px 12px var(--ui-surface), 0 16px 0 var(--ui-surface);
+}
+
+/* ----------------------------------------- status: never colour alone */
+
+[data-ui='new'] #scan-message:not(:empty)::before,
+[data-ui='new'] #checkout-error:not(:empty)::before,
+[data-ui='new'] #login-error:not(:empty)::before,
+[data-ui='new'] #pair-error:not(:empty)::before {
+  content: '\26A0\FE0E  ';
+  font-weight: 700;
+}
+
+[data-ui='new'] #scan-message:not(:empty),
+[data-ui='new'] #checkout-error:not(:empty) {
+  border: 1px solid var(--ui-danger-border);
+  border-left-width: 4px;
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
+}
+
+[data-ui='new'] #momo-rows .momo-not-received::before {
+  content: '\2715  ';
+}
+
+/* Table rules: the shop's own hairline grey, not the old palette's. */
+[data-ui='new'] th,
+[data-ui='new'] td {
+  border-bottom-color: var(--ui-hairline);
+}
