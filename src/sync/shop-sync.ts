@@ -191,9 +191,10 @@ export class ShopSync {
       }
       // This fails as well when Supabase is in trouble. So whoever fails after it is to blame.
       await this.#askOffice();
-      for (const row of sent.alone) {
-        if (findEvent(this.#db, row.event_id)?.status === 'acked') continue; // a newer record took its place
-        await this.#send([row]).catch((error) => markFailed(this.#db, row.event_id, blame(error).message));
+      for (const { event_id: id } of sent.alone) {
+        const row = findEvent(this.#db, id); // as it is now: a newer record may have taken its place, or a part of it
+        if (!row || row.status === 'acked') continue;
+        await this.#send([row]).catch((error) => markFailed(this.#db, id, blame(error).message));
       }
       this.#keep('last_synced_at', nowIso());
       if (this.#problem !== null) this.#log('sync works again');
