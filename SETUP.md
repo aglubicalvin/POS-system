@@ -199,7 +199,9 @@ Open the **new** project's SQL Editor, paste all of it and run it once. The
 dashboard asks whether you are sure, because the file also changes and drops things
 it has just made. It does everything or nothing, and refuses a project that already
 has tables. CI sets up a throwaway Supabase with the same file on every pull request.
-Then run the check at the end of this section.
+
+Then go on with *Check the project*, and **leave out *One migration at a time***: the file
+holds them all, and running an old one again would bring its old rules back.
 
 ### One migration at a time
 
@@ -214,12 +216,17 @@ for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregatio
          0010_lock_open_tables 0011_hire_purchase_rules \
          0012_payroll_deductions 0013_private_details 0014_till_sync \
          0015_payroll_take_back; do
-  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql"
+  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql" || break
 done
 ```
 
-The baseline must come first: 0001 references the canonical POS tables. Verify
-afterwards:
+The baseline must come first: 0001 references the canonical POS tables. Each one runs
+once, in this order, and the loop stops at the first error. Don't use `supabase db push`
+here: it takes the `.rollback.sql` files for migrations too.
+
+### Check the project
+
+With a database login, `ProbeState` counts what is there:
 
 ```bash
 cd server/tools && javac ProbeState.java
