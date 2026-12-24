@@ -524,7 +524,8 @@ begin
   if not public.is_admin() then raise exception 'only an admin may import a payroll report' using errcode = '42501'; end if;
   if p_request_id is null then raise exception 'this request has no ID'; end if;
   perform public.payroll_lock();
-  -- The same request again gets its first answer, whatever was imported since.
+  -- The same request again gets its first answer, whatever was imported since. Only an
+  -- import that had nothing new isn't kept, so that one is checked again.
   select * into v_first from public.payroll_reports r where r.request_id = p_request_id;
   if found then
     if v_first.request_hash is distinct from v_hash then raise exception 'this request already imported a different report'; end if;

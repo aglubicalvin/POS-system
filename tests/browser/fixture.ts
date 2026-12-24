@@ -98,6 +98,11 @@ export const test = base.extend<{ till: Till }>({
     if (newUi) {
       await page.addInitScript(() => {
         if (localStorage.getItem('till-ui') === null) localStorage.setItem('till-ui', 'new');
+        // The suite clicks buttons that live in the side menu's longer sections, so it
+        // runs as a till where "Show more" was opened (the till remembers that choice).
+        if (localStorage.getItem('till-menu:*') === null) {
+          localStorage.setItem('till-menu:*', JSON.stringify({ more: { records: true, admin: true, stock: true } }));
+        }
       });
     }
     await use(page);
