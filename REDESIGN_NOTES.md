@@ -1,11 +1,6 @@
 # Till UI redesign: Phase 0 compatibility notes
 
-Read-only survey of the till as it is on `origin/main` (`660892d`). No source file was changed.
-
-- Worktree: `C:/work/pos/redesign-ui`. This is a clean checkout, not `C:\Users\iMac\Business Store`, because that checkout has many uncommitted changes.
-- Branch: `redesign/ui`, cut from `origin/main` with no upstream set.
-- Tag: `before-redesign` at `660892d`. It is a local tag and has not been pushed.
-- `git status` before tagging: `nothing to commit, working tree clean`.
+Sections 1 to 7 are a survey of the till as it was before the redesign (`main` at `660892d`). The sections after them describe what the redesign added.
 
 ## 1. Stack and versions
 
@@ -161,7 +156,7 @@ Replacing them with styled `<dialog>`s would change control flow in `app.js`, wh
 
 ## 5. Commands and baseline
 
-These are the results on `origin/main` `660892d`, run in the clean worktree after `npm ci` (exit 0).
+These are the results on `origin/main` `660892d`, run in a clean checkout after `npm ci` (exit 0).
 
 | Check | Command | Result |
 | --- | --- | --- |
@@ -312,7 +307,7 @@ The till shows whichever company's **brand pack** is active. No company's name, 
   - `brand.json` is checked at start-up for required fields, lengths and `#rrggbb` colours. A missing, broken or unsafely named pack logs an error and the neutral pack is used.
   - Logos must be PNG, JPG or WebP. The till checks the file's first bytes, not just its name, and refuses SVG and anything over 2 MB. A bad logo is dropped and "Your logo" shows; so does one that fails to load in the page.
   - A logo address is matched against the pack's own checked file names after decoding, so `..`, `/` and `\` (plain or %-encoded) never reach the disk.
-- **Contrast:** if white text on the primary colour, the primary colour on the background, the open tab's dark-on-light, or body text falls below 4.5:1, the colour is darkened step by step until it passes, and a warning is logged.
+- **Contrast:** if white text on the primary colour, the primary colour on the background, the open tab's dark-on-light, or body text falls below 4.5:1, the colour is darkened step by step until it passes. A background or light shade that is really a dark colour is lightened instead. Each change logs a warning.
 - **Status colours are fixed for every brand:** errors, overdue and not received are `#7f1d1d` on `#fee2e2`; paid up is green; pending is grey.
 - **Where the logo mark is used:**
   - the banner, in place of the full logo while the menu is folded;
