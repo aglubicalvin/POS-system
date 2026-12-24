@@ -47,6 +47,8 @@ jobs:
       # It starts empty, like a new project. The first test sets it up.
       - name: Start a throwaway Supabase
         run: |
+          # Linux may hand out Supabase's ports (54320 to 54329) for the downloads below. Reserved, it doesn't.
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
           mkdir -p "$SHOP"
           supabase init --workdir "$SHOP"
           supabase start --workdir "$SHOP" -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
