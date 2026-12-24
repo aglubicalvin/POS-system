@@ -70,7 +70,8 @@ blocked (`payments.blocked`) for as long as any fault on it is a posted defect. 
 of that flag), and a fault can only name a payment of its own sale.
 
 **Staff number.** Payroll money is matched by `customers.staff_number`, so a trigger
-writes every change of it in `audit_log`, with the old and the new number.
+writes every change of it in `audit_log`, with the old and the new number. A customer's ID
+never changes: swapping two IDs would move a debt to another number with nothing in the log.
 
 ## 4. Folder structure
 

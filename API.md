@@ -103,7 +103,7 @@ without a sign-in are **refused** (`0010`). It can run two functions, `till_push
 | `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
 | the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers` | POST, PATCH | admin (the phone app's form); a changed `staff_number` goes in `audit_log` |
+| `customers` | POST, PATCH | admin (the phone app's form); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
 | `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
 `customer_private_details` and `hire_purchase_witnesses` can't be read or written directly
