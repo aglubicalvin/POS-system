@@ -715,6 +715,34 @@ class CleanReplayMigrationTest {
         assertEquals("1", scalarString(db, broken))
     }
 
+    @Test
+    fun `a debt can't move to another staff number by swapping two customers' IDs`() = onCleanDatabase { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val (ama, kofi) = List(2) { UUID.randomUUID() }
+        /** How the API saves several customers at once: whoever has [key] already is changed. */
+        fun save(key: String, vararg customers: Triple<UUID, String, String>) = write(
+            db, admin,
+            "INSERT INTO public.customers (customer_id, full_name, staff_number) VALUES " +
+                customers.joinToString { (id, name, number) -> "('$id', '$name', '$number')" } +
+                " ON CONFLICT ($key) DO UPDATE SET customer_id = EXCLUDED.customer_id, full_name = EXCLUDED.full_name, staff_number = EXCLUDED.staff_number",
+        )
+        fun numbers() = strings(db, "SELECT customer_id || ' ' || staff_number FROM public.customers ORDER BY staff_number")
+        save("customer_id", Triple(ama, "Ama", "9001"), Triple(kofi, "Kofi", "9002"))
+        write(db, admin, "INSERT INTO public.payroll_deductions (customer_id, amount, deduction_month) VALUES ('$ama', 50000, '2026-12')")
+
+        // Both numbers stay on their rows, so nothing would be logged. But Ama's debt would be Kofi's.
+        val refused = assertFailsWith<SQLException> {
+            save("staff_number", Triple(UUID.randomUUID(), "Ama", "9001"), Triple(ama, "Kofi", "9002"))
+        }
+        assertTrue("never changes" in refused.message.orEmpty(), refused.message)
+        assertEquals(listOf("$ama 9001", "$kofi 9002"), numbers())
+
+        // Saving by ID still works, and a changed number is logged.
+        assertEquals(2, save("customer_id", Triple(ama, "Ama Mensah", "9001"), Triple(kofi, "Kofi", "9003")))
+        assertEquals(listOf("$ama 9001", "$kofi 9003"), numbers())
+        assertEquals(listOf("$kofi"), strings(db, "SELECT entity_id FROM public.audit_log"))
+    }
+
     // ------------------------------------------------------------------
     // 5. Who can reach which table
     // ------------------------------------------------------------------
@@ -820,6 +848,7 @@ class CleanReplayMigrationTest {
             // Without these, a direct write can block a payment, or change a staff number without a trace.
             "DROP TRIGGER faults_payment_block_refresh ON public.faults" to "missing: faults_payment_block_refresh",
             "ALTER TABLE public.customers DISABLE TRIGGER customers_log_change" to "missing: customers_log_change",
+            "DROP TRIGGER customers_keep_id ON public.customers" to "missing: customers_keep_id",
         )) {
             db.read { conn ->
                 conn.autoCommit = false
