@@ -96,11 +96,11 @@
     ],
     "stock": [
       {
-        "product_id": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+        "product_id": "04201abe-157a-4554-a30e-4edd6a93b42b",
         "quantity": 32
       },
       {
-        "product_id": "39897549-ed17-489c-a218-4f1a015289b4",
+        "product_id": "5a6d3b13-995a-457b-87c0-b0e167f4618e",
         "quantity": 0
       }
     ],
@@ -113,84 +113,81 @@
         "witness": "Kojo Baah",
         "address": "AK-000-0000",
         "signed": "2026-12-21",
-        "checkedBy": "b752a33b-117f-432b-8b01-2eebac44f36e"
+        "checkedBy": "232b1b14-a914-45c2-aec8-abf043220ebc"
       }
     ]
   },
   "records": [
     {
-      "eventId": "1ab11879-6f0a-4e96-9aa8-9ceb378a92e9",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "81fb65ef-f011-47df-a569-b15c2ddd38c9",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 1,
       "eventType": "goods_received.created",
-      "aggregateId": "e9945b8a-ef58-45e1-bc2a-7101a160dee3",
+      "aggregateId": "3b08f8e1-5151-4169-b8fe-065389fd1040",
       "payload": {
-        "grnId": "e9945b8a-ef58-45e1-bc2a-7101a160dee3",
-        "supplierId": "0eb558bd-0808-4c57-b6fd-1cfef96fc0ef",
-        "receivedBy": "b752a33b-117f-432b-8b01-2eebac44f36e",
-        "receivedAt": "2026-12-23T21:30:20.278Z",
+        "grnId": "3b08f8e1-5151-4169-b8fe-065389fd1040",
+        "supplierId": "ab641b62-b600-4e32-94b0-7094dd400e2e",
+        "receivedBy": "232b1b14-a914-45c2-aec8-abf043220ebc",
+        "receivedAt": "2026-12-24T04:36:34.936Z",
         "reference": "INV-1043",
         "totalCost": 184000,
         "lines": [
           {
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "quantity": 60,
             "unitCost": 3050
           },
           {
-            "productId": "39897549-ed17-489c-a218-4f1a015289b4",
+            "productId": "5a6d3b13-995a-457b-87c0-b0e167f4618e",
             "quantity": 2,
             "unitCost": 500
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.278Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.936Z"
     },
     {
-      "eventId": "8a55bae6-3c7c-4c7b-ac1d-a4ac80eb47bf",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "6e8b9f08-ae52-43e8-8f35-119cfab5b1a7",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 2,
       "eventType": "shift.opened",
-      "aggregateId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
+      "aggregateId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
       "payload": {
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
-        "userId": "8a6311a9-399c-4d53-9062-215b9e498849",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
+        "userId": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
         "openingFloat": 10000,
-        "openedAt": "2026-12-23T21:30:20.283Z"
+        "openedAt": "2026-12-24T04:36:34.947Z"
       },
-      "createdAt": "2026-12-23T21:30:20.284Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.950Z"
     },
     {
-      "eventId": "a458de97-a280-4c86-8c39-f59eb2182e97",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "592bc3ca-5c60-4173-add0-0b3d6ae36822",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 1,
       "eventType": "shift.opened",
-      "aggregateId": "9cd905d2-ba17-4dd5-bcdb-1d65911b9b26",
+      "aggregateId": "637b2ff6-741e-40a5-9280-63994c1cf7ea",
       "payload": {
-        "shiftId": "9cd905d2-ba17-4dd5-bcdb-1d65911b9b26",
-        "userId": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
+        "shiftId": "637b2ff6-741e-40a5-9280-63994c1cf7ea",
+        "userId": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
         "openingFloat": 10000,
-        "openedAt": "2026-12-23T21:30:20.285Z"
+        "openedAt": "2026-12-24T04:36:34.951Z"
       },
-      "createdAt": "2026-12-23T21:30:20.285Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.952Z"
     },
     {
-      "eventId": "7b49366a-340a-4e66-a1c4-e278e946e62e",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "d0b7e808-7c34-4e09-bcd3-f29e87881eab",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 3,
       "eventType": "sale.created",
-      "aggregateId": "ba81f21e-94ca-4991-8682-7c135c08c965",
+      "aggregateId": "707a9c82-a1f5-4b17-9525-72552e0133fd",
       "payload": {
-        "saleId": "ba81f21e-94ca-4991-8682-7c135c08c965",
-        "receiptNumber": "443D312C-20261223-0001",
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
-        "cashierId": "8a6311a9-399c-4d53-9062-215b9e498849",
+        "saleId": "707a9c82-a1f5-4b17-9525-72552e0133fd",
+        "receiptNumber": "46498C8B-20261224-0001",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
+        "cashierId": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
         "customerRef": null,
         "currency": "GHS",
-        "createdAt": "2026-12-23T21:30:20.288Z",
+        "createdAt": "2026-12-24T04:36:34.956Z",
         "clientTotals": {
           "subtotal": 32250,
           "discountTotal": 50,
@@ -199,8 +196,8 @@
         },
         "items": [
           {
-            "itemId": "e06ee06a-7cff-4e3e-85c2-aceba620cf4f",
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "itemId": "48bace32-8e7f-46aa-944b-439772123e0e",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 7,
@@ -213,8 +210,8 @@
             "overrideBy": null
           },
           {
-            "itemId": "8dec3ae7-18ed-44f2-9f02-001aee384c39",
-            "productId": "39897549-ed17-489c-a218-4f1a015289b4",
+            "itemId": "6a9db8c0-58a2-48f0-bdf5-c9f9106e4a9e",
+            "productId": "5a6d3b13-995a-457b-87c0-b0e167f4618e",
             "sku": "SOAP-BAR",
             "name": "Key Soap Bar",
             "quantity": 1,
@@ -228,44 +225,42 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.288Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.956Z"
     },
     {
-      "eventId": "de17638b-183e-4001-b51f-db36f9f60052",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "99d8164a-6ec2-4179-ab24-37b6c2285197",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 4,
       "eventType": "payment.updated",
-      "aggregateId": "f6348251-4c30-4b45-b402-c271e6790d00",
+      "aggregateId": "42cc94f2-2ed6-4670-9b2c-6c1813cfba3b",
       "payload": {
-        "paymentId": "f6348251-4c30-4b45-b402-c271e6790d00",
-        "saleId": "ba81f21e-94ca-4991-8682-7c135c08c965",
+        "paymentId": "42cc94f2-2ed6-4670-9b2c-6c1813cfba3b",
+        "saleId": "707a9c82-a1f5-4b17-9525-72552e0133fd",
         "status": "confirmed",
         "providerRef": null,
         "method": "cash",
         "amount": 36281,
         "provider": null,
-        "idempotencyKey": "ba81f21e-94ca-4991-8682-7c135c08c965:cash",
+        "idempotencyKey": "707a9c82-a1f5-4b17-9525-72552e0133fd:cash",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.294Z"
+        "createdAt": "2026-12-24T04:36:34.967Z"
       },
-      "createdAt": "2026-12-23T21:30:20.297Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.972Z"
     },
     {
-      "eventId": "b055f255-b2cf-42e9-a6f9-81161d181e60",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "f4f73e69-8c1b-4cf8-931e-485dadf12718",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 2,
       "eventType": "sale.created",
-      "aggregateId": "1bbb7d26-ebee-439f-8d8a-f48a5f6ecbd3",
+      "aggregateId": "77218b87-32ba-46b4-bc32-4da48dfef31b",
       "payload": {
-        "saleId": "1bbb7d26-ebee-439f-8d8a-f48a5f6ecbd3",
-        "receiptNumber": "9BB55428-20261223-0001",
-        "shiftId": "9cd905d2-ba17-4dd5-bcdb-1d65911b9b26",
-        "cashierId": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
+        "saleId": "77218b87-32ba-46b4-bc32-4da48dfef31b",
+        "receiptNumber": "EBEF9AE6-20261224-0001",
+        "shiftId": "637b2ff6-741e-40a5-9280-63994c1cf7ea",
+        "cashierId": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
         "customerRef": null,
         "currency": "GHS",
-        "createdAt": "2026-12-23T21:30:20.298Z",
+        "createdAt": "2026-12-24T04:36:34.973Z",
         "clientTotals": {
           "subtotal": 13500,
           "discountTotal": 0,
@@ -274,8 +269,8 @@
         },
         "items": [
           {
-            "itemId": "3efeec7e-7cbe-4c5d-a574-d66ac8fc68b5",
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "itemId": "996b7856-6edf-4104-be53-75e15d027e67",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 3,
@@ -289,23 +284,22 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.298Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.973Z"
     },
     {
-      "eventId": "f6670db4-3e47-45a2-842d-3e08d91d64f2",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "63c01661-8378-4641-a8f5-42505e6fdb64",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 5,
       "eventType": "sale.created",
-      "aggregateId": "aecbc212-e90c-4ec1-a6a7-394c29208360",
+      "aggregateId": "957e3479-33e7-4fe3-aa6e-56752d657153",
       "payload": {
-        "saleId": "aecbc212-e90c-4ec1-a6a7-394c29208360",
-        "receiptNumber": "443D312C-20261223-0002",
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
-        "cashierId": "8a6311a9-399c-4d53-9062-215b9e498849",
+        "saleId": "957e3479-33e7-4fe3-aa6e-56752d657153",
+        "receiptNumber": "46498C8B-20261224-0002",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
+        "cashierId": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
         "customerRef": null,
         "currency": "GHS",
-        "createdAt": "2026-12-23T21:30:20.303Z",
+        "createdAt": "2026-12-24T04:36:34.980Z",
         "clientTotals": {
           "subtotal": 49500,
           "discountTotal": 0,
@@ -314,8 +308,8 @@
         },
         "items": [
           {
-            "itemId": "08a5f4f4-8318-452d-a992-72f89d104577",
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "itemId": "b234a6a1-bc87-4566-bc68-1ff7bd47149c",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 11,
@@ -329,86 +323,82 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.303Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.980Z"
     },
     {
-      "eventId": "3a6a8b87-7d3f-44fe-97c0-f1e4aa71bb84",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "5a296ea9-8cec-4f88-98cb-b732d17b85ab",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 6,
       "eventType": "payment.updated",
-      "aggregateId": "c891e92a-28ca-4691-b541-cc61074260ce",
+      "aggregateId": "a41f2c19-c89b-4515-bce1-51ba649351b1",
       "payload": {
-        "paymentId": "c891e92a-28ca-4691-b541-cc61074260ce",
-        "saleId": "aecbc212-e90c-4ec1-a6a7-394c29208360",
+        "paymentId": "a41f2c19-c89b-4515-bce1-51ba649351b1",
+        "saleId": "957e3479-33e7-4fe3-aa6e-56752d657153",
         "status": "confirmed",
         "providerRef": "SLIP-1",
         "method": "card",
         "amount": 500,
         "provider": null,
-        "idempotencyKey": "aecbc212-e90c-4ec1-a6a7-394c29208360:card",
+        "idempotencyKey": "957e3479-33e7-4fe3-aa6e-56752d657153:card",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.306Z"
+        "createdAt": "2026-12-24T04:36:34.985Z"
       },
-      "createdAt": "2026-12-23T21:30:20.309Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.989Z"
     },
     {
-      "eventId": "f6c8353b-b461-448b-99bd-14a279c83677",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "0f1bb781-4179-4525-9cfe-b4c7b4d1747a",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 7,
       "eventType": "payment.updated",
-      "aggregateId": "fa6a6345-8b91-4314-8e6b-ba2092fc34e8",
+      "aggregateId": "cbb766f6-635e-401e-9830-1ed5db4b1cff",
       "payload": {
-        "paymentId": "fa6a6345-8b91-4314-8e6b-ba2092fc34e8",
-        "saleId": "aecbc212-e90c-4ec1-a6a7-394c29208360",
+        "paymentId": "cbb766f6-635e-401e-9830-1ed5db4b1cff",
+        "saleId": "957e3479-33e7-4fe3-aa6e-56752d657153",
         "status": "confirmed",
         "providerRef": null,
         "method": "cash",
         "amount": 55188,
         "provider": null,
-        "idempotencyKey": "aecbc212-e90c-4ec1-a6a7-394c29208360:cash",
+        "idempotencyKey": "957e3479-33e7-4fe3-aa6e-56752d657153:cash",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.307Z"
+        "createdAt": "2026-12-24T04:36:34.986Z"
       },
-      "createdAt": "2026-12-23T21:30:20.312Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.992Z"
     },
     {
-      "eventId": "f3617c4b-5ede-4884-8b42-7e4b3aad2635",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "57d51c4c-c746-44e7-b97c-f5d3198a89b7",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 3,
       "eventType": "payment.updated",
-      "aggregateId": "b963e61d-c269-44d1-b90d-5b6ac5b5116c",
+      "aggregateId": "2a5bc517-9e35-4adb-b3b4-81498ea63b86",
       "payload": {
-        "paymentId": "b963e61d-c269-44d1-b90d-5b6ac5b5116c",
-        "saleId": "1bbb7d26-ebee-439f-8d8a-f48a5f6ecbd3",
+        "paymentId": "2a5bc517-9e35-4adb-b3b4-81498ea63b86",
+        "saleId": "77218b87-32ba-46b4-bc32-4da48dfef31b",
         "status": "confirmed",
         "providerRef": "MM-1001",
         "method": "mobile_money",
         "amount": 15188,
         "provider": "manual:mtn",
-        "idempotencyKey": "1bbb7d26-ebee-439f-8d8a-f48a5f6ecbd3:mobile_money",
+        "idempotencyKey": "77218b87-32ba-46b4-bc32-4da48dfef31b:mobile_money",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.301Z"
+        "createdAt": "2026-12-24T04:36:34.979Z"
       },
-      "createdAt": "2026-12-23T21:30:20.315Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.996Z"
     },
     {
-      "eventId": "a63de41d-f6a3-4986-aa31-e58ee6ca8786",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "ca7f33fe-3edd-4ae9-ab6f-691e960756b7",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 4,
       "eventType": "sale.created",
-      "aggregateId": "e0cd7511-37b4-481d-81cb-bf095dbc95c0",
+      "aggregateId": "ce2bbe11-dfdd-4ce2-a7d7-45814d7b5050",
       "payload": {
-        "saleId": "e0cd7511-37b4-481d-81cb-bf095dbc95c0",
-        "receiptNumber": "9BB55428-20261223-0002",
-        "shiftId": "9cd905d2-ba17-4dd5-bcdb-1d65911b9b26",
-        "cashierId": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
+        "saleId": "ce2bbe11-dfdd-4ce2-a7d7-45814d7b5050",
+        "receiptNumber": "EBEF9AE6-20261224-0002",
+        "shiftId": "637b2ff6-741e-40a5-9280-63994c1cf7ea",
+        "cashierId": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
         "customerRef": null,
         "currency": "GHS",
-        "createdAt": "2026-12-23T21:30:20.317Z",
+        "createdAt": "2026-12-24T04:36:34.998Z",
         "clientTotals": {
           "subtotal": 555,
           "discountTotal": 0,
@@ -417,8 +407,8 @@
         },
         "items": [
           {
-            "itemId": "82f31f00-de19-4bd0-999b-3d0ff3d969b1",
-            "productId": "39897549-ed17-489c-a218-4f1a015289b4",
+            "itemId": "ca76d2f8-f0e1-4a41-8578-90756060d684",
+            "productId": "5a6d3b13-995a-457b-87c0-b0e167f4618e",
             "sku": "SOAP-BAR",
             "name": "Key Soap Bar",
             "quantity": 1,
@@ -428,48 +418,46 @@
             "tax": 69,
             "lineTotal": 624,
             "priceSource": "override",
-            "overrideBy": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43"
+            "overrideBy": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7"
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.317Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:34.998Z"
     },
     {
-      "eventId": "64b40042-4a2f-4558-9f28-29b5e24ee09a",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "950128ee-7c53-442d-80e9-959dcbac3374",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 5,
       "eventType": "payment.updated",
-      "aggregateId": "e10a5aa1-1297-41e1-8177-01a276d5bd20",
+      "aggregateId": "5cd5215f-1503-479b-9698-55d060849835",
       "payload": {
-        "paymentId": "e10a5aa1-1297-41e1-8177-01a276d5bd20",
-        "saleId": "e0cd7511-37b4-481d-81cb-bf095dbc95c0",
+        "paymentId": "5cd5215f-1503-479b-9698-55d060849835",
+        "saleId": "ce2bbe11-dfdd-4ce2-a7d7-45814d7b5050",
         "status": "confirmed",
         "providerRef": null,
         "method": "cash",
         "amount": 624,
         "provider": null,
-        "idempotencyKey": "e0cd7511-37b4-481d-81cb-bf095dbc95c0:cash",
+        "idempotencyKey": "ce2bbe11-dfdd-4ce2-a7d7-45814d7b5050:cash",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.321Z"
+        "createdAt": "2026-12-24T04:36:35.003Z"
       },
-      "createdAt": "2026-12-23T21:30:20.323Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.009Z"
     },
     {
-      "eventId": "4fafbd60-3b7e-41a9-9187-df237f349e37",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "9a8aab5f-ea8f-43a1-8631-6ea2c0217409",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 8,
       "eventType": "sale.created",
-      "aggregateId": "efe1198e-9dd9-4355-8e71-c7d4eaab69b6",
+      "aggregateId": "85f8b2db-c35b-4fca-b27a-4ce33735b880",
       "payload": {
-        "saleId": "efe1198e-9dd9-4355-8e71-c7d4eaab69b6",
-        "receiptNumber": "443D312C-20261223-0003",
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
-        "cashierId": "8a6311a9-399c-4d53-9062-215b9e498849",
+        "saleId": "85f8b2db-c35b-4fca-b27a-4ce33735b880",
+        "receiptNumber": "46498C8B-20261224-0003",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
+        "cashierId": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
         "customerRef": null,
         "currency": "GHS",
-        "createdAt": "2026-12-23T21:30:20.324Z",
+        "createdAt": "2026-12-24T04:36:35.010Z",
         "clientTotals": {
           "subtotal": 4500,
           "discountTotal": 0,
@@ -478,8 +466,8 @@
         },
         "items": [
           {
-            "itemId": "ebe5b40a-1693-4066-9fdd-78e7cb487477",
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "itemId": "545455da-d954-436c-b4e8-4187422ec451",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 1,
@@ -493,44 +481,42 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.324Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.010Z"
     },
     {
-      "eventId": "603c0b60-ee43-4136-a5af-5477d77d46f2",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "a8b5832b-660f-40b3-8d83-ff5e2f44d7ef",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 9,
       "eventType": "payment.updated",
-      "aggregateId": "a181f9b2-b6b1-4a4e-9483-82a98ecd656a",
+      "aggregateId": "79a880d6-c6eb-4c35-8e16-d886de92165e",
       "payload": {
-        "paymentId": "a181f9b2-b6b1-4a4e-9483-82a98ecd656a",
-        "saleId": "efe1198e-9dd9-4355-8e71-c7d4eaab69b6",
+        "paymentId": "79a880d6-c6eb-4c35-8e16-d886de92165e",
+        "saleId": "85f8b2db-c35b-4fca-b27a-4ce33735b880",
         "status": "failed",
         "providerRef": "MM-1002",
         "method": "mobile_money",
         "amount": 5063,
         "provider": "manual:mtn",
-        "idempotencyKey": "efe1198e-9dd9-4355-8e71-c7d4eaab69b6:mobile_money",
+        "idempotencyKey": "85f8b2db-c35b-4fca-b27a-4ce33735b880:mobile_money",
         "failureReason": "never arrived",
-        "createdAt": "2026-12-23T21:30:20.331Z"
+        "createdAt": "2026-12-24T04:36:35.023Z"
       },
-      "createdAt": "2026-12-23T21:30:20.334Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.027Z"
     },
     {
-      "eventId": "0ad8643e-f087-4079-b37c-29266d925867",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "98660430-e3c7-4241-ac92-3b3383f4195f",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 10,
       "eventType": "sale.created",
-      "aggregateId": "862a828a-92c7-406d-af66-eb9c5b3c1894",
+      "aggregateId": "d284555f-adaa-4f59-ae5a-ce5d6811e8b4",
       "payload": {
-        "saleId": "862a828a-92c7-406d-af66-eb9c5b3c1894",
-        "receiptNumber": "443D312C-20261223-0004",
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
-        "cashierId": "8a6311a9-399c-4d53-9062-215b9e498849",
+        "saleId": "d284555f-adaa-4f59-ae5a-ce5d6811e8b4",
+        "receiptNumber": "46498C8B-20261224-0004",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
+        "cashierId": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
         "customerRef": null,
         "currency": "GHS",
-        "createdAt": "2026-12-23T21:30:20.334Z",
+        "createdAt": "2026-12-24T04:36:35.027Z",
         "clientTotals": {
           "subtotal": 22500,
           "discountTotal": 0,
@@ -539,8 +525,8 @@
         },
         "items": [
           {
-            "itemId": "84fe5899-8988-4b30-b00f-02294cea468a",
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "itemId": "9860eee7-bd3a-4b82-9b76-a8f207e2c660",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 5,
@@ -554,72 +540,69 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.334Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.027Z"
     },
     {
-      "eventId": "a9557213-1f8a-4f55-ab6c-a7a3f740827b",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "2ffafb91-0738-4d3f-b8c0-a7ef051267d4",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 11,
       "eventType": "payment.updated",
-      "aggregateId": "22c504d6-0aa6-49c2-9c7e-32ae631090cc",
+      "aggregateId": "43c9ab56-5bbb-4502-9010-11cc39fe7316",
       "payload": {
-        "paymentId": "22c504d6-0aa6-49c2-9c7e-32ae631090cc",
-        "saleId": "862a828a-92c7-406d-af66-eb9c5b3c1894",
+        "paymentId": "43c9ab56-5bbb-4502-9010-11cc39fe7316",
+        "saleId": "d284555f-adaa-4f59-ae5a-ce5d6811e8b4",
         "status": "confirmed",
         "providerRef": null,
         "method": "cash",
         "amount": 25313,
         "provider": null,
-        "idempotencyKey": "862a828a-92c7-406d-af66-eb9c5b3c1894:cash",
+        "idempotencyKey": "d284555f-adaa-4f59-ae5a-ce5d6811e8b4:cash",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.338Z"
+        "createdAt": "2026-12-24T04:36:35.033Z"
       },
-      "createdAt": "2026-12-23T21:30:20.340Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.036Z"
     },
     {
-      "eventId": "d7b26d43-68bb-4035-8fcb-659d10cdccbc",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "8deba6a2-24a8-4c55-babc-5a81a8e2773a",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 12,
       "eventType": "payment.updated",
-      "aggregateId": "9d473d58-d943-4e9d-b0dc-2c98f0c2e46b",
+      "aggregateId": "19967559-1088-45b5-81ff-1ad771744cef",
       "payload": {
-        "paymentId": "9d473d58-d943-4e9d-b0dc-2c98f0c2e46b",
-        "saleId": "b6ed51b4-7fa2-4d8c-81b6-b68211848541",
+        "paymentId": "19967559-1088-45b5-81ff-1ad771744cef",
+        "saleId": "2b1f5549-5fd3-4564-b8e8-1d29bfb6fcb0",
         "status": "confirmed",
         "providerRef": null,
         "method": "cash",
         "amount": 5063,
         "provider": null,
-        "idempotencyKey": "b6ed51b4-7fa2-4d8c-81b6-b68211848541:refund",
+        "idempotencyKey": "2b1f5549-5fd3-4564-b8e8-1d29bfb6fcb0:refund",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.348Z"
+        "createdAt": "2026-12-24T04:36:35.055Z"
       },
-      "createdAt": "2026-12-23T21:30:20.350Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.058Z"
     },
     {
-      "eventId": "8a88372e-1414-4944-8f68-df141454d559",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "61cc62c2-d447-4ce2-9f1a-ea6f5197e562",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 13,
       "eventType": "sale.refunded",
-      "aggregateId": "b6ed51b4-7fa2-4d8c-81b6-b68211848541",
+      "aggregateId": "2b1f5549-5fd3-4564-b8e8-1d29bfb6fcb0",
       "payload": {
-        "refundSaleId": "b6ed51b4-7fa2-4d8c-81b6-b68211848541",
-        "originalSaleId": "862a828a-92c7-406d-af66-eb9c5b3c1894",
-        "receiptNumber": "443D312C-20261223-0005",
-        "userId": "b752a33b-117f-432b-8b01-2eebac44f36e",
+        "refundSaleId": "2b1f5549-5fd3-4564-b8e8-1d29bfb6fcb0",
+        "originalSaleId": "d284555f-adaa-4f59-ae5a-ce5d6811e8b4",
+        "receiptNumber": "46498C8B-20261224-0005",
+        "userId": "232b1b14-a914-45c2-aec8-abf043220ebc",
         "reason": "leaking",
-        "createdAt": "2026-12-23T21:30:20.346Z",
+        "createdAt": "2026-12-24T04:36:35.047Z",
         "refundedTotal": 5063,
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
         "subtotal": 4500,
         "discountTotal": 0,
         "taxTotal": 563,
         "lines": [
           {
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 1,
@@ -631,51 +614,49 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.346Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.047Z"
     },
     {
-      "eventId": "3f055985-9887-4500-8f09-08a8fba7bcc7",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "8fc3cd62-6371-4407-8486-ce720f74cf50",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 14,
       "eventType": "payment.updated",
-      "aggregateId": "1a95d50b-36f3-4729-9cf4-d3222e773143",
+      "aggregateId": "8d11d6e6-5eb9-477a-b881-c4caa3e3dc06",
       "payload": {
-        "paymentId": "1a95d50b-36f3-4729-9cf4-d3222e773143",
-        "saleId": "9c2438f9-d645-469a-9a77-c30a473a2f20",
+        "paymentId": "8d11d6e6-5eb9-477a-b881-c4caa3e3dc06",
+        "saleId": "a60caf9c-2ca1-4727-9c5a-85f2c27ed883",
         "status": "confirmed",
         "providerRef": null,
         "method": "cash",
         "amount": 10125,
         "provider": null,
-        "idempotencyKey": "9c2438f9-d645-469a-9a77-c30a473a2f20:refund",
+        "idempotencyKey": "a60caf9c-2ca1-4727-9c5a-85f2c27ed883:refund",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.356Z"
+        "createdAt": "2026-12-24T04:36:35.066Z"
       },
-      "createdAt": "2026-12-23T21:30:20.359Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.070Z"
     },
     {
-      "eventId": "f335aec3-0f28-4833-970c-2f915363550f",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "9e3fbea4-0bbf-40df-99f7-b469451e9a41",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 15,
       "eventType": "sale.refunded",
-      "aggregateId": "9c2438f9-d645-469a-9a77-c30a473a2f20",
+      "aggregateId": "a60caf9c-2ca1-4727-9c5a-85f2c27ed883",
       "payload": {
-        "refundSaleId": "9c2438f9-d645-469a-9a77-c30a473a2f20",
-        "originalSaleId": "862a828a-92c7-406d-af66-eb9c5b3c1894",
-        "receiptNumber": "443D312C-20261223-0006",
-        "userId": "b752a33b-117f-432b-8b01-2eebac44f36e",
+        "refundSaleId": "a60caf9c-2ca1-4727-9c5a-85f2c27ed883",
+        "originalSaleId": "d284555f-adaa-4f59-ae5a-ce5d6811e8b4",
+        "receiptNumber": "46498C8B-20261224-0006",
+        "userId": "232b1b14-a914-45c2-aec8-abf043220ebc",
         "reason": "leaking",
-        "createdAt": "2026-12-23T21:30:20.354Z",
+        "createdAt": "2026-12-24T04:36:35.064Z",
         "refundedTotal": 10125,
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
         "subtotal": 9000,
         "discountTotal": 0,
         "taxTotal": 1125,
         "lines": [
           {
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 2,
@@ -687,23 +668,22 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.354Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.064Z"
     },
     {
-      "eventId": "c761ea1d-d5d0-44a9-91d7-8644f97f6261",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "d74f0d65-9441-4244-b7e1-73faccf89b09",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 6,
       "eventType": "sale.created",
-      "aggregateId": "ffa6e9df-b2a6-483e-870f-d3a3b36ad590",
+      "aggregateId": "e6d12266-3c36-4312-b070-cc36c64d88f4",
       "payload": {
-        "saleId": "ffa6e9df-b2a6-483e-870f-d3a3b36ad590",
-        "receiptNumber": "9BB55428-20261223-0003",
-        "shiftId": "9cd905d2-ba17-4dd5-bcdb-1d65911b9b26",
-        "cashierId": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
+        "saleId": "e6d12266-3c36-4312-b070-cc36c64d88f4",
+        "receiptNumber": "EBEF9AE6-20261224-0003",
+        "shiftId": "637b2ff6-741e-40a5-9280-63994c1cf7ea",
+        "cashierId": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
         "customerRef": null,
         "currency": "GHS",
-        "createdAt": "2026-12-23T21:30:20.361Z",
+        "createdAt": "2026-12-24T04:36:35.073Z",
         "clientTotals": {
           "subtotal": 9000,
           "discountTotal": 0,
@@ -712,8 +692,8 @@
         },
         "items": [
           {
-            "itemId": "db94cae7-d298-4747-a2ff-c7f8fa55f3f9",
-            "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+            "itemId": "f6ff2ad8-9e2d-40e5-91eb-143cccb1bf49",
+            "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
             "sku": "MILO-400",
             "name": "Milo Refill 400g",
             "quantity": 2,
@@ -727,217 +707,205 @@
           }
         ]
       },
-      "createdAt": "2026-12-23T21:30:20.361Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.073Z"
     },
     {
-      "eventId": "5298f384-5f74-4b27-9fb5-6944829c5eb2",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "c667bb9e-5f9a-402b-a611-5a238ae0bd5e",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 7,
       "eventType": "payment.updated",
-      "aggregateId": "910a724a-c94e-4c9d-976b-fc1e44b34e70",
+      "aggregateId": "adadc5fe-3210-45a1-80b8-331e06ef4c2a",
       "payload": {
-        "paymentId": "910a724a-c94e-4c9d-976b-fc1e44b34e70",
-        "saleId": "ffa6e9df-b2a6-483e-870f-d3a3b36ad590",
+        "paymentId": "adadc5fe-3210-45a1-80b8-331e06ef4c2a",
+        "saleId": "e6d12266-3c36-4312-b070-cc36c64d88f4",
         "status": "confirmed",
         "providerRef": null,
         "method": "cash",
         "amount": 10125,
         "provider": null,
-        "idempotencyKey": "ffa6e9df-b2a6-483e-870f-d3a3b36ad590:cash",
+        "idempotencyKey": "e6d12266-3c36-4312-b070-cc36c64d88f4:cash",
         "failureReason": null,
-        "createdAt": "2026-12-23T21:30:20.364Z"
+        "createdAt": "2026-12-24T04:36:35.077Z"
       },
-      "createdAt": "2026-12-23T21:30:20.366Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.079Z"
     },
     {
-      "eventId": "6c5d7d72-742a-4b42-a178-fd1f06e8d654",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "19ff8ef6-54fe-4927-90da-bcd35763b6b0",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 8,
       "eventType": "sale.voided",
-      "aggregateId": "93b0172f-985c-41d9-b6c9-528a86e0bb54",
+      "aggregateId": "90d853b1-e9ce-4ffb-8312-56012fb4618f",
       "payload": {
-        "voidSaleId": "93b0172f-985c-41d9-b6c9-528a86e0bb54",
-        "originalSaleId": "ffa6e9df-b2a6-483e-870f-d3a3b36ad590",
-        "receiptNumber": "9BB55428-20261223-0004",
-        "userId": "b752a33b-117f-432b-8b01-2eebac44f36e",
+        "voidSaleId": "90d853b1-e9ce-4ffb-8312-56012fb4618f",
+        "originalSaleId": "e6d12266-3c36-4312-b070-cc36c64d88f4",
+        "receiptNumber": "EBEF9AE6-20261224-0004",
+        "userId": "232b1b14-a914-45c2-aec8-abf043220ebc",
         "reason": "wrong customer",
-        "createdAt": "2026-12-23T21:30:20.367Z",
+        "createdAt": "2026-12-24T04:36:35.080Z",
         "total": 10125
       },
-      "createdAt": "2026-12-23T21:30:20.367Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.080Z"
     },
     {
-      "eventId": "0e7328cf-ebfb-4240-8299-95a6030ca3e7",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "4472d495-14eb-4ebd-8569-b77088679371",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 16,
       "eventType": "stock.movement",
-      "aggregateId": "fbc996cb-db0f-4fa8-aa33-a2c2801ac2b9",
+      "aggregateId": "b1fa4d0a-e804-472b-881a-b0adfc3af2c4",
       "payload": {
-        "movementId": "fbc996cb-db0f-4fa8-aa33-a2c2801ac2b9",
-        "productId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+        "movementId": "b1fa4d0a-e804-472b-881a-b0adfc3af2c4",
+        "productId": "04201abe-157a-4554-a30e-4edd6a93b42b",
         "quantityDelta": -4,
         "reasonCode": "disbursement",
         "reason": "dented",
-        "userId": "b752a33b-117f-432b-8b01-2eebac44f36e",
+        "userId": "232b1b14-a914-45c2-aec8-abf043220ebc",
         "approvalId": null,
-        "occurredAt": "2026-12-23T21:30:20.371Z"
+        "occurredAt": "2026-12-24T04:36:35.086Z"
       },
-      "createdAt": "2026-12-23T21:30:20.371Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.086Z"
     },
     {
-      "eventId": "a870583e-21bd-41fe-a1ce-bb1153d68294",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "04205ead-1fd4-47f6-9e46-146a0bb54559",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 17,
       "eventType": "shift.closed",
-      "aggregateId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
+      "aggregateId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
       "payload": {
-        "shiftId": "6efd444a-40fb-4b78-b86c-8f5188810e51",
-        "userId": "8a6311a9-399c-4d53-9062-215b9e498849",
+        "shiftId": "4b8658a1-6105-47fa-b8ae-5fcb923623da",
+        "userId": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
         "cashCount": 12345,
         "expected": 111594,
         "variance": -99249,
-        "closedAt": "2026-12-23T21:30:20.373Z"
+        "closedAt": "2026-12-24T04:36:35.091Z"
       },
-      "createdAt": "2026-12-23T21:30:20.374Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.092Z"
     },
     {
-      "eventId": "899070db-be7e-46fd-a93a-661dae05e4f1",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "83e6752b-9d75-449b-b5e8-74b60315b513",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 9,
       "eventType": "customer.added",
-      "aggregateId": "9e4cb0b0-3533-4bcc-8351-ab904d1fdd55",
+      "aggregateId": "30abdf9d-50da-46e4-ba98-04ec1da3f46f",
       "payload": {
-        "customerId": "9e4cb0b0-3533-4bcc-8351-ab904d1fdd55",
+        "customerId": "30abdf9d-50da-46e4-ba98-04ec1da3f46f",
         "staffNumber": "00888",
         "fullName": "Efua Sarpong",
         "company": "GES",
         "phone": "0200000001",
         "email": null,
-        "enteredBy": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
-        "approvedBy": "b752a33b-117f-432b-8b01-2eebac44f36e"
+        "enteredBy": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
+        "approvedBy": "232b1b14-a914-45c2-aec8-abf043220ebc"
       },
-      "createdAt": "2026-12-23T21:30:20.383Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.104Z"
     },
     {
-      "eventId": "dda0299b-d578-465a-8a1f-cc67b467fc4d",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "2c335438-72b3-4cae-a5d2-4bea7baa21da",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 10,
       "eventType": "customer.private_saved",
-      "aggregateId": "9e4cb0b0-3533-4bcc-8351-ab904d1fdd55",
+      "aggregateId": "30abdf9d-50da-46e4-ba98-04ec1da3f46f",
       "payload": {
-        "customerId": "9e4cb0b0-3533-4bcc-8351-ab904d1fdd55",
+        "customerId": "30abdf9d-50da-46e4-ba98-04ec1da3f46f",
         "ghanaCard": "GHA-000000001-2",
         "districtStation": "Kumasi",
-        "enteredBy": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
-        "approvedBy": "b752a33b-117f-432b-8b01-2eebac44f36e"
+        "enteredBy": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
+        "approvedBy": "232b1b14-a914-45c2-aec8-abf043220ebc"
       },
-      "createdAt": "2026-12-23T21:30:20.384Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.105Z"
     },
     {
-      "eventId": "a2298c1f-6b54-4344-86ca-b17c2f36df1f",
-      "deviceId": "9bb55428-cc3c-4936-9c3a-eeb6f3309140",
+      "eventId": "1e47fcec-b380-495a-9e6b-c5bc9ce5b009",
+      "deviceId": "ebef9ae6-18e8-41cc-a5f0-72bf1f097c00",
       "seq": 11,
       "eventType": "hp.witness_saved",
-      "aggregateId": "9e4cb0b0-3533-4bcc-8351-ab904d1fdd55",
+      "aggregateId": "30abdf9d-50da-46e4-ba98-04ec1da3f46f",
       "payload": {
-        "witnessId": "9e4cb0b0-3533-4bcc-8351-ab904d1fdd55",
-        "customerId": "9e4cb0b0-3533-4bcc-8351-ab904d1fdd55",
+        "witnessId": "30abdf9d-50da-46e4-ba98-04ec1da3f46f",
+        "customerId": "30abdf9d-50da-46e4-ba98-04ec1da3f46f",
         "contractId": null,
         "fullName": "Kojo Baah",
         "phone": "0200000002",
         "ghanaCard": null,
         "address": "AK-000-0000",
         "formSignedOn": "2026-12-21",
-        "enteredBy": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
-        "approvedBy": "b752a33b-117f-432b-8b01-2eebac44f36e"
+        "enteredBy": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
+        "approvedBy": "232b1b14-a914-45c2-aec8-abf043220ebc"
       },
-      "createdAt": "2026-12-23T21:30:20.385Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.107Z"
     },
     {
-      "eventId": "8d473448-575c-4cfc-a0b6-a329ec537c87",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "c319fdfe-4414-450d-b52f-31f9d2941026",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 18,
       "eventType": "user.upserted",
-      "aggregateId": "8a6311a9-399c-4d53-9062-215b9e498849",
+      "aggregateId": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
       "payload": {
-        "user_id": "8a6311a9-399c-4d53-9062-215b9e498849",
+        "user_id": "070271f9-b989-4fee-a8fa-48814ce1fe2e",
         "full_name": "Akosua Mensah",
         "role": "cashier",
         "is_active": 1,
-        "created_at": "2026-12-23T21:30:19.729Z",
-        "updated_at": "2026-12-23T21:30:19.729Z"
+        "created_at": "2026-12-24T04:36:34.283Z",
+        "updated_at": "2026-12-24T04:36:34.283Z"
       },
-      "createdAt": "2026-12-23T21:30:20.388Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.113Z"
     },
     {
-      "eventId": "0156ed7a-f35f-4e36-9ec2-0dc96ab2c429",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "b34f0d5c-7e73-42e3-8d32-f54179f1723d",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 19,
       "eventType": "user.upserted",
-      "aggregateId": "b752a33b-117f-432b-8b01-2eebac44f36e",
+      "aggregateId": "232b1b14-a914-45c2-aec8-abf043220ebc",
       "payload": {
-        "user_id": "b752a33b-117f-432b-8b01-2eebac44f36e",
+        "user_id": "232b1b14-a914-45c2-aec8-abf043220ebc",
         "full_name": "Kwame Boateng",
         "role": "manager",
         "is_active": 1,
-        "created_at": "2026-12-23T21:30:19.887Z",
-        "updated_at": "2026-12-23T21:30:19.887Z"
+        "created_at": "2026-12-24T04:36:34.466Z",
+        "updated_at": "2026-12-24T04:36:34.466Z"
       },
-      "createdAt": "2026-12-23T21:30:20.389Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.115Z"
     },
     {
-      "eventId": "05490415-b465-4d4c-bb72-14a0996b4c57",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "68bc163d-2995-4720-8e0a-b306f1057ccb",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 20,
       "eventType": "user.upserted",
-      "aggregateId": "57b97d71-77b1-46d7-a718-009f45a92fec",
+      "aggregateId": "f32d9ed6-36e9-4978-b483-010847cfd589",
       "payload": {
-        "user_id": "57b97d71-77b1-46d7-a718-009f45a92fec",
+        "user_id": "f32d9ed6-36e9-4978-b483-010847cfd589",
         "full_name": "Nana Owusu",
         "role": "admin",
         "is_active": 1,
-        "created_at": "2026-12-23T21:30:20.044Z",
-        "updated_at": "2026-12-23T21:30:20.044Z"
+        "created_at": "2026-12-24T04:36:34.624Z",
+        "updated_at": "2026-12-24T04:36:34.624Z"
       },
-      "createdAt": "2026-12-23T21:30:20.390Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.117Z"
     },
     {
-      "eventId": "410b220f-7075-4668-b577-48b426456f28",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "794ce7be-7c95-4789-836d-a589d9974b47",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 21,
       "eventType": "user.upserted",
-      "aggregateId": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
+      "aggregateId": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
       "payload": {
-        "user_id": "93ba2562-1445-48a5-ad2e-e3e3cfdd3f43",
+        "user_id": "69274b8a-5e18-4dbd-bda7-3bcbc029d1e7",
         "full_name": "Yaw Addo",
         "role": "cashier",
         "is_active": 1,
-        "created_at": "2026-12-23T21:30:20.167Z",
-        "updated_at": "2026-12-23T21:30:20.167Z"
+        "created_at": "2026-12-24T04:36:34.797Z",
+        "updated_at": "2026-12-24T04:36:34.797Z"
       },
-      "createdAt": "2026-12-23T21:30:20.390Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.120Z"
     },
     {
-      "eventId": "2403fe76-0807-458c-8f1d-177c322872c3",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "3d62b96f-439a-4887-bc63-1fe6e534afee",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 22,
       "eventType": "product.upserted",
-      "aggregateId": "c49da9b8-eab6-485f-bbd7-4e4943b31d33",
+      "aggregateId": "1f0328f5-51e3-4c65-b518-8693bb63640f",
       "payload": {
-        "product_id": "c49da9b8-eab6-485f-bbd7-4e4943b31d33",
-        "device_id": "443d312c-f79d-4d77-b3f9-395eefe64422",
+        "product_id": "1f0328f5-51e3-4c65-b518-8693bb63640f",
+        "device_id": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
         "sku": "WATER-500",
         "name": "Sachet Water 500ml",
         "unit_price": 150,
@@ -946,22 +914,21 @@
         "low_stock_threshold": 20,
         "is_active": 1,
         "version": 1,
-        "created_at": "2026-12-23T21:30:20.161Z",
-        "updated_at": "2026-12-23T21:30:20.161Z",
-        "price_set_at": "2026-12-23T21:30:20.161Z"
+        "created_at": "2026-12-24T04:36:34.788Z",
+        "updated_at": "2026-12-24T04:36:34.788Z",
+        "price_after": null
       },
-      "createdAt": "2026-12-23T21:30:20.403Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.133Z"
     },
     {
-      "eventId": "14245315-16f8-4774-b84c-83587eea73b3",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "53e15b26-3851-43c4-98fe-a864ec2d4cb2",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 23,
       "eventType": "product.upserted",
-      "aggregateId": "39897549-ed17-489c-a218-4f1a015289b4",
+      "aggregateId": "5a6d3b13-995a-457b-87c0-b0e167f4618e",
       "payload": {
-        "product_id": "39897549-ed17-489c-a218-4f1a015289b4",
-        "device_id": "443d312c-f79d-4d77-b3f9-395eefe64422",
+        "product_id": "5a6d3b13-995a-457b-87c0-b0e167f4618e",
+        "device_id": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
         "sku": "SOAP-BAR",
         "name": "Key Soap Bar",
         "unit_price": 800,
@@ -970,22 +937,21 @@
         "low_stock_threshold": 5,
         "is_active": 1,
         "version": 1,
-        "created_at": "2026-12-23T21:30:20.163Z",
-        "updated_at": "2026-12-23T21:30:20.163Z",
-        "price_set_at": "2026-12-23T21:30:20.163Z"
+        "created_at": "2026-12-24T04:36:34.791Z",
+        "updated_at": "2026-12-24T04:36:34.791Z",
+        "price_after": null
       },
-      "createdAt": "2026-12-23T21:30:20.404Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.134Z"
     },
     {
-      "eventId": "34c75725-4519-4187-888b-a1ef0ab8ec7a",
-      "deviceId": "443d312c-f79d-4d77-b3f9-395eefe64422",
+      "eventId": "aaad5e0e-15dd-4035-bc94-3df06487baf1",
+      "deviceId": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
       "seq": 24,
       "eventType": "product.upserted",
-      "aggregateId": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
+      "aggregateId": "04201abe-157a-4554-a30e-4edd6a93b42b",
       "payload": {
-        "product_id": "21aea0f0-36c0-409c-ad60-bfa0d2438979",
-        "device_id": "443d312c-f79d-4d77-b3f9-395eefe64422",
+        "product_id": "04201abe-157a-4554-a30e-4edd6a93b42b",
+        "device_id": "46498c8b-cc60-4ac0-8101-ccb1a2225798",
         "sku": "MILO-400",
         "name": "Milo Refill 400g",
         "unit_price": 4500,
@@ -994,12 +960,11 @@
         "low_stock_threshold": 3,
         "is_active": 1,
         "version": 1,
-        "created_at": "2026-12-23T21:30:20.165Z",
-        "updated_at": "2026-12-23T21:30:20.165Z",
-        "price_set_at": "2026-12-23T21:30:20.165Z"
+        "created_at": "2026-12-24T04:36:34.793Z",
+        "updated_at": "2026-12-24T04:36:34.793Z",
+        "price_after": null
       },
-      "createdAt": "2026-12-23T21:30:20.404Z",
-      "sentAt": "2026-12-23T21:30:20.407Z"
+      "createdAt": "2026-12-24T04:36:35.135Z"
     }
   ]
 }

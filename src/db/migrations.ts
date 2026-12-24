@@ -226,7 +226,8 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // Sending everything to Supabase. Device-only:
     //  - sync_rows: each product, member of staff and payment as it was last queued, so
-    //    that a change is found however it was made (src/domain/outbox-rows.ts);
+    //    that a change is found however it was made (src/domain/outbox-rows.ts). Of a product
+    //    also price_after: the last price change of the office that the till took over;
     //  - sync_state: when the till last sent and fetched.
     // Payments that wait to be sent get the fields that were missing in their record, and
     // the hashes of PINs and passwords go out of the records of the staff.
@@ -235,10 +236,10 @@ export const MIGRATIONS: readonly Migration[] = [
     needed: (db) => tableSql(db, 'sync_rows') === '',
     up: (db) => {
       db.exec(`CREATE TABLE sync_rows (
-                 kind         TEXT NOT NULL CHECK (kind IN ('product', 'user', 'payment')),
-                 id           TEXT NOT NULL,
-                 state        TEXT NOT NULL,
-                 price_set_at TEXT,
+                 kind        TEXT NOT NULL CHECK (kind IN ('product', 'user', 'payment')),
+                 id          TEXT NOT NULL,
+                 state       TEXT NOT NULL,
+                 price_after TEXT,
                  PRIMARY KEY (kind, id)
                ) WITHOUT ROWID`);
       db.exec(`CREATE TABLE sync_state (

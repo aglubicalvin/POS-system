@@ -103,8 +103,8 @@ without a sign-in are **refused** (`0010`). It can run two functions, `till_push
 | `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
 | the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers` | POST, PATCH | admin (the office page, which saves by `customer_id` with `Prefer: resolution=merge-duplicates`, and the phone app's form) |
-| `faults` | POST, PATCH | supervisor; a fault sent for approval adds its `approval_queues` row |
+| `customers` | POST, PATCH | admin (the office page, which saves by `customer_id` with `Prefer: resolution=merge-duplicates`, and the phone app's form); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
+| `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
 `customer_private_details` and `hire_purchase_witnesses` can't be read or written directly
 by anyone, the service key included: only through the `office_` functions below.
@@ -176,7 +176,9 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 
 Functions that make a contract, import a report, or record, reverse or correct money take a request ID made
 by the page (`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
-first answer; the same ID with other figures is refused.
+first answer; the same ID with other figures is refused. One exception: an import that had nothing
+new isn't remembered. Sent again after a newer report of that month, its lines go to the review list
+as changes. No money moves.
 
 ```json
 // POST /rest/v1/rpc/admin_quote_hire_purchase   (rate 2.5% a month, a GHS 3,000.00 TV)
@@ -207,8 +209,7 @@ With the public key and the shop's secret, and no sign-in. A wrong or cancelled 
 // POST /rest/v1/rpc/till_push
 { "p_secret": "shop_…",
   "p_events": [{ "eventId": "…", "deviceId": "…", "seq": 12, "eventType": "sale.created",
-                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z",
-                 "sentAt": "2026-12-29T09:15:04.000Z" }] }
+                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z" }] }
 // 200 → { "at": "…", "results": [{ "eventId": "…", "status": "applied", "serverTotal": 10050, … }] }
 ```
 
@@ -223,9 +224,11 @@ The server works out every sale again. If its total differs, the sale is saved a
 made it and marked for review. So is a sale that brought in more money than it cost, or from
 which more came back than was sold.
 
-A price can be changed on the till and in the office, and the later change counts. `sentAt` is
-the till's clock when it sends, so that a wrong one doesn't decide. The copy lists the price
-that counts for every item the office ever changed, and the till takes it over.
+A price can be changed on the till and in the office. The office's change counts until the till
+has it, and no clock decides. The copy lists, for every item the office ever changed, the price
+that counts and the office's last change (`changeId`). The till takes both over, and names that
+change as `price_after` when it sends the product. If the office has changed the price again
+since, the office's price stays.
 
 Validation summary: amounts are positive bigints; references are matched exactly;
 fault denials require `denial_reason`; fault transitions are guarded by trigger;

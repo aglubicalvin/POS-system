@@ -69,12 +69,12 @@ for (const [width, height] of [[1280, 800], [360, 800]] as const) {
 
 test('a month that never came off a salary says how it was settled', async ({ page, till, office }) => {
   december(office);
-  /** `paid`: the amounts that settled it, and the line of the employer's report that brought them, if any. */
-  const settled = (name: string, waived: number, ...paid: Array<[number, string?]>) => {
+  /** `paid`: the amounts that settled it, the line of the employer's report that brought them, if any, and who recorded it. */
+  const settled = (name: string, waived: number, ...paid: Array<[number, string?, (string | null)?]>) => {
     office.rows.payroll_month_overview!.push(month(name, name, { due: 0, state: 'nothing_due' }));
     office.rows.hire_purchase_payments!.push({
-      hp_payment_id: name, deduction_id: `month-${name}`, waived_amount: waived,
-      hire_purchase_allocations: paid.map(([amount, line]) => ({ amount, hire_purchase_receipts: { payroll_line_id: line ?? null } })),
+      hp_payment_id: name, deduction_id: `month-${name}`, waived_amount: waived, paid_amount: 32_500 - waived,
+      hire_purchase_allocations: paid.map(([amount, line = null, by = 'an-admin']) => ({ amount, hire_purchase_receipts: { payroll_line_id: line, recorded_by: by } })),
     });
   };
   office.rows.hire_purchase_payments = [];
@@ -83,6 +83,9 @@ test('a month that never came off a salary says how it was settled', async ({ pa
   settled('Waived', 32_500);
   settled('November', 0, [32_500, 'line-of-november']);
   settled('Both', 0, [2_500, 'line-of-november'], [30_000]);
+  // From before the reports: the old app's payroll form didn't note who used it, and once saved no payment at all.
+  settled('Old-form', 0, [32_500, undefined, null]);
+  settled('Old-mark', 0);
   await open(page, till, office, 'manager', '#payroll');
   const state = (name: string) => page.getByRole('region', { name: 'Due this month' })
     .locator('tr', { has: page.getByRole('link', { name, exact: true }) }).locator('td:last-child');
@@ -91,6 +94,8 @@ test('a month that never came off a salary says how it was settled', async ({ pa
   await expect(state('Waived')).toHaveText('Waived');
   await expect(state('November')).toHaveText('Paid from another month\'s deduction');
   await expect(state('Both')).toHaveText('Paid by hand and from another month\'s deduction');
+  await expect(state('Old-form')).toHaveText('Paid by a deduction recorded in the old app');
+  await expect(state('Old-mark')).toHaveText('Marked as paid in the old app');
 });
 
 test('a manager can write a note, and nothing else', async ({ page, till, office }) => {

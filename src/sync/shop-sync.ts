@@ -1,7 +1,7 @@
-import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
+import { all, get, nowIso, run, transaction, type Db, type SqlValue } from '../db/db.ts';
 import { forgetSentEntries, isCustomerRecord, removeEntry } from '../domain/customer-details.ts';
 import { queueChangedRows, STAFF_FIELDS } from '../domain/outbox-rows.ts';
-import { markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
+import { findEvent, markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
 import type { Sealer } from '../domain/sealed-payload.ts';
 import { toSyncEvent } from './client.ts';
 import { applyOfficeStock, followOfficePrices } from './office-changes.ts';
@@ -192,6 +192,7 @@ export class ShopSync {
       // This fails as well when Supabase is in trouble. So whoever fails after it is to blame.
       await this.#askOffice();
       for (const row of sent.alone) {
+        if (findEvent(this.#db, row.event_id)?.status === 'acked') continue; // a newer record took its place
         await this.#send([row]).catch((error) => markFailed(this.#db, row.event_id, blame(error).message));
       }
       this.#keep('last_synced_at', nowIso());
@@ -209,10 +210,12 @@ export class ShopSync {
 
   /**
    * Through everything that isn't saved in Supabase yet, a batch at a time. A record that
-   * fails on its own steps aside for the others, and comes back in `alone`.
+   * fails on its own steps aside for the others, and comes back in `alone`. Next time it has
+   * its turn after all others.
    */
   async #sendAll(): Promise<{ saved: number; waiting: number; alone: OutboxRow[] }> {
-    let [after, saved, waiting, inARow] = [0, 0, 0, 0];
+    let [saved, waiting, inARow] = [0, 0, 0];
+    let after: Place = { sent_at: null, place: 0 };
     const alone: OutboxRow[] = [];
     while (inARow < IN_A_ROW) {
       const batch = unsent(this.#db, after, this.#atOnce);
@@ -233,22 +236,22 @@ export class ShopSync {
         alone.push(last);
         inARow += 1;
       }
-      after = last.place;
+      after = last;
     }
     return { saved, waiting, alone };
   }
 
   async #send(rows: OutboxRow[]): Promise<{ saved: number; waiting: number }> {
-    const records = this.#toShopRecords(rows, nowIso());
+    const records = this.#toShopRecords(rows);
     if (records.length === 0) return { saved: 0, waiting: 0 };
     const { results } = await this.#shop.push(records, this.#stop.signal);
     return settle(this.#db, rows, results);
   }
 
   /** As they are sent. Details that this shop key can't open step aside for a manager to see. */
-  #toShopRecords(rows: OutboxRow[], sentAt: string): ShopRecord[] {
+  #toShopRecords(rows: OutboxRow[]): ShopRecord[] {
     return rows.flatMap((row) => {
-      const record = toShopRecord(row, sentAt);
+      const record = toShopRecord(row);
       if (!isCustomerRecord(row)) return [record];
       const payload = this.#sealer?.open(record.payload);
       if (payload) return [{ ...record, payload }];
@@ -295,13 +298,23 @@ export class ShopSync {
   }
 }
 
-function unsent(db: Db, after: number, limit: number): Array<OutboxRow & { place: number }> {
-  return all(
-    db,
-    "SELECT rowid AS place, * FROM outbox WHERE status IN ('pending', 'sent') AND rowid > ? ORDER BY rowid LIMIT ?",
-    after,
-    limit,
-  );
+/** Where a record stands in the queue. `sent_at`: when it failed last, null = never. */
+interface Place {
+  sent_at: string | null;
+  place: number;
+}
+
+/**
+ * The next records that Supabase doesn't have. First those that never failed, in the order
+ * things happened, then those that did, the longest ago first. So however many records fail
+ * again and again, all others get their turn.
+ */
+function unsent(db: Db, after: Place, limit: number): Array<OutboxRow & Place> {
+  const next = (which: string, ...values: SqlValue[]) =>
+    all<OutboxRow & Place>(db, `SELECT rowid AS place, * FROM outbox WHERE status IN ('pending', 'sent') AND ${which} LIMIT ?`, ...values, limit);
+  const neverFailed = after.sent_at === null ? next('sent_at IS NULL AND rowid > ? ORDER BY rowid', after.place) : [];
+  if (neverFailed.length > 0) return neverFailed;
+  return next('(sent_at, rowid) > (?, ?) ORDER BY sent_at, rowid', after.sent_at ?? '', after.sent_at === null ? 0 : after.place);
 }
 
 /** The error, when the records that were sent may be the reason for it. Any other is thrown on. */
@@ -310,8 +323,8 @@ function blame(error: unknown): ShopError {
   throw error;
 }
 
-function toShopRecord(row: OutboxRow, sentAt: string): ShopRecord {
-  const event = { ...toSyncEvent(row), sentAt };
+function toShopRecord(row: OutboxRow): ShopRecord {
+  const event = toSyncEvent(row);
   if (event.eventType !== 'user.upserted') return event;
   return { ...event, payload: Object.fromEntries(STAFF_FIELDS.map((field) => [field, event.payload[field]])) };
 }

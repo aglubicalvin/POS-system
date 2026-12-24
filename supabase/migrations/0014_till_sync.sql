@@ -71,6 +71,7 @@ begin
    where k.key_id = p_request_id and k.shop_name = v_name and k.created_by = auth.uid()
      and k.last_used_at is null and k.cancelled_at is null;
   if not found then raise exception 'this request already made a key: begin again to make another one'; end if;
+  perform public.office_audit('shop.key_renewed', 'shop_key', p_request_id::text, jsonb_build_object('shop', v_name));
   return v_secret;
 end;
 $$;
@@ -450,9 +451,9 @@ begin
 end;
 $$;
 
--- Names and roles only: a PIN or password that comes along is not looked at. For staff
--- and products the later edit counts. An edit from a till whose clock runs ahead counts as
--- made now, or it would shut out every edit after it.
+-- Names and roles only: a PIN or password that comes along is not looked at. Of staff and
+-- products the last record counts, whatever the till's clock said when it was made: a till
+-- sends a row as it stands, and drops an older record of it that it didn't get to send.
 create function public.till_staff(p jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 begin
@@ -461,45 +462,42 @@ begin
   values (p->>'user_id', p->>'full_name', p->>'role', coalesce(p->>'is_active', '1') in ('1', 'true'),
           (p->>'created_at')::timestamptz, least((p->>'updated_at')::timestamptz, now()))
   on conflict (user_id) do update
-     set full_name = excluded.full_name, role = excluded.role, is_active = excluded.is_active, updated_at = excluded.updated_at
-   where excluded.updated_at >= u.updated_at;
+     set full_name = excluded.full_name, role = excluded.role, is_active = excluded.is_active, updated_at = excluded.updated_at;
   return '{}';
 end;
 $$;
 
--- The till looks after its products. Only the price can change in the office too, and
--- there the later change counts, whatever else was edited on the till since. A till that
--- doesn't say when it set the price leaves the office's alone. The till's clock may be wrong,
--- so its times are moved by what it said the time was when it sent them (p_sent_at).
-create function public.till_product(p_device text, p jsonb, p_sent_at timestamptz) returns jsonb
+-- The till looks after its products. Only the price can change in the office too, and that
+-- price counts until the till has it. So a record says which change of the office the till
+-- took over last (price_after, a changeId of till_pull). If that is the latest one, the price
+-- in the record is the same or was set on the till since, and counts. No clock decides.
+create function public.till_product(p_device text, p jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare
-  v_id     text        := p->>'product_id';
-  v_ahead  interval    := coalesce(p_sent_at, now()) - now();
-  v_at     timestamptz := least((p->>'updated_at')::timestamptz - v_ahead, now());
-  v_priced timestamptz := (p->>'price_set_at')::timestamptz - v_ahead;
-  v_office timestamptz;
+  v_id     text := p->>'product_id';
+  v_latest uuid;
 begin
   if exists (select 1 from public.products x where x.sku = trim(p->>'sku') and x.product_id <> v_id) then
     raise exception 'product code % is already on another product', trim(p->>'sku');
   end if;
   perform 1 from public.products x where x.product_id = v_id for update;
-  select max(a.created_at) into v_office from public.product_price_audit a where a.product_id = v_id;
+  -- Which one is the latest: as in till_pull.
+  select a.audit_id into v_latest from public.product_price_audit a
+   where a.product_id = v_id order by a.created_at desc, a.audit_id limit 1;
   insert into public.products as x (
     product_id, device_id, sku, name, unit_price, cost_price, tax_rate_bp, low_stock_threshold, is_active, version, created_at, updated_at
   ) values (
     v_id, p_device, trim(p->>'sku'), coalesce(nullif(trim(p->>'name'), ''), trim(p->>'sku')), (p->>'unit_price')::bigint,
     (p->>'cost_price')::bigint, (p->>'tax_rate_bp')::bigint, (p->>'low_stock_threshold')::bigint,
     coalesce(p->>'is_active', '1') in ('1', 'true'), greatest(coalesce((p->>'version')::bigint, 1), 1),
-    (p->>'created_at')::timestamptz, v_at
+    (p->>'created_at')::timestamptz, least((p->>'updated_at')::timestamptz, now())
   )
   on conflict (product_id) do update
      set sku = excluded.sku, name = excluded.name, cost_price = excluded.cost_price, tax_rate_bp = excluded.tax_rate_bp,
          low_stock_threshold = excluded.low_stock_threshold, is_active = excluded.is_active, version = excluded.version,
          updated_at = excluded.updated_at,
-         unit_price = case when v_office > least(v_priced, now()) or v_office is not null and v_priced is null
-                           then x.unit_price else excluded.unit_price end
-   where excluded.updated_at >= x.updated_at;
+         unit_price = case when p->>'price_after' is not distinct from v_latest::text
+                           then excluded.unit_price else x.unit_price end;
   return '{}';
 end;
 $$;
@@ -582,7 +580,7 @@ begin
     when 'shift.opened'           then public.till_shift(v_type, v_device, p)
     when 'shift.closed'           then public.till_shift(v_type, v_device, p)
     when 'user.upserted'          then public.till_staff(p)
-    when 'product.upserted'       then public.till_product(v_device, p, (p_event->>'sentAt')::timestamptz)
+    when 'product.upserted'       then public.till_product(v_device, p)
     when 'customer.added'         then public.till_customer(v_type, p)
     when 'customer.private_saved' then public.till_customer(v_type, p)
     when 'hp.witness_saved'       then public.till_customer(v_type, p)
@@ -615,9 +613,8 @@ $$;
 -- ------------------------------------------------------------------
 -- 5. The two functions a till server may call
 -- ------------------------------------------------------------------
--- p_events: [{eventId, deviceId, seq, eventType, aggregateId, payload, sentAt}], in the order
--- things happened. sentAt is what the till's clock says when it sends them. The answer has one
--- result per record, in the same order.
+-- p_events: [{eventId, deviceId, seq, eventType, aggregateId, payload}], in the order things
+-- happened. The answer has one result per record, in the same order.
 create function public.till_push(p_secret text, p_events jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -672,8 +669,8 @@ $$;
 -- overlap and still do each one once. Without p_since there is nothing: a till starts with its
 -- own stock. copy: how things stand now, left out when it is still the one the till has
 -- (p_copy_id):
---   prices     of every item whose price the office ever changed, the price that counts now,
---              whoever set it. The till takes it over;
+--   prices     of every item whose price the office ever changed: the price that counts now,
+--              whoever set it, and the office's last change. The till takes both over;
 --   contracts  the shop's paper form, telephone and district or station included: a till
 --              shows it to managers and admins only, and writes down who opened it;
 --   the rest   private details in it are masked.
@@ -775,7 +772,7 @@ revoke execute on function
   public.till_stock_change(text, jsonb),
   public.till_shift(text, text, jsonb),
   public.till_staff(jsonb),
-  public.till_product(text, jsonb, timestamptz),
+  public.till_product(text, jsonb),
   public.till_customer(text, jsonb),
   public.till_apply(jsonb),
   public.till_push(text, jsonb),

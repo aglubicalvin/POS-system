@@ -148,15 +148,14 @@ const WHITE = '#ffffff';
 const BLACK = '#000000';
 /** The lightest fixed grey the till puts behind text (panels, table heads). */
 const PANEL_GREY = '#f6f7f9';
-/** Colours that pass against white and the panel grey, for a pack that cannot be fixed. */
-const FALLBACK = { primary: '#404040', 'primary-dark': '#262626', text: '#171717' };
 
 /**
  * Make a pack's colours safe to use: white text on the primary colour (buttons,
  * the open tab), the primary colour as text on the background (links, outlined
  * buttons), the dark shade as text on the light shade (the folded menu's open
  * tab) and body text on the background, all at least 4.5:1. A colour that fails
- * is darkened (or, for a dark background, lightened) and a warning says so.
+ * is darkened, a background or light shade that is really dark is lightened, and
+ * a warning says so.
  */
 export function safeColours(colours) {
   const out = { ...colours };
@@ -167,28 +166,22 @@ export function safeColours(colours) {
     warnings.push(`background ${out.background} is too dark for the till's light panels; using ${WHITE}`);
     out.background = WHITE;
   }
-  const fix = (key, partners) => {
-    const next = adjust(out[key], partners, BLACK);
+  const fix = (key, partners, toward = BLACK) => {
+    const next = adjust(out[key], partners, toward);
     if (next !== out[key]) {
       warnings.push(`${key} ${out[key]} is too low in contrast; using ${next}`);
       out[key] = next;
     }
   };
+  // Not even black reads on such a light shade: keep the dark shade and lighten this one.
+  if (contrastRatio(BLACK, out['primary-light']) < AA) {
+    fix('primary-dark', [WHITE]);
+    fix('primary-light', [out['primary-dark']], WHITE);
+  }
+  // Black passes against every partner below, so moving toward it always ends in a pass.
   fix('primary', [WHITE, out.background]);
   fix('primary-dark', [WHITE, out['primary-light']]);
   fix('text', [out.background, PANEL_GREY]);
-  // Moving toward black always ends in a pass against light partners; check anyway,
-  // so no failing colour is ever returned.
-  for (const [key, partners] of [
-    ['primary', [WHITE, out.background]],
-    ['primary-dark', [WHITE, out['primary-light']]],
-    ['text', [out.background, PANEL_GREY]],
-  ]) {
-    if (!partners.every((p) => contrastRatio(out[key], p) >= AA)) {
-      warnings.push(`${key} ${out[key]} still fails; using ${FALLBACK[key]}`);
-      out[key] = FALLBACK[key];
-    }
-  }
   return { colours: out, warnings };
 }
 

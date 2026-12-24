@@ -22,17 +22,24 @@ async function settledBy(connection, people) {
   // A hundred at a time, so that the address doesn't get too long.
   for (let from = 0; from < ids.length; from += 100) {
     instalments.push(...await connection.read('hire_purchase_payments', {
-      select: 'deduction_id,waived_amount,hire_purchase_allocations(amount,hire_purchase_receipts(payroll_line_id))',
+      select: 'deduction_id,paid_amount,waived_amount,hire_purchase_allocations(amount,hire_purchase_receipts(payroll_line_id,recorded_by))',
       where: { deduction_id: `in.(${ids.slice(from, from + 100).join(',')})` }, order: 'hp_payment_id',
     }));
   }
   return new Map(ids.map((id) => {
     const mine = instalments.filter((instalment) => instalment.deduction_id === id);
-    const money = mine.flatMap((instalment) => instalment.hire_purchase_allocations);
-    const byReport = money.filter((part) => part.hire_purchase_receipts.payroll_line_id !== null);
-    const paid = [money.length > byReport.length && 'by hand', byReport.length > 0 && 'from another month\'s deduction'].filter(Boolean).join(' and ');
+    const money = mine.flatMap((instalment) => instalment.hire_purchase_allocations.map((part) => part.hire_purchase_receipts));
+    const byReport = (receipt) => receipt.payroll_line_id !== null;
+    // Only the old app didn't note who recorded it, and there an instalment was always paid by a deduction.
+    const byOldApp = (receipt) => !byReport(receipt) && receipt.recorded_by === null;
+    const paid = [
+      money.some((receipt) => !byReport(receipt) && !byOldApp(receipt)) && 'by hand',
+      money.some(byOldApp) && 'by a deduction recorded in the old app',
+      money.some(byReport) && 'from another month\'s deduction',
+    ].filter(Boolean).join(' and ');
     const waived = add(mine, 'waived_amount') > 0;
-    return [id, paid ? `Paid ${paid}${waived ? ', the rest waived' : ''}` : waived ? 'Waived' : null];
+    const otherwise = waived ? 'Waived' : add(mine, 'paid_amount') > 0 ? 'Marked as paid in the old app' : null;
+    return [id, paid ? `Paid ${paid}${waived ? ', the rest waived' : ''}` : otherwise];
   }));
 }
 

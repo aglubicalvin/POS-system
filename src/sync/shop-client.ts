@@ -17,10 +17,7 @@ export interface ShopConnection {
 }
 
 /** A record as it leaves the shop. */
-export interface ShopRecord extends SyncEvent {
-  /** What this PC's clock says as it is sent, so that Supabase can correct the times in it. */
-  sentAt: string;
-}
+export type ShopRecord = SyncEvent;
 
 export interface RecordAnswer {
   eventId: string;
