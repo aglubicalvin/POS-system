@@ -3,6 +3,7 @@ import {
   contractCountdown,
   depositLine,
   installmentLine,
+  mobileMoneyState,
   payrollLine,
   updatePaymentReconciliation,
 } from '../src/lib/phase43';
@@ -51,6 +52,16 @@ describe('depositLine', () => {
   it('never shows a reversed deposit as money that came in', () => {
     expect(depositLine({ deposit: 50_000, deposit_reversed: false })).toBe('Deposit GHS 500.00');
     expect(depositLine({ deposit: 50_000, deposit_reversed: true })).toBe('Deposit GHS 500.00 reversed, owed again');
+  });
+});
+
+describe('mobileMoneyState', () => {
+  const payment = { status: 'confirmed', reversed: null, paid_back: false };
+
+  it('never shows money that went out, or was reversed, as money that came in', () => {
+    expect(mobileMoneyState(payment)).toBe('CONFIRMED');
+    expect(mobileMoneyState({ ...payment, paid_back: true })).toBe('PAID BACK to the customer');
+    expect(mobileMoneyState({ ...payment, reversed: 'Typed twice' })).toBe('REVERSED, not counted');
   });
 });
 
