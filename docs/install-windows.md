@@ -75,7 +75,8 @@ the full-screen till window (step 5), which each till PC sets up for itself.
    Then open **Business Store Till** on the desktop. On the other till PCs, an
    admin pairs the till there, once, with their PIN.
 
-6. Connect the shop to Supabase, for the office pages and to send its records there:
+6. Once the products are in and right, connect the shop to Supabase, for the office pages and to
+   send its records there:
 
    ```powershell
    cd C:\BusinessStore\pos
@@ -88,6 +89,11 @@ the full-screen till window (step 5), which each till PC sets up for itself.
    Enter there. Then open `http://127.0.0.1:8787/office` on this PC, sign in as an admin, make
    a shop key under Settings, and run the last two commands again to give it that key. See
    *Connect the till* in `SETUP.md`.
+
+   From then on this till database and that project belong together. The office keeps one product
+   list, and refuses a product code that it has from another till database. So put mistakes right
+   on the till, restore a backup if the database is lost, and never connect a till that was started
+   again from empty to the same project.
 
 No `npm install` is needed: the till uses only what is built into Node.js.
 
@@ -260,7 +266,31 @@ is already running, the installer restarts it so it reads the new settings
 (the tills see the server drop for a few seconds: do it outside a sale).
 
 The other till PCs keep their pairing. If one asks to pair again, an admin
-pairs it. Sales made after the backup was taken are not in it.
+pairs it. Sales made after the backup was taken are not in it. A product that was added after it
+isn't either, but the office has it: read the next part before you add it again.
+
+### When the office refuses a product code
+
+A manager sees it on the Sync page, which opens from the **Last synced** line at the foot of the
+menu: *product code WATER-500 is already on another product*. The office has that code from another till database: from a trial, from a till that was started again,
+or from the till as it was after the backup you restored. The sales and the stock of that product
+wait, and nothing is lost.
+
+Give the office's old product another code, in the SQL Editor of the project that the shop is
+connected to. Its sales and contracts stay with it. Do it only for a code that the Sync page shows as refused:
+
+```sql
+update public.products set sku = sku || '-OLD', is_active = false where sku = 'WATER-500';
+```
+
+Then press **Try again now** on the Sync page. What waited is sent.
+
+After a trial, a whole list of codes is in the way. Then do it for all of them, but only **before**
+the new till is connected for the first time:
+
+```sql
+update public.products set sku = sku || '-OLD', is_active = false;
+```
 
 ## Remove
 

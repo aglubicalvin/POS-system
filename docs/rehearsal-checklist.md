@@ -24,6 +24,15 @@ How to install is in [`install-windows.md`](install-windows.md), how Supabase is
 ## 1. Before the day (by Sunday 27 December)
 
 - [ ] Staging has every migration, and the check in `SETUP.md` §6 returns **no rows**.
+- [ ] Nothing in staging comes from another till database, such as a trial. The office keeps **one**
+      product list and refuses a code that it has from another database. In staging's SQL Editor this
+      must say 0. If it doesn't, see "When the office refuses a product code" in
+      [`install-windows.md`](install-windows.md):
+
+```sql
+select count(*) as products from public.products;
+```
+
 - [ ] In Supabase, under Authentication, **new sign-ups are off**. There is one admin account
       and one manager account, each with its row in `profiles`.
 - [ ] It is decided how real customers are served on the 28th, and who writes down what is
@@ -59,8 +68,8 @@ REH-9,Nobody Rehearsal,150.00
 | 1 | Install the till on the server PC (`install-windows.md`, steps 1 to 4), with the shop's brand pack | it prints the address for the other tills; the shop's own logo and name are on the screen |
 | 2 | Make the full-screen till window on every PC (step 5) and pair the other tills | each till has its own name, and asks who is logging in |
 | 3 | Restart **every** PC | the till opens by itself, full screen, still paired. Nobody had to log in to Windows on the server PC for the others to work |
-| 4 | Connect the shop to **staging** (step 6) | the server's log says where the records go; the menu says "Last synced" with a time |
-| 5 | Import the products, then the opening stock | ten prices, their VAT and their stock are right on the till |
+| 4 | Import the products, then the opening stock | ten prices, their VAT and their stock are right on the till |
+| 5 | Only now connect the shop to **staging** (step 6 of the guide) | the server's log says where the records go; the menu says "Last synced" with a time; Sync shows nothing refused |
 | 6 | Make one cashier and one manager under Staff & PINs | both can log in on every till |
 | 7 | In the office pages, set the interest rate to **2.5** percent a month | "New contracts now pay 2.5% a month." |
 
@@ -252,11 +261,11 @@ Restart-Service BusinessStoreTill
 - [ ] The till is empty: no sales, no staff but the first admin. The shop's logo is on the screen.
 - [ ] The spare PC from the restore has no `C:\ProgramData\BusinessStore` any more. If it ever has to take over, it would go on with the rehearsal's settings.
 - [ ] The other tills are paired again, **under the same names as before**: the printers are kept by name. The old pairing belonged to the rehearsal.
-- [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own.
-- [ ] The real interest rate is set in the office pages, which now show production. Without it no contract can be made.
 - [ ] The rehearsal's made-up products (part 1) are out of **both** files. No page can take a product away again later.
 - [ ] The opening stock file is right as of this morning: what was really sold since the count, also on paper on the 28th, is taken off. A product with none left has no line there, because the import takes only 1 or more.
-- [ ] The real products, opening stock, staff and PINs are in. No PIN from the rehearsal is used again.
+- [ ] The real products, opening stock, staff and PINs are in, and ten prices, their VAT and their stock are right. No PIN from the rehearsal is used again. **Until here, and only until here, you can start again from an empty till.**
+- [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own. From now on this till database and production belong together. Put a mistake right on the till: the office would refuse the same product codes from a new, empty one.
+- [ ] The real interest rate is set in the office pages, which now show production. Without it no contract can be made.
 - [ ] On **every** till: one sale of a cheap item, its receipt, and a refund of it. All of them reach the office.
 
 ### The first two days
