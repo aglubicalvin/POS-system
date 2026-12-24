@@ -1,5 +1,5 @@
 import { run, transaction, type Db } from '../db/db.ts';
-import { assertApproval, createApproval } from '../domain/approvals.ts';
+import { assertApproval, createApproval, type ApprovalRow } from '../domain/approvals.ts';
 import { appendAudit } from '../domain/audit.ts';
 import {
   ChangedRequestError,
@@ -207,9 +207,14 @@ export class ShopDesk {
     let customerId;
     try {
       customerId = transaction(this.#db, () => {
-        const approvedBy = can(person.role, 'customer.details') ? person.userId : this.#useApproval(person, body.approvalId, entry);
+        const approval = can(person.role, 'customer.details') ? null : this.#approval(person, body.approvalId, entry);
         this.#checkCustomer(entry);
-        return queueCustomerEntry(this.#db, sealer, { entry, deviceId: person.deviceId, enteredBy: person.userId, approvedBy });
+        const id = queueCustomerEntry(this.#db, sealer, {
+          entry, deviceId: person.deviceId, enteredBy: person.userId, approvedBy: approval?.approved_by ?? person.userId,
+        });
+        // Used now, and never again.
+        if (approval) run(this.#db, "UPDATE approvals SET entity_type = 'customer', entity_id = ? WHERE approval_id = ?", id, approval.approval_id);
+        return id;
       });
     } catch (error) {
       if (!(error instanceof PermissionError)) throw error;
@@ -219,22 +224,15 @@ export class ShopDesk {
     return { status: 201, body: { customerId } };
   }
 
-  /** One approval is for the customer the manager was asked about, by the same cashier on the same till, soon after. Returns who approved. */
-  #useApproval(person: Person, approvalId: unknown, entry: CustomerEntry): string {
+  /** One approval is for the customer the manager was asked about, by the same cashier on the same till, soon after. */
+  #approval(person: Person, approvalId: unknown, entry: CustomerEntry): ApprovalRow {
     const approval = assertApproval(this.#db, typeof approvalId === 'string' ? approvalId : null, 'customer.details', person.deviceId);
     const age = Date.now() - Date.parse(approval.created_at);
     const meant = approval.entity_type === APPROVED_FOR && approval.entity_id === (entry.customerId ?? NEW_CUSTOMER);
     if (approval.requested_by !== person.userId || !meant || age > APPROVAL_COUNTS_FOR_MS) {
       throw new PermissionError('this approval was for something else');
     }
-    // Used now, and never again.
-    run(
-      this.#db,
-      "UPDATE approvals SET entity_type = 'customer', entity_id = ? WHERE approval_id = ?",
-      entry.customerId ?? entry.requestId,
-      approval.approval_id,
-    );
-    return approval.approved_by;
+    return approval;
   }
 
   /** What the office would refuse later is said now, while the customer is still there. */
@@ -246,8 +244,6 @@ export class ShopDesk {
       }
       return;
     }
-    // The page makes this ID anew for every form. Somebody in the list would get the details of somebody else.
-    if (customers.some((each) => each.customerId === entry.requestId)) throw new ChangedRequestError('Open this form again.');
     const key = staffKey(entry.staffNumber);
     const same = key && customers.find((each) => staffKey(each.staffNumber) === key);
     if (same) throw new ChangedRequestError(`Staff number ${same.staffNumber} is ${same.fullName}. Open that customer in the list instead.`);

@@ -232,6 +232,7 @@ describe('customers at a till', () => {
   it('somebody new gets an ID of their own, whatever ID a call names', async () => {
     for (const requestId of [ESI, ESI.toUpperCase()]) {
       await cashier.call('POST', '/api/shop/customers', { ...typed({ staffNumber: null }), requestId, approvalId: await approved() });
+      await sync.syncNow();
     }
     await sync.syncNow();
     const sent = ['customer.added', 'customer.private_saved', 'hp.witness_saved'].flatMap((type) => supabase.savedOf(type));

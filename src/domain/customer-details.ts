@@ -1,7 +1,7 @@
 import { all, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { DomainError } from './errors.ts';
-import { isUuid } from './ids.ts';
+import { isUuid, newUuid } from './ids.ts';
 import { enqueue, findEvent, type EventType, type OutboxRow } from './outbox.ts';
 import type { Sealer } from './sealed-payload.ts';
 
@@ -161,7 +161,8 @@ export function queueCustomerEntry(db: Db, sealer: Sealer, { entry, deviceId, en
     const saved = savedBefore(db, sealer, entry);
     if (saved) return saved;
 
-    const customerId = entry.customerId ?? entry.requestId;
+    // Never the ID of the request: a call could name somebody in the list there.
+    const customerId = entry.customerId ?? newUuid();
     const { fullName, staffNumber, company, phone, ghanaCard, districtStation } = entry;
     const queue = (eventType: EventType, values: Record<string, unknown>) =>
       enqueue(db, {
@@ -178,7 +179,7 @@ export function queueCustomerEntry(db: Db, sealer: Sealer, { entry, deviceId, en
       leaveToNewer(db, sealer, customerId, { ghanaCard, districtStation });
       queue('customer.private_saved', { customerId, ghanaCard, districtStation });
     }
-    if (entry.witness) queue('hp.witness_saved', { witnessId: entry.requestId, customerId, contractId: null, ...entry.witness });
+    if (entry.witness) queue('hp.witness_saved', { witnessId: newUuid(), customerId, contractId: null, ...entry.witness });
 
     appendAudit(db, {
       deviceId,

@@ -22,8 +22,8 @@ export async function syncPage(app) {
     const sure = await question({
       title: `Take out "${row.what}"?`,
       lines: [
-        'It is deleted from this till and not sent any more. If it is still needed, type it in again.',
-        "If the office's answer got lost before, the office may have it already.",
+        'It is deleted from this till and not sent any more, and neither is an older entry that it replaced.',
+        "If it is still needed, type it in again. If the office's answer got lost before, the office may have it already.",
       ],
       button: 'Take out',
     });
