@@ -10,31 +10,32 @@
 :root[data-ui='new'] {
   color-scheme: light;
 
-  /* Surfaces and text: white, near-black and the shop's greys */
+  /* Surfaces and text: the brand pack's background and text, with neutral greys */
   --ui-bg: #f6f7f9;
-  --ui-surface: #ffffff;
+  --ui-surface: var(--brand-surface, #ffffff);
   --ui-surface-sunken: #f6f7f9;
-  --ui-text: #141414;
+  --ui-text: var(--ink);
   --ui-text-muted: #4a4f57;
   --ui-border: #d5d7db;
   /* Input and control edges need 3:1 against white; #d5d7db is for dividers only. */
   --ui-border-strong: #6b7079;
   --ui-hairline: #e6e8eb;
 
-  /* Actions: brand red, dark red when pressed; the focus ring is dark red too */
-  --ui-primary: #e01c23;
-  --ui-primary-hover: #630f0b;
-  --ui-on-primary: #ffffff;
-  --ui-focus: #630f0b;
+  /* Actions: the brand pack's colour, its dark shade when pressed and for the
+     focus ring (brand tokens from /brand/tokens.css, made from the active pack) */
+  --ui-primary: var(--brand);
+  --ui-primary-hover: var(--brand-strong);
+  --ui-on-primary: var(--brand-on);
+  --ui-focus: var(--brand-strong);
 
-  /* Status. Paid up / confirmed is the one non-brand colour (green). Errors,
-     overdue and not received are dark red on light red with an icon and words.
-     Pending and on track are grey on light grey. */
+  /* Status: fixed for every brand, so they never clash with a brand colour.
+     Paid up / confirmed is green; errors, overdue and not received are dark red
+     on light red with an icon and words; pending and on track are grey. */
   --ui-success: #166534;
   --ui-success-bg: #dcfce7;
-  --ui-danger: #630f0b;
-  --ui-danger-bg: #fde8e9;
-  --ui-danger-border: #630f0b;
+  --ui-danger: #7f1d1d;
+  --ui-danger-bg: #fee2e2;
+  --ui-danger-border: #7f1d1d;
   --ui-pending: #4a4f57;
   --ui-pending-bg: #ecedef;
   --ui-pending-border: #6b7079;
@@ -1196,7 +1197,7 @@
   }
 }
 
-/* ===================================================== STAN PRESTIGE PLUS */
+/* ============================================== BRAND PACK (white-label) */
 /*
  * Red and white (brand/tokens.css). Red for the main actions, the open menu
  * tab, badges and the line under the banner; dark red for pressed states and
@@ -1595,7 +1596,9 @@
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background: var(--brand-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%23630f0b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='20' r='1.5'/%3E%3Ccircle cx='18' cy='20' r='1.5'/%3E%3Cpath d='M2 3h3l2.7 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.1L21 7H6'/%3E%3C/svg%3E") center / 28px no-repeat;
+  /* A neutral grey icon on the brand's light shade (an icon in a data URL cannot
+     take a CSS variable, and no brand colour may be written here). */
+  background: var(--brand-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%234a4f57' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='20' r='1.5'/%3E%3Ccircle cx='18' cy='20' r='1.5'/%3E%3Cpath d='M2 3h3l2.7 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.1L21 7H6'/%3E%3C/svg%3E") center / 28px no-repeat;
 }
 
 [data-ui='new'] #cart-empty::after {
