@@ -61,6 +61,8 @@ describe('mobileMoneyState', () => {
   it('never shows money that went out, or was reversed, as money that came in', () => {
     expect(mobileMoneyState(payment)).toBe('CONFIRMED');
     expect(mobileMoneyState({ ...payment, paid_back: true })).toBe('PAID BACK to the customer');
+    expect(mobileMoneyState({ ...payment, paid_back: true, status: 'pending' })).toBe('REFUND PENDING');
+    expect(mobileMoneyState({ ...payment, paid_back: true, status: 'failed' })).toBe('REFUND FAILED');
     expect(mobileMoneyState({ ...payment, reversed: 'Typed twice' })).toBe('REVERSED, not counted');
   });
 });
