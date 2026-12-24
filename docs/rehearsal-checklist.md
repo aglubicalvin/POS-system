@@ -5,6 +5,10 @@ customers. It runs against the **staging** project, never against production. Wo
 the lists in order and tick what you saw yourself. If something doesn't go as written, note
 the time, the till and what the screen said, and go on.
 
+**No real sale goes into these tills on the 28th**, because the rehearsal's data is taken off
+them afterwards. Either the shop is closed that day, or it sells to real customers the way it
+does now, on paper.
+
 How to install is in [`install-windows.md`](install-windows.md), how Supabase is set up in
 `SETUP.md` §6 and §7. This page says what to try and what must come out.
 
@@ -22,10 +26,22 @@ How to install is in [`install-windows.md`](install-windows.md), how Supabase is
 - [ ] Staging has every migration, and the check in `SETUP.md` §6 returns **no rows**.
 - [ ] In Supabase, under Authentication, **new sign-ups are off**. There is one admin account
       and one manager account, each with its row in `profiles`.
+- [ ] It is decided how real customers are served on the 28th, and who writes down what is
+      really sold. Those pieces come off the opening stock on the 29th.
 - [ ] The products file and the opening stock file are filled in
-      ([`import/README.md`](import/README.md)), and somebody else has checked ten prices.
-- [ ] A payroll report with made-up names is ready as CSV, with these columns: staff number,
-      name, amount.
+      ([`import/README.md`](import/README.md)), and somebody else has checked ten prices. Two
+      products are for the hire purchase part: a TV at GHS 3,000.00 **without VAT**, at least four
+      pieces, and a second product at GHS 3,000.00 with 20% VAT.
+- [ ] The made-up payroll report for December is ready as a CSV file with exactly these lines:
+
+```csv
+staff number,name,amount
+REH-3,Kofi Rehearsal,325.00
+REH-4,Esi Rehearsal,200.00
+REH-5,Yaw Rehearsal,400.00
+REH-9,Nobody Rehearsal,150.00
+```
+
 - [ ] The server PC has Node.js 24, a second disk or a USB drive for the backups, and never
       sleeps. Every PC's network is set to **Private**.
 - [ ] Every receipt printer has paper and a fixed address ([`printing.md`](printing.md)).
@@ -47,6 +63,9 @@ How to install is in [`install-windows.md`](install-windows.md), how Supabase is
 
 ## 3. The shop's day (09:00 to 13:00)
 
+Nothing leaves the shop. Put what is "sold" on a table at the back, the contracts' TVs too, so
+that the shelf can be counted at closing. It goes back afterwards.
+
 ### Selling, on every till
 
 - [ ] A cash sale with change. The receipt prints, with the shop's name, the VAT and the change.
@@ -58,11 +77,16 @@ How to install is in [`install-windows.md`](install-windows.md), how Supabase is
 
 ### Hire purchase (admin, in the office pages on the server PC)
 
-Use a TV at GHS 3,000.00 **without VAT**, and compare every figure with this table:
+Enter five customers under Customers, with the staff numbers REH-1 to REH-5 and made-up names.
+Every contract starts on **28 November 2026**, so its first instalment is due on 28 December. A
+contract can't start more than 31 days ago.
+
+REH-1 gets contract A and REH-2 contract B. Compare every figure with this table. REH-3, REH-4
+and REH-5 each get the same as contract A, for the payroll part.
 
 | | Contract A | Contract B |
 | --- | --- | --- |
-| Tax on the item | none | 20%, a second product at GHS 3,000.00 |
+| Item | the TV without VAT | the second product, with 20% VAT |
 | Months, rate | 12, 2.5% | 12, 2.5% |
 | Deposit | none | 500.00, cash |
 | Price | 3,000.00 | 3,000.00 |
@@ -73,26 +97,38 @@ Use a TV at GHS 3,000.00 **without VAT**, and compare every figure with this tab
 | Instalments | 12 × 325.00 | 11 × 333.33, then 333.37 |
 
 - [ ] Both contracts show exactly these figures, before and after saving.
-- [ ] Record GHS 100.00 in cash on contract A. The first instalment is part paid, and 225.00 is still due.
-- [ ] Record a MoMo payment **without** a transaction number: refused. With one: accepted. The same number again: refused.
-- [ ] Reverse the cash payment, with a reason. The first instalment is open again, and the payment stays in the list, marked as reversed.
-- [ ] Set the interest rate to 3 percent. Contracts A and B don't change. Set it back.
-- [ ] Waive one instalment with a reason. The balance goes down, but "received" doesn't.
-- [ ] A contract that started three months ago with nothing paid shows as defaulted; one that started two months ago shows a warning.
+- [ ] Record GHS 100.00 in cash on contract A. Instalment 1 is part paid: 225.00 is still owed.
+- [ ] Record GHS 225.00 as mobile money **without** a transaction number: refused. With one: instalment 1 is paid. The same number again: refused.
+- [ ] Reverse the cash payment, with a reason. Instalment 1 owes 100.00 again, because the mobile money still counts. The cash payment stays in the list, marked as reversed.
+- [ ] Set the interest rate to 3 percent. No contract changes. Set it back to 2.5.
+- [ ] Waive instalment 12 of contract A, with a reason. The balance goes from 3,675.00 to 3,350.00. What was received stays 225.00.
+- [ ] Late payment, with the help of the SQL below. Run once, contract B shows "Warning: a month late". Run a second time, it shows "Defaulted: two months late". The till's Hire purchase tab says the same after its next sync.
 - [ ] The manager signs in to the office pages: contracts can be read, but there is no button to make one or to record money.
+
+No contract can be old enough to be late yet, so staging gets some help. In **staging's** SQL
+Editor, this makes contract B one month older each time it runs:
+
+```sql
+-- STAGING ONLY
+update public.hire_purchase_payments p
+   set due_date = (p.due_date - interval '1 month')::date
+  from public.hire_purchase_contracts c join public.customers k using (customer_id)
+ where p.contract_id = c.contract_id and k.staff_number = 'REH-2';
+```
 
 ### Payroll deductions (admin, in the office pages)
 
-Import the made-up report for this month: one line that matches exactly, one that is too
-small, one that is too big, and one with a staff number nobody has.
+Import the report from part 1 for **December 2026**, once the five contracts are made. The bank
+transfer that came with it has the number BANK-1 and is GHS 1,075.00 in all.
 
-- [ ] The preview says which lines match. Only the one that matches exactly is ready to be recorded; the others need a decision.
+- [ ] The preview says that REH-3 matches. REH-4 and REH-5 need a decision, because 325.00 is due, and so does REH-9, because no customer has this number.
 - [ ] Import the **same file again**: nothing changes.
-- [ ] Record the money of the matching line, with the bank's transaction number and the whole transfer. That month is paid.
-- [ ] Count the line that is too small, with a reason, and record it. That month is **part paid**, and the rest is still due.
-- [ ] Set aside the line nobody has, with a reason.
-- [ ] Take back the line that was recorded first. The month is open again, the line needs a decision again, and that part of the transfer can be used again.
-- [ ] Nothing that is not marked as paid counts as received anywhere.
+- [ ] Record the line of REH-3, with BANK-1 and the whole transfer of 1,075.00. December is **paid**.
+- [ ] Count the line of REH-4, with a reason, and record it with the same transfer. December is **part paid**: 125.00 is still due.
+- [ ] Count the line of REH-5, with a reason, and record it with the same transfer. December is paid, and the extra 75.00 is on January's instalment.
+- [ ] Set aside the line of REH-9, with a reason. Its 150.00 count nowhere.
+- [ ] Take back the line of REH-3, with a reason. December is open again, the line needs a decision again, and its 325.00 of the transfer can be used again.
+- [ ] Nothing that is not recorded counts as received anywhere.
 
 ### Customers and their private details
 
@@ -102,8 +138,8 @@ small, one that is too big, and one with a staff number nobody has.
 
 ### The till's own tabs (manager)
 
-- [ ] Hire purchase shows both contracts with the columns of the paper form, the balance, the next due date and the warnings.
-- [ ] Payroll deductions shows this month. Neither tab has a button that changes anything.
+- [ ] Hire purchase shows the five contracts with the columns of the paper form, the balance, the next due date and the warnings.
+- [ ] Payroll deductions shows December. Neither tab has a button that changes anything.
 
 ## 4. Breaking it on purpose (14:00 to 15:30)
 
@@ -123,10 +159,11 @@ small, one that is too big, and one with a staff number nobody has.
 ## 5. Closing time: the figures must agree (16:00)
 
 - [ ] Every till is cashed up. Counted cash and expected cash agree, or the difference is explained.
-- [ ] The till's sales report for the day, the Z-reports together, and the dashboard in the phone app show the **same total**.
+- [ ] The till's sales report for the day and the Z-reports together show the **same sales and the same refunds**.
+- [ ] The dashboard in the phone app shows the same refunds. Its revenue is higher by the **hire purchase contracts made that day, at price and tax**, because the office makes those and no till does. For the five contracts that is GHS 15,600.00 (four times 3,000.00, and 3,600.00). Nothing else may differ.
 - [ ] Sync shows nothing that waits, and nothing that was refused.
-- [ ] Hire purchase cash lies in its own envelope. **It is not part of the till's cash-up:** the office records it, the drawer doesn't know it. Its total equals the cash payments of the day in the office pages.
-- [ ] The stock of three products is counted by hand and agrees with the till.
+- [ ] Hire purchase cash lies in its own envelope. **It is not part of the till's cash-up:** the office records it, the drawer doesn't know it. The office pages have no total of a day's cash, so write each payment on the envelope as it comes in: customer and amount. In the rehearsal it holds GHS 500.00, the deposit of contract B. The 100.00 that was reversed comes out again.
+- [ ] The shelf's stock of three products is counted by hand and agrees with the till.
 
 ## 6. The decision (17:00)
 
@@ -143,6 +180,12 @@ and payroll work in the office pages. The records wait on the server PC until it
 
 ## 7. From rehearsal to rollout (29 December, before opening)
 
+Keep to this order: the office pages always show the project that the server PC belongs to.
+
+### First, while the server PC still belongs to staging
+
+- [ ] In the office pages under Settings, **disconnect the rehearsal's shop**. Later the same page shows production, and there the button would stop the real shop.
+
 ### Production, once
 
 - [ ] A paid Supabase plan, with daily backups. The free one has none, and pauses after a quiet week.
@@ -153,7 +196,7 @@ and payroll work in the office pages. The records wait on the server PC until it
 - [ ] The accountant has confirmed that the interest carries no VAT.
 - [ ] Every migration is applied, the check in `SETUP.md` §6 returns no rows, and new sign-ups are off.
 - [ ] Only the new kind of API keys (`sb_publishable_…`) is in use.
-- [ ] The admin's and the manager's accounts work, and the real interest rate is set.
+- [ ] The admin's and the manager's accounts are made, each with its row in `profiles`.
 
 ### An empty till
 
@@ -168,12 +211,23 @@ Move-Item C:\ProgramData\BusinessStore\data, C:\ProgramData\BusinessStore\till.c
 
 Move the rehearsal's files out of the backup folder too, so that nobody restores one by
 mistake. Then run the installer again: it finds no settings and asks the set-up questions
-once more.
+once more. The new settings know no printers and no brand pack, so bring those over:
 
-- [ ] The till is empty: no sales, no staff but the first admin.
-- [ ] The brand pack is named in the new settings too (`install-windows.md`, step 3), and the shop's logo is on the screen.
-- [ ] The other tills are paired again. The old pairing belonged to the rehearsal.
-- [ ] The shop is connected to **production**, with a shop key of its own. The rehearsal's key is disconnected in staging.
+```powershell
+$dir = 'C:\ProgramData\BusinessStore'
+$old = Get-Content "$dir\rehearsal\till.config.json" -Raw | ConvertFrom-Json
+$new = Get-Content "$dir\till.config.json" -Raw | ConvertFrom-Json
+foreach ($name in 'printers', 'brand') { if ($old.$name) { $new | Add-Member $name $old.$name -Force } }
+[IO.File]::WriteAllText("$dir\till.config.json", ($new | ConvertTo-Json -Depth 9))
+Restart-Service BusinessStoreTill
+```
+
+- [ ] The till is empty: no sales, no staff but the first admin. The shop's logo is on the screen.
+- [ ] The other tills are paired again, **under the same names as before**: the printers are kept by name. The old pairing belonged to the rehearsal.
+- [ ] Every till prints a receipt.
+- [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own.
+- [ ] The real interest rate is set in the office pages, which now show production. Without it no contract can be made.
+- [ ] The opening stock is right as of this morning: what was really sold since the count, also on paper on the 28th, is taken off.
 - [ ] The real products, opening stock, staff and PINs are in. No PIN from the rehearsal is used again.
 - [ ] One sale of a cheap item, its receipt, and a refund of it. Both reach the office.
 
@@ -185,6 +239,14 @@ once more.
 - [ ] The paper forms are still filled in and signed. The paper is the proof if anything is unclear.
 
 **To go back:** the tills need nothing from the internet. If the office pages or the sync cause
-trouble, take `sync` out of `till.config.json` and restart the service; the shop sells on, and
-hire purchase goes on paper for the day. If the till itself fails, sell on paper and restore
-the last backup (`install-windows.md`).
+trouble, the shop sells on without them, and hire purchase goes on paper for the day:
+
+1. Copy `till.config.json` to `till.config.with-sync.json`, in the same folder. It holds the
+   **only copy of the shop key**.
+2. Take `sync` out of `till.config.json` and restart the service.
+3. When it is mended, put the same `sync` part back and restart the service again. Then
+   everything that waited is sent. **Don't make a new shop key for this:** a Ghana card or a
+   witness that was typed in at a till and not sent yet can be read only with the old one, and
+   would have to be typed in again.
+
+If the till itself fails, sell on paper and restore the last backup (`install-windows.md`).

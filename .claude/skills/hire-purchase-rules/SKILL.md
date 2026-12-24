@@ -32,7 +32,9 @@ The owner decided these on 22 and 23 December 2026. They are built in the migrat
 ## Money that comes in
 
 - **Only money that was received counts.** A payment pays the oldest instalment first, also in part.
-- MoMo, card and bank transfers need a transaction number, once per method.
+  Payroll money pays its own month first, then older months, then the next ones.
+- MoMo, card and bank transfers need a transaction number, once per method. Only an employer's
+  transfer can be on several payments, together never for more than it brought in.
 - **Waiving** lowers what is owed. It is never counted as received. Admin only, with a reason.
 - **Reversing** (`admin_reverse_hp_payment`): the payment stays as it was written and counts nowhere
   any more. What it had paid is owed again, and its number can be used again. Once per payment,
