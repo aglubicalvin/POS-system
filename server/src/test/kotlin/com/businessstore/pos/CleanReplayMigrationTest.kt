@@ -731,7 +731,9 @@ class CleanReplayMigrationTest {
         )
         fun numbers() = strings(db, "SELECT customer_id || ' ' || staff_number FROM public.customers ORDER BY staff_number")
         save("customer_id", Triple(ama, "Ama", "9001"), Triple(kofi, "Kofi", "9002"))
-        write(db, admin, "INSERT INTO public.payroll_deductions (customer_id, amount, deduction_month) VALUES ('$ama', 50000, '2026-12')")
+        db.read { conn -> // as the owner: nobody adds a deduction by hand since 0012
+            conn.createStatement().use { it.execute("INSERT INTO public.payroll_deductions (customer_id, amount, deduction_month) VALUES ('$ama', 50000, '2026-12')") }
+        }
 
         // Both numbers stay on their rows, so nothing would be logged. But Ama's debt would be Kofi's.
         val refused = assertFailsWith<SQLException> {
