@@ -1,6 +1,6 @@
 -- 0013_private_details.rollback.sql
--- Reverts migration 0013_private_details.sql: the two private tables, their functions
--- and the log line for each change to a customer go.
+-- Reverts migration 0013_private_details.sql: the two private tables and their functions go,
+-- and of the changes to a customer only a changed staff number is logged, as in 0010.
 --
 -- It refuses, and changes nothing, once a private detail or a witness has been saved:
 -- there is nowhere else to keep them. The activity log keeps its rows.
@@ -20,7 +20,20 @@ begin
   end if;
 
 drop trigger customers_log_change on public.customers;
-drop function public.customers_log_change();
+create or replace function public.customers_log_change() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.office_audit('customer.changed', 'customer', new.customer_id::text, jsonb_build_object(
+    'fields', jsonb_build_array('staff_number'),
+    'staff_number', jsonb_build_object('from', old.staff_number, 'to', new.staff_number)));
+  return null;
+end;
+$$;
+create trigger customers_log_change
+  after update on public.customers
+  for each row when (old.staff_number is distinct from new.staff_number)
+  execute function public.customers_log_change();
+
 drop function public.office_hp_list();
 drop function public.office_private_details_masked(uuid);
 drop function public.office_remove_witness(uuid);

@@ -102,8 +102,8 @@ without a sign-in are **refused** (`0010`).
 | `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
 | the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers` | POST, PATCH | admin (the phone app's form) |
-| `faults` | POST, PATCH | supervisor; a fault sent for approval adds its `approval_queues` row |
+| `customers` | POST, PATCH | admin (the phone app's form); a changed `staff_number` goes in `audit_log` |
+| `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
 `customer_private_details` and `hire_purchase_witnesses` can't be read or written directly
 by anyone, the service key included: only through the `office_` functions below.
@@ -171,7 +171,9 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 
 Functions that make a contract, import a report, or record, reverse or correct money take a request ID made
 by the page (`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
-first answer; the same ID with other figures is refused.
+first answer; the same ID with other figures is refused. One exception: an import that had nothing
+new isn't remembered. Sent again after a newer report of that month, its lines go to the review list
+as changes. No money moves.
 
 ```json
 // POST /rest/v1/rpc/admin_quote_hire_purchase   (rate 2.5% a month, a GHS 3,000.00 TV)

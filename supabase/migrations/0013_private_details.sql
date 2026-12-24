@@ -356,7 +356,8 @@ $$;
 -- ------------------------------------------------------------------
 -- 4. Every change to a customer goes in the log
 -- ------------------------------------------------------------------
-create function public.customers_log_change() returns trigger
+-- Replaces 0010's function and trigger, which logged only the staff number.
+create or replace function public.customers_log_change() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
   v_changed text[];
@@ -385,6 +386,7 @@ begin
   return null;
 end;
 $$;
+drop trigger customers_log_change on public.customers;
 create trigger customers_log_change after insert or update on public.customers
   for each row execute function public.customers_log_change();
 
@@ -404,8 +406,7 @@ revoke execute on function
   public.office_save_witness(uuid, uuid, uuid, text, text, text, text, date),
   public.office_remove_witness(uuid),
   public.office_private_details_masked(uuid),
-  public.office_hp_list(),
-  public.customers_log_change()
+  public.office_hp_list()
 from public, anon, authenticated, service_role;
 
 grant execute on function
