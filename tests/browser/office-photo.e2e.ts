@@ -8,7 +8,7 @@ const ADDED = { photo_id: 'photo-1', photo_added_by: 'Mansa Manager', photo_adde
 const NONE = { photo_id: null, photo_added_by: null, photo_added_at: null };
 
 /** Kofi's contract with one witness, opened by a manager at the private details. */
-async function showWitness(page: Page, till: Parameters<typeof open>[1], office: FakeOffice, more: Record<string, unknown> = {}) {
+async function showWitness(page: Page, till: Parameters<typeof open>[1], office: FakeOffice, more: Record<string, unknown> = {}, role: 'manager' | 'admin' = 'manager') {
   shop(office);
   const witness: Record<string, unknown> = {
     witness_id: 'w-1', contract_id: KOFI, full_name: 'Abena Witness', phone: null, ghana_card: null, address: null,
@@ -18,7 +18,7 @@ async function showWitness(page: Page, till: Parameters<typeof open>[1], office:
   office.functions.office_read_private_details = () => ({ ghana_card: null, district_station: null, witnesses: [witness] });
   office.functions.office_save_form_photo = () => void Object.assign(witness, ADDED);
   office.functions.office_remove_form_photo = () => void Object.assign(witness, NONE);
-  await open(page, till, office, 'manager', `#contract/${KOFI}`);
+  await open(page, till, office, role, `#contract/${KOFI}`);
   await page.getByRole('button', { name: 'Show private details' }).click();
   await expect(page.getByRole('heading', { name: 'Photo of the signed form' })).toBeVisible();
 }
@@ -111,19 +111,56 @@ test('a photo that comes late does not open once its page is gone', async ({ pag
   await expect(page.getByRole('img', { name: 'The signed form' })).toHaveCount(0);
 });
 
+const choosePhoto = async (page: Page) => page.locator('input[type=file]')
+  .setInputFiles({ name: 'form.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(await drawn(page, 90, 120), 'base64') });
+
 test('what somebody typed above the photo stays there', async ({ page, till, office }) => {
   await showWitness(page, till, office);
   await page.getByLabel('Telephone').fill('0201234567');
-  await page.locator('input[type=file]').setInputFiles({ name: 'form.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(await drawn(page, 90, 120), 'base64') });
+  await choosePhoto(page);
   await page.getByRole('button', { name: 'Add the photo' }).click();
   await expect(page.getByRole('button', { name: 'Open the photo' })).toBeVisible();
   await expect(page.getByLabel('Telephone')).toHaveValue('0201234567');
+
+  // Also when the photo is removed, but the page can't read what there is now.
+  office.loseAnswerOf.push('office_read_private_details');
+  await page.getByRole('button', { name: 'Remove the photo' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'This is done, but it can\'t be shown now.' })).toBeVisible();
+  await expect(page.getByLabel('Telephone')).toHaveValue('0201234567');
 });
 
-test('the question before removing a witness names the photo', async ({ page, till, office }) => {
-  await showWitness(page, till, office, ADDED);
+test('a photo on its way holds nothing up, and puts no payment in doubt', async ({ page, till, office }) => {
+  await showWitness(page, till, office, {}, 'admin');
+  await choosePhoto(page);
+  office.holdAnswerOf = 'office_save_form_photo';
+  await page.getByRole('button', { name: 'Add the photo' }).click();
+  await expect.poll(() => office.callsOf('office_save_form_photo').length).toBe(1);
+  await page.getByLabel('Amount in GHS').fill('325');
+  await page.getByRole('button', { name: 'Record the payment' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Record the payment' }).click();
+  await expect(page.locator('#office-message')).toHaveText('GHS 325.00 from Kofi Boateng is recorded.');
+  await expect(page.getByRole('button', { name: 'Show private details' })).toBeVisible();
+  office.letGo();
+});
+
+test('the question before removing a witness names the photo that there is now', async ({ page, till, office }) => {
+  const names = 'The photo of the signed form is removed too, for good.';
+  const dialog = page.getByRole('dialog');
+  await showWitness(page, till, office);
+  await choosePhoto(page);
+  await page.getByRole('button', { name: 'Add the photo' }).click();
+  await page.getByRole('button', { name: 'Remove the photo' }).waitFor();
   await page.getByRole('button', { name: 'Remove this witness' }).click();
-  await expect(page.getByRole('dialog')).toContainText('The photo of the signed form is removed too, for good.');
+  await expect(dialog).toContainText(names);
+  await dialog.getByRole('button', { name: 'Go back' }).click();
+
+  await page.getByRole('button', { name: 'Remove the photo' }).click();
+  await dialog.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('button', { name: 'Add the photo' }).waitFor();
+  await page.getByRole('button', { name: 'Remove this witness' }).click();
+  await expect(dialog).toContainText('Remove Abena Witness as a witness?');
+  await expect(dialog).not.toContainText(names);
 });
 
 test('something that is no photo is not sent', async ({ page, till, office }) => {
