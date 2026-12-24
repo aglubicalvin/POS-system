@@ -127,6 +127,33 @@ describe('contrastRatio and safeColours', () => {
     expect(warnings.join(' ')).toMatch(/primary-dark/);
   });
 
+  it('lightens a light shade that is really a dark one, and keeps the dark shade', () => {
+    const { colours, warnings } = safeColours({
+      primary: '#b45309', 'primary-dark': '#78350f', 'primary-light': '#000000', background: '#ffffff', text: '#1c1917',
+    });
+    expect(contrastRatio(colours['primary-dark'], colours['primary-light'])).toBeGreaterThanOrEqual(4.5);
+    expect(colours['primary-dark']).toBe('#78350f');
+    expect(warnings).toEqual([expect.stringMatching(/^primary-light #000000 is too low in contrast; using #/)]);
+  });
+
+  it('returns only colours that pass, whatever the pack says', () => {
+    // Black, white, greys and strong colours: each as text on each.
+    const some = ['#000000', '#ffffff', '#404040', '#747474', '#767676', '#c0c0c0', '#ff0000', '#00ff00', '#0000ff', '#78350f', '#fde68a'];
+    const failing: string[] = [];
+    for (const front of some) {
+      for (const behind of some) {
+        const { colours: c } = safeColours({ primary: front, 'primary-dark': front, 'primary-light': behind, background: behind, text: front });
+        const pairs: [string, string][] = [
+          ['#ffffff', c.primary], [c.primary, c.background],
+          ['#ffffff', c['primary-dark']], [c['primary-dark'], c['primary-light']],
+          [c.text, c.background], [c.text, '#f6f7f9'],
+        ];
+        for (const [a, b] of pairs) if (contrastRatio(a, b) < 4.5) failing.push(`${front} on ${behind}: ${a} on ${b}`);
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
   it('fixes body text too light for the background', () => {
     const { colours } = safeColours({ ...GOOD.colours, text: '#bbbbbb' });
     expect(contrastRatio(colours.text, colours.background)).toBeGreaterThanOrEqual(4.5);
