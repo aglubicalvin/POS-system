@@ -219,7 +219,6 @@ describe('customers at a till', () => {
     expect(await save(forEsi, typed({ staffNumber: '888' })), 'somebody new').toBe(403);
     const forNew = await approved();
     expect(await save(forNew, card(ESI)), 'somebody in the list').toBe(403);
-    expect(await save(forNew, { ...typed({ staffNumber: '888' }), requestId: ESI }), 'somebody new in the place of somebody in the list').toBe(409);
     expect(await save(forEsi, card(ESI))).toBe(201);
     expect(await save(forEsi, card(ESI)), 'a second time').toBe(403);
     expect((await cashier.call('POST', '/api/shop/customers/approve', { ...kofi(), customerId: 'Esi' })).status).toBe(400);
@@ -228,6 +227,16 @@ describe('customers at a till', () => {
     expect(supabase.savedOf('customer.private_saved').map(({ payload }) => [payload.customerId, payload.ghanaCard])).toEqual([
       [yaw, 'GHA-111222333-4'], [ESI, 'GHA-999999999-9'],
     ]);
+  });
+
+  it('somebody new gets an ID of their own, whatever ID a call names', async () => {
+    for (const requestId of [ESI, ESI.toUpperCase()]) {
+      await cashier.call('POST', '/api/shop/customers', { ...typed({ staffNumber: null }), requestId, approvalId: await approved() });
+    }
+    await sync.syncNow();
+    const sent = ['customer.added', 'customer.private_saved', 'hp.witness_saved'].flatMap((type) => supabase.savedOf(type));
+    expect(sent.map(({ payload }) => [payload.customerId, payload.witnessId].join().toLowerCase()).filter((ids) => ids.includes(ESI)), 'nothing is saved on Esi').toEqual([]);
+    expect(sent).toHaveLength(6);
   });
 
   it('of two entries for one customer the newer one counts, whichever arrives last', async () => {
