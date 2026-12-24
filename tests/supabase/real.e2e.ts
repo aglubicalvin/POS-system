@@ -46,9 +46,11 @@ const sure = (page: Page, button: string) => page.getByRole('dialog').getByRole(
 const strings = (rows: Array<Record<string, unknown>>) => rows.map((row) => Object.values(row).map(String));
 
 test('one paste sets up an empty project: all of it or nothing, and once', async () => {
-  // As the SQL Editor sends it: everything in one go. An error in the last line undoes it all,
-  // or the second try would be refused.
-  await expect(owner(`${newProjectSql('.')}\nselect 1 / 0;`)).rejects.toThrow('division by zero');
+  // As the SQL Editor sends it: everything in one go. With something in the way of a file in the
+  // middle, nothing may be left, or the second try would fail too.
+  await owner('create function public.shop_today() returns date language sql as $$ select current_date $$');
+  await expect(owner(newProjectSql('.'))).rejects.toThrow('0011 hire_purchase_rules');
+  await owner('drop function public.shop_today()');
   await owner(newProjectSql('.'));
   // The history holds every file as it is in the repository.
   const migrations = readdirSync('supabase/migrations').filter((file) => !file.endsWith('.rollback.sql')).sort();
@@ -249,7 +251,7 @@ test('the public key and a cashier see nothing, a manager only what the office s
   };
   expect(await seen(null)).toEqual([]);
   expect(await seen(cashier!)).toEqual(['profiles']);
-  // Not among them, though each has rows by now: the activity log, sales, payments, products, stock, faults and private details.
+  // All that have rows by now. The activity log, sales, payments, products, stock, faults and private details have some too.
   expect(await seen(manager!)).toEqual([
     'customer_purchase_summary', 'customers', 'hire_purchase_allocations', 'hire_purchase_contracts', 'hire_purchase_overview',
     'hire_purchase_payments', 'hire_purchase_receipts', 'hire_purchase_reversals', 'hp_settings', 'payroll_deductions', 'payroll_month_overview',
