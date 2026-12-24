@@ -144,23 +144,15 @@ test('a photo on its way holds nothing up, and puts no payment in doubt', async 
   office.letGo();
 });
 
-test('the question before removing a witness names the photo that there is now', async ({ page, till, office }) => {
-  const names = 'The photo of the signed form is removed too, for good.';
-  const dialog = page.getByRole('dialog');
+test('the question before removing a witness speaks of the photo, also when the page doesn\'t know that there is one', async ({ page, till, office }) => {
   await showWitness(page, till, office);
   await choosePhoto(page);
+  // The photo is saved, but the page can't read what there is now.
+  office.loseAnswerOf.push('office_read_private_details');
   await page.getByRole('button', { name: 'Add the photo' }).click();
-  await page.getByRole('button', { name: 'Remove the photo' }).waitFor();
+  await expect(page.getByRole('alert').filter({ hasText: 'This is done, but it can\'t be shown now.' })).toBeVisible();
   await page.getByRole('button', { name: 'Remove this witness' }).click();
-  await expect(dialog).toContainText(names);
-  await dialog.getByRole('button', { name: 'Go back' }).click();
-
-  await page.getByRole('button', { name: 'Remove the photo' }).click();
-  await dialog.getByRole('button', { name: 'Remove' }).click();
-  await page.getByRole('button', { name: 'Add the photo' }).waitFor();
-  await page.getByRole('button', { name: 'Remove this witness' }).click();
-  await expect(dialog).toContainText('Remove Abena Witness as a witness?');
-  await expect(dialog).not.toContainText(names);
+  await expect(page.getByRole('dialog')).toContainText('If there is a photo of the signed form, it is removed too, for good.');
 });
 
 test('something that is no photo is not sent', async ({ page, till, office }) => {
