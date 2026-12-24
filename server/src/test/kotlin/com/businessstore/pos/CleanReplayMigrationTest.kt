@@ -508,7 +508,7 @@ class CleanReplayMigrationTest {
                 moveFault(db, supervisor, faultId, "status = 'denied', denial_reason = 'too late'")
             }
 
-            // A second fault proves the reasonless-denial rule and denial unblocking.
+            // A second fault proves the reasonless-denial rule.
             val secondFault = postFault(db, supervisor, saleId, paymentId, faultId = "replay-fault-2")
             assertEquals(1, moveFault(db, supervisor, secondFault, "status = 'with_approvals'"))
             assertFailsWith<SQLException> {
@@ -528,8 +528,10 @@ class CleanReplayMigrationTest {
             assertFalse(
                 scalarString(db, "SELECT payment_blocked::text FROM public.faults WHERE fault_id = '$secondFault'")!!.toBoolean(),
             )
-            assertEquals(false, paymentBlocked(db, paymentId))
+            assertEquals(true, paymentBlocked(db, paymentId), "the first fault is still a posted defect")
             assertEquals(1, moveFault(db, supervisor, secondFault, "status = 'closed'"))
+            assertEquals(1, moveFault(db, supervisor, faultId, "is_defect = FALSE"))
+            assertEquals(false, paymentBlocked(db, paymentId))
 
             // The queue processor is limited to the caller's own queue.
             val processed = asRole(db, "authenticated", supervisor) { conn ->
@@ -815,6 +817,9 @@ class CleanReplayMigrationTest {
             "GRANT EXECUTE ON FUNCTION public.is_supervisor() TO anon" to "is_supervisor()",
             // PostgreSQL lets everyone run a new function until a migration takes that away.
             "CREATE FUNCTION public.added_later() RETURNS int LANGUAGE sql AS 'select 1'" to "added_later()",
+            // Without these, a direct write can block a payment, or change a staff number without a trace.
+            "DROP TRIGGER faults_payment_block_refresh ON public.faults" to "missing: faults_payment_block_refresh",
+            "ALTER TABLE public.customers DISABLE TRIGGER customers_log_change" to "missing: customers_log_change",
         )) {
             db.read { conn ->
                 conn.autoCommit = false
