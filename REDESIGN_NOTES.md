@@ -202,3 +202,90 @@ Framer Motion (`motion/react`) needs React and a package install, so its pattern
 - **Left out on purpose:**
   - Staggered entrance of cart lines: `app.js` rewrites the whole list on every change, so each line would replay at every quantity tap.
   - Exit animations: these would need JavaScript to hold an element on screen after the till removes it.
+
+## 9. Shop brand (new look only)
+
+- **Chosen design:** option B for the login (split screen, red brand panel on the left), option C for everything else (a red banner with a scalloped awning edge, and a solid red total block). The sale screen follows the shop's reference picture: product tiles with a coloured top rule, a large price at the bottom, and a cart column ending in one large Sell.
+- **Reusable parts**, in `src/ui/static/brand/`:
+  - `tokens.css`: the brand colours, in one place.
+  - `brand.css`: the banner, the logo slot and the login brand panel.
+  - `brand-bar.js`: builds them and reads `brand.json`.
+  - `brand-bar.test.ts`, under `tests/`: tests for the config reader.
+  - Another app can use them by loading the two CSS files, adding `class="brand-theme"`, and calling `mountBrand()`.
+- **Config:** `brand/brand.json` sets `shopName` and `logo`. The logo must be a `.svg` or `.png` inside `brand/`; while it is empty, invalid or missing, a "Your logo" placeholder shows. The logo has a fixed height and keeps its shape.
+- **Loading:** `ui-switch.js` adds the brand files only when the new look is on. With the look off, no brand file is requested (test 32).
+- **Colours:** placeholders `#c8102e` / `#9e0b22` on white until the real codes arrive. Red is used for the brand, the main actions and the total only. Errors use maroon `#6b1d2a` in an outlined box with ⚠, and "Not received" has ✕, so neither depends on colour.
+- **Motion:** product tiles lift 2 px on hover (on devices with a mouse) and press to 97 %. Sell presses to 98 %. The timing approximates a Framer Motion spring (stiffness 400, damping 17) in 160 ms. It is all CSS, because Framer Motion needs React, which the till does not use, and it is turned off under reduced motion.
+- **Not built, because each needs new data or behaviour:**
+  - category chips (products have no category);
+  - Cash/MoMo/Card tiles and F-key shortcuts (payment stays a select per split line);
+  - a sale number and an "Online" badge;
+  - the till name in the banner (no API returns it to the sale screen);
+  - a logo on the printed receipt (printing is unchanged; only the on-screen receipt shows it).
+
+## 10. STAN Prestige Plus: banner and side menu (new look only)
+
+Section 9 described the earlier white-and-red brand: an awning banner and placeholder colours. This section replaces it.
+
+- **Colours** (`brand/tokens.css`):
+  - brand red `#e01c23` for the main actions, the open tab, badges and the line under the banner;
+  - dark red `#630f0b` for pressed states, headings and the focus ring;
+  - light red `#fde8e9` for soft highlights;
+  - white;
+  - `#141414` for text, and the greys `#4a4f57`, `#d5d7db` and `#f6f7f9`;
+  - `#6b7079` for input edges, because they need 3:1 contrast and `#d5d7db` is only 1.44:1;
+  - green `#166534` on `#dcfce7` for paid up and confirmed.
+  No blue remains; test 39 checks the computed colours of the rendered screens. The logo image is shown as supplied.
+- **Banner** (`brand/brand-bar.js`, `brand/brand.css`): white, with a 3 px red line underneath. It holds the menu button, the logo slot, the till's own scan box (moved, same element), the till's shift chip and its Open/Close shift and Last Z-report buttons (moved), and the user's initials.
+- **Side menu** (`brand/side-menu.js`, `brand/side-menu.css`):
+  - Open (option B): 270 px, the open tab solid red with white text.
+  - Folded (option C's strip): 76 px, the top section only, icon over a short label, the open tab light red.
+  - Sections fold with a chevron, and long sections show 3 tabs plus "Show N more".
+  - The fold and section choices are saved per user on the till, in `localStorage["till-menu:<userId>"]`. With nothing saved, screens narrower than 1200 px start folded.
+  - Below 768 px the open menu lies over the page and dims it, so the page is never pushed or scrolled sideways. It always starts folded there, and closes on a tab, a tap outside it or Escape. That tap presses nothing on the page. Opening it there isn't saved, so the choice made on a wide screen stands (tests 50 to 54). The width is set once, in `side-menu.js` (`NARROW`).
+- **The till's own buttons are moved, not copied:** Find sale, Unconfirmed MoMo, Sales report, Manage (as Products), Discount limit and Log out. app.js still decides who sees them, and the server still refuses what a role may not do. Goods received, Staff & PINs, Backups, Data import and the cash-up limit open Manage at their form.
+- **Settings** shows to managers and admins, so managers keep the cash-up and discount limits they have today. The rest of Admin is for admins only.
+- **Pages** for tabs with no backend say "Not available in the till yet — keep using the paper forms" and hold no controls: Customers, Hire purchase, Payroll deductions, Suppliers, Sales history, Activity log, and Tills & devices. The Hire purchase page lays out the Goods Received Form columns.
+- **Dialogs stay dialogs:** each opens from the menu over the page, and the menu is usable again once it is closed.
+- **Motion:** `vendor/motion.js` is the framework-free build of Framer Motion (`motion` 15.0.3, MIT), copied byte-for-byte (unit test). It springs the menu fold (stiffness 400, damping 40) and gives a press to taps (scale 0.97, then a spring back). It is skipped under reduced motion.
+- **Badges:** the unconfirmed MoMo count and the staff count, from real data only. "Due today" and the number of tills have no data, so they show no badge.
+- **Logo files:** put `logo-full.png` (and later `logo-mark.png`) in `src/ui/static/brand/`, then set `"logo": "brand/logo-full.png"` in `brand/brand.json`. File names may not contain spaces. Until then, the "Your logo" placeholder shows.
+- **Not done:** the till's name in the banner (no API gives it to the sale screen), and a logo on the printed receipt (printing is unchanged).
+
+## 11. For the reviewer: changes after the red tests, the vendored file and one extra tab
+
+### Tests changed after the red-tests commit (134a7a9)
+
+- **Test 39, "no blue":**
+  - **Why it changed:**
+    - As first written, it called a colour blue when its hue was 190–260 and its HSL saturation was at least 0.15.
+    - Near white, HSL saturation is inflated, so the shop's own light grey `#F6F7F9` counted as 18% saturated and blue. The first build run reported 207 such elements: table headers, Manage forms and the scan box.
+    - It now measures chroma instead: the largest colour channel minus the smallest, at least 0.08.
+  - **What still fails it:** real blues and the old slate greys (`#475569` has chroma 0.13).
+  - **What now passes:** the greys the shop chose, `#4A4F57` and `#F6F7F9`.
+  - **The sweep was widened later**, in its own commit. It now covers every new-look screen: login, sale, the cash-up page and dialog, Z-report, receipt, find sale (results and detail), MoMo, reports, hire purchase and Manage.
+  - **The wider sweep is proven to work:** a blue planted on the MoMo and Z-report close buttons made it fail, and it passed again once the plant was removed.
+- **Tests 36–37:**
+  - **Why they changed:** they expect the "Show more" lists already open. Only the new-look test hook (`TILL_UI=new`) saved that state, so with the look off the menu showed 3 tabs per section and the tests failed.
+  - **The fix:** each test now saves the state itself, and test 35 clears it to test the default.
+  - **What did not change:** the menu code and the expected tab lists.
+
+### Why `motion` is vendored
+
+- **What it is:** the npm package `motion` 15.0.3 by Motion B.V., the framework-free build of Framer Motion.
+  - Licence: MIT; the text is in `src/ui/static/vendor/motion.LICENSE.txt`.
+  - It was added as an exact devDependency (`"motion": "15.0.3"`) with your approval.
+- **Why it's copied into the till:** the till is plain HTML and JavaScript with no build step, and the till machines must work offline. So `node_modules/motion/dist/motion.js` (the UMD build, which sets `window.Motion`) is copied unchanged to `src/ui/static/vendor/motion.js`.
+- **Checksum:**
+  - SHA-256 `c37ba99f27232bf8d99ff79fe9e3eb121b4262a7bc6cb821bdc70843bfdceea6`, identical for both files.
+  - `tests/vendor-motion.test.ts` checks the pinned version and that the two files match byte for byte.
+  - `.gitattributes` marks `src/ui/static/vendor/**` as binary, so git never changes its line endings.
+- **When it loads:** only when the new look is on (test 40 checks this). It is used for the menu-fold spring and button presses only, and is skipped under reduced motion.
+- **If it fails to load:** everything still works, just without animation.
+
+### The Discount limit tab
+
+- **What was added:** a "Discount limit" tab under Admin, shown to managers and admins. It wasn't in the menu list in the brief.
+- **What it is:** the till's existing `#discount-limit` button, moved unchanged.
+- **Why:** managers can change the discount limit today. Without the tab the new look would have taken that away from them, because the Admin section's other tabs are for admins only.
+- **Who can see it:** the same people as before, and the server checks every change as it always has.

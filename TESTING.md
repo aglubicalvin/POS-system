@@ -143,6 +143,7 @@ public table and 0 auth users after the run).
 | Faults | names a payment of another sale | refused, no payment blocked |
 | Faults | a second fault on a blocked payment | stays blocked until no fault on it is a posted defect |
 | Customers | staff number changed | the old and the new one are in the activity log |
+| Customers | two IDs swapped, both numbers kept | refused, so no debt moves unseen |
 | Hire purchase | part payment | oldest installment first; balance down by exactly that amount |
 | Hire purchase | same request sent twice | one contract, one payment |
 | Till sync | the same batch twice | `duplicate`, nothing changes |
