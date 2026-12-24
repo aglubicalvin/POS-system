@@ -30,7 +30,7 @@ How to install is in [`install-windows.md`](install-windows.md), how Supabase is
       [`install-windows.md`](install-windows.md):
 
 ```sql
-select count(*) as products from public.products;
+select count(*) as products from public.products where sku not like '%-OLD-%';
 ```
 
 - [ ] In Supabase, under Authentication, **new sign-ups are off**. There is one admin account
@@ -264,7 +264,8 @@ Restart-Service BusinessStoreTill
 - [ ] The rehearsal's made-up products (part 1) are out of **both** files. No page can take a product away again later.
 - [ ] The opening stock file is right as of this morning: what was really sold since the count, also on paper on the 28th, is taken off. A product with none left has no line there, because the import takes only 1 or more.
 - [ ] The real products, opening stock, staff and PINs are in, and ten prices, their VAT and their stock are right. No PIN from the rehearsal is used again. **Until here, and only until here, you can start again from an empty till.**
-- [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own. From now on this till database and production belong together. Put a mistake right on the till: the office would refuse the same product codes from a new, empty one.
+- [ ] The query from part 1 that counts products says **0** in production's SQL Editor too.
+- [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own, and Sync shows nothing refused. From now on this till database and production belong together. Put a mistake right on the till: the office would refuse the same product codes from a new, empty one.
 - [ ] The real interest rate is set in the office pages, which now show production. Without it no contract can be made.
 - [ ] On **every** till: one sale of a cheap item, its receipt, and a refund of it. All of them reach the office.
 

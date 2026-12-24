@@ -272,15 +272,21 @@ isn't either, but the office has it: read the next part before you add it again.
 ### When the office refuses a product code
 
 A manager sees it on the Sync page, which opens from the **Last synced** line at the foot of the
-menu: *product code WATER-500 is already on another product*. The office has that code from another till database: from a trial, from a till that was started again,
-or from the till as it was after the backup you restored. The sales and the stock of that product
-wait, and nothing is lost.
+menu: *product code WATER-500 is already on another product*. The office has that code from another
+till database: from a trial, from a till that was started again, or from the till as it was after
+the backup you restored. The sales and the stock of that product wait, and nothing of them is lost.
+
+**Until it is solved, make no hire purchase contract for that item.** The office would take it from
+its old product, and the till would go on counting one too many. If a contract was made already,
+take that piece off the stock on the till, with the contract as the reason.
 
 Give the office's old product another code, in the SQL Editor of the project that the shop is
-connected to. Its sales and contracts stay with it. Do it only for a code that the Sync page shows as refused:
+connected to. Its sales and contracts stay with it. Do it only for a code that the Sync page shows
+as refused:
 
 ```sql
-update public.products set sku = sku || '-OLD', is_active = false where sku = 'WATER-500';
+update public.products set sku = sku || '-OLD-' || left(product_id, 8), is_active = false
+where sku = 'WATER-500';
 ```
 
 Then press **Try again now** on the Sync page. What waited is sent.
@@ -289,7 +295,8 @@ After a trial, a whole list of codes is in the way. Then do it for all of them, 
 the new till is connected for the first time:
 
 ```sql
-update public.products set sku = sku || '-OLD', is_active = false;
+update public.products set sku = sku || '-OLD-' || left(product_id, 8), is_active = false
+where sku not like '%-OLD-%';
 ```
 
 ## Remove
