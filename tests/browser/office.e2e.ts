@@ -123,11 +123,12 @@ test('mobile money counts only once it was seen, and a lost answer never records
   expect(second).toEqual(first);
 });
 
+const note = 'It isn\'t known whether your last entry was saved. Look for it before you enter it again.';
+
 test('an entry whose answer got lost is not forgotten when its page goes', async ({ page, till, office }) => {
   shop(office);
   await page.clock.install();
   await open(page, till, office, 'admin', `#contract/${KOFI}`);
-  const note = 'It isn\'t known whether your last entry was saved. Look for it before you enter it again.';
   const status = page.getByRole('status');
   async function loseAnswer() {
     office.loseAnswerOf.push('admin_record_hp_payment');
@@ -160,6 +161,48 @@ test('an entry whose answer got lost is not forgotten when its page goes', async
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Ask again' })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Go back' }).click();
   await expect(status).toHaveText(note);
+});
+
+test('somebody who leaves while an entry is being saved is told how it ended', async ({ page, till, office }) => {
+  shop(office);
+  await open(page, till, office, 'admin', `#contract/${KOFI}`);
+  const status = page.getByRole('status');
+  const saving = page.getByRole('button', { name: 'Saving…' });
+  async function pay() {
+    office.holdAnswerOf = 'admin_record_hp_payment';
+    await page.getByLabel('Amount in GHS').fill('325');
+    await page.getByRole('button', { name: 'Record the payment' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Record the payment' }).click();
+    await expect(saving).toBeVisible();
+  }
+  const closing = () => page.evaluate<boolean>("window.dispatchEvent(new Event('beforeunload', { cancelable: true }))");
+  expect(await closing()).toBe(true);
+  await pay();
+  expect(await closing(), 'the browser asks first').toBe(false);
+  await page.getByRole('link', { name: '← All contracts' }).click();
+  await expect(status).toHaveText(note);
+  // A list from before the answer might not have it yet, and then somebody enters it again.
+  await expect(page.locator('#office-content')).toHaveText('Loading…');
+  office.letGo();
+  await expect(status).toHaveText('GHS 325.00 from Kofi Boateng is recorded.');
+  await page.getByRole('link', { name: 'Kofi Boateng' }).click();
+  await expect(heading(page, 'Kofi Boateng: TV 32 inch')).toBeVisible();
+
+  office.holdAnswerOf = 'admin_waive_hp_installment';
+  await page.getByRole('button', { name: 'Waive instalment 2' }).click();
+  await page.getByRole('dialog').getByLabel('Why').fill('Item was returned');
+  await page.getByRole('dialog').getByRole('button', { name: 'Waive it' }).click();
+  await expect(saving).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(status).toHaveText(note);
+  office.letGo();
+  await expect(status).toHaveText('Instalment 2 is waived.');
+
+  await pay();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('#login-error')).toHaveText(`You are signed out. ${note}`);
+  office.letGo();
+  expect(office.callsOf('admin_record_hp_payment')).toHaveLength(2);
 });
 
 test('money that never came is reversed once, with a reason, and stays in the list', async ({ page, till, office }) => {
