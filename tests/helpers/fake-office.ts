@@ -32,6 +32,9 @@ export class FakeOffice {
   readonly unknown: string[] = [];
   /** Saves it, but the answer gets lost on the way (a gateway gives up), once for every function or table in here. */
   readonly loseAnswerOf: string[] = [];
+  /** Does the calls to this function, but their answers wait until `letGo`. */
+  holdAnswerOf = '';
+  readonly #held: Array<() => void> = [];
   readonly #known = sqlFunctions();
   #server: Server | undefined;
 
@@ -46,7 +49,9 @@ export class FakeOffice {
         const [status, answer] = req.headers.apikey === OFFICE_KEY
           ? this.#answer(new URL(req.url!, 'http://office'), req.headers.authorization, text ? JSON.parse(text) : {}, req.headers.prefer as string | undefined, req.method)
           : [401, { message: 'Invalid API key' }];
-        res.writeHead(status, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify(answer ?? null));
+        const send = () => void res.writeHead(status, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify(answer ?? null));
+        if (this.holdAnswerOf && req.url!.endsWith(`/rpc/${this.holdAnswerOf}`)) this.#held.push(send);
+        else send();
       });
     });
     await new Promise<void>((done) => this.#server!.listen(0, '127.0.0.1', done));
@@ -55,6 +60,11 @@ export class FakeOffice {
   async stop(): Promise<void> {
     this.#server?.closeAllConnections();
     await new Promise((done) => this.#server?.close(done));
+  }
+
+  letGo(): void {
+    this.holdAnswerOf = '';
+    for (const send of this.#held.splice(0)) send();
   }
 
   get database(): { url: string; publicKey: string } {

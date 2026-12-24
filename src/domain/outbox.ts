@@ -170,10 +170,25 @@ export function markAcked(db: Db, eventId: string): void {
 export function markFailed(db: Db, eventId: string, error: string): void {
   run(
     db,
-    `UPDATE outbox SET status = 'failed', attempts = attempts + 1, last_error = ?, sent_at = ? WHERE event_id = ?`,
+    `UPDATE outbox SET status = 'failed', attempts = attempts + 1, last_error = ?, sent_at = ? WHERE event_id = ? AND status <> 'acked'`,
     error.slice(0, 500),
     nowIso(),
     eventId,
+  );
+}
+
+/**
+ * A newer record says how this row stands now, so an older one that hasn't arrived yet is not
+ * needed any more. Sent later, it would bring the old state back.
+ */
+export function dropOlder(db: Db, eventType: EventType, aggregateId: string): void {
+  run(
+    db,
+    `UPDATE outbox SET status = 'acked', acked_at = ?, last_error = 'a newer record took its place'
+      WHERE status IN ('pending', 'sent', 'failed') AND event_type = ? AND aggregate_id = ?`,
+    nowIso(),
+    eventType,
+    aggregateId,
   );
 }
 

@@ -20,6 +20,8 @@ export function readReport(bytes) {
 const STAFF = /\b(staff|employee|emp|personnel|payroll|service)\b.*\b(no|num|number|id|code)\b/i;
 const AMOUNT = /amount|deduct/i;
 const TOTAL = /(\b|sub|grand)[ -]*totals?\b/i;
+/** Under "Name" it must be the whole cell: somebody may be called Total. */
+const ONLY_TOTAL = /^(sub|grand)?[ -]*totals?[ .:]*$/i;
 
 /**
  * Which row holds the column names, and what each column holds, when the names say so. When
@@ -39,17 +41,25 @@ export function guessColumns(rows) {
   };
 }
 
-const amountOf = (text) => parseGhs(text.replace(/^\s*(GHS|GH¢|GH₵|¢|₵)/i, ''));
+const CURRENCY = /^\s*(GHS|GH¢|GH₵|¢|₵)/i;
+const amountOf = (text) => parseGhs(text.replace(CURRENCY, ''));
+/** "1" and "040.00": what 1,040.00 becomes when nothing says that its comma is not a separator. */
+const isInPieces = (one, two) => /^\s*\d{1,3}$/.test(one.replace(CURRENCY, '')) && /^\d{3}(\.\d{1,2})?$/.test(two);
 
 export function reportLines(rows, { header, staff, name, amount }) {
   if (staff < 0 || amount < 0 || staff === amount) throw new Error('Choose which column holds the staff number and which the amount.');
   const cell = (row, column) => (row.cells[column] ?? '').trim();
-  const isTotal = (row) => TOTAL.test(cell(row, staff)) || TOTAL.test(cell(row, name));
-  const isGood = (row) => cell(row, staff) !== '' && amountOf(cell(row, amount)) !== null;
-  const width = (row) => row.cells.findLastIndex((text) => text.trim() !== '') + 1;
+  const isTotal = (row) => TOTAL.test(cell(row, staff)) || ONLY_TOTAL.test(cell(row, name));
+  const isGood = (row) => cell(row, staff) !== '' && !isTotal(row) && amountOf(cell(row, amount)) !== null;
   // Without column names, whatever stands above the first good line is a heading.
   const start = header >= 0 ? header + 1 : rows.findIndex(isGood);
-  const columns = header >= 0 ? width(rows[header]) : Math.min(...rows.filter(isGood).map(width));
+  const columns = header >= 0 ? rows[header].cells.length : Math.min(...rows.filter(isGood).map((row) => row.cells.length));
+  // A comma without quotes moves everything after it, so what stands under "Amount" is something else.
+  // It can only have moved by as many cells as the row has too many.
+  const isTorn = (row) => {
+    const tooMany = row.cells.length - columns;
+    return tooMany > 0 && row.cells.slice(amount + 1, amount + 1 + tooMany).some((text) => amountOf(text) !== null);
+  };
 
   const [lines, left, problems] = [[], [], []];
   rows.forEach((row, index) => {
@@ -60,14 +70,17 @@ export function reportLines(rows, { header, staff, name, amount }) {
     }
     const typed = cell(row, amount);
     const pesewas = amountOf(typed);
-    if (width(row) > columns) {
-      // A comma without quotes moves everything after it, so what stands under "Amount" is something else.
-      problems.push(`Line ${row.line} has ${width(row)} columns instead of ${columns}. `
-        + 'A name or an amount with a comma in it needs quotes around it: save the list as CSV from Excel again.');
+    const next = cell(row, amount + 1);
+    if (isTorn(row)) {
+      problems.push(`Line ${row.line} has ${row.cells.length} columns instead of ${columns}. `
+        + 'A name or an amount with a comma in it needs quotes around it: save the list as CSV from Excel again, with a name above every column.');
+    } else if (isInPieces(typed, next)) {
+      problems.push(`Line ${row.line} (${number}): "${typed}" and "${next}" next to it may be one amount with a comma in it. `
+        + `Write ${typed}${next} if it is, or ${typed}.00 if it is not.`);
     } else if (/^\d([.,]\d+)?E\+?\d+$/i.test(number)) {
       problems.push(`Line ${row.line}: Excel shortened the staff number to "${number}". Format that column as text and save the file again.`);
     } else if (!typed) {
-      problems.push(`Line ${row.line} (${number}): there is no amount. Write 0.00 if nothing was deducted.`);
+      problems.push(`Line ${row.line} (${number}): there is no amount. Write 0.00 if nothing was deducted, or delete this row if it is not a person.`);
     } else if (pesewas === null) {
       problems.push(`Line ${row.line} (${number}): "${typed}" is not an amount like 325.00.`);
     } else {

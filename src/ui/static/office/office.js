@@ -1,7 +1,7 @@
 import { initials } from '../brand/side-menu.js';
 import { mounted } from '../brand/brand-bar.js';
 import { el, fill } from '../shared/dom.js';
-import { isUnsure, LOST_ENTRY } from '../shared/parts.js';
+import { answered, isUnsure, LOST_ENTRY } from '../shared/parts.js';
 import { createConnection } from './connection.js';
 import { contractPage } from './contract.js';
 import { contractsPage } from './contracts.js';
@@ -36,7 +36,7 @@ const [login, office, content, message, problem] = ['login-view', 'office-view',
 /** @type {import('./connection.js').OfficeConnection} */
 let connection;
 let showing = 0;
-/** A form went away before its lost answer was found out, and nobody was told yet. */
+/** A form went away before anybody knew whether its entry was saved, and nobody was told yet. */
 let lost = false;
 
 /** Nothing that was on the page stays there once somebody has signed out. */
@@ -92,6 +92,9 @@ async function show(note = '') {
   try {
     if (page.admin && person.role !== 'admin') throw new Error('Only an admin can open this page.');
     if (page.id && !page.id.test(id ?? '')) throw new Error(`This ${name} does not exist.`);
+    // What is being saved right now may belong on this page. Without it, somebody enters it again.
+    await answered();
+    if (mine !== showing) return;
     const nodes = await page.show(app, id);
     if (mine !== showing) return;
     fill(content, nodes);

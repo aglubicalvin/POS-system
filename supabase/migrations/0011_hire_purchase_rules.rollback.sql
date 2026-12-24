@@ -82,8 +82,6 @@ drop function public.hp_check_reference(text, text);
 drop function public.hp_is_reversed(text);
 drop function public.hp_quote(text, bigint, bigint, integer, date);
 drop function public.office_user();
-drop function public.office_audit(text, text, text, jsonb, text);
-drop function public.office_audit_hash(bigint, timestamptz, text, text, text, text, jsonb, text);
 drop function public.ghs_text(bigint);
 drop function public.hp_late_state(date, date);
 drop function public.shop_today();
