@@ -42,6 +42,17 @@ the full-screen till window (step 5), which each till PC sets up for itself.
    the till name, **y** if other tills will connect, the backup folder (for
    example `E:\till-backups`), and the first admin's name and PIN.
 
+   For the shop's own logo, name and colours, name its brand pack in the settings, still as
+   administrator. Without it the tills show a neutral "Business Store Till":
+
+   ```powershell
+   $f = 'C:\ProgramData\BusinessStore\till.config.json'
+   $c = Get-Content $f -Raw | ConvertFrom-Json
+   $c | Add-Member brand 'stan-prestige-plus' -Force
+   [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 9))
+   Restart-Service BusinessStoreTill
+   ```
+
 4. It prints the address for the other tills, for example
    `http://192.168.1.20:8787`. Keep it for the next step.
 
