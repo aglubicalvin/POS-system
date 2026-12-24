@@ -1376,16 +1376,27 @@ class CleanReplayMigrationTest {
         }
 
     @Test
-    fun `the 0015 rollback stops at once while somebody uses payroll, and changes nothing`() = onCleanDatabase(upTo = "0015") { db ->
+    fun `the 0015 rollback stops at once while somebody uses payroll, and changes nothing`() =
+        // Every payroll function reads who is asking, and only then waits for its turn.
+        assertRollbackStopsAtOnce("0015", "0015_payroll_take_back.rollback.sql", role = "authenticated", held = "SELECT is_admin()")
+
+    @Test
+    fun `the 0016 rollback stops at once while somebody removes a witness, and changes nothing`() =
+        // Removing one reads the witness first, and only then waits for the customer.
+        assertRollbackStopsAtOnce(
+            "0016", "0016_signed_form_photos.rollback.sql", role = "postgres", held = "SELECT count(*) FROM hire_purchase_witnesses",
+        )
+
+    /** A rollback that waited here would block the other side, which waits for the rollback's first lock. */
+    private fun assertRollbackStopsAtOnce(upTo: String, file: String, role: String, held: String) = onCleanDatabase(upTo) { db ->
         val admin = seedIdentity(db, "admin", supervisor = false)
         val before = schemaOf(db)
-        val rollback = { runCatching { apply(db, "0015_payroll_take_back.rollback.sql") }.exceptionOrNull()?.message.orEmpty() }
+        val rollback = { runCatching { apply(db, file) }.exceptionOrNull()?.message.orEmpty() }
         val thread = Executors.newSingleThreadExecutor()
         try {
-            asRole(db, "authenticated", admin) { conn ->
+            asRole(db, role, admin) { conn ->
                 conn.autoCommit = false
-                // Every payroll function reads who is asking, and only then waits for its turn.
-                conn.createStatement().use { it.execute("SELECT is_admin()") }
+                conn.createStatement().use { it.execute(held) }
                 val answer = thread.submit<String> { rollback() }.get(20, TimeUnit.SECONDS)
                 assertTrue("could not obtain lock" in answer, "the rollback answered '$answer'")
                 conn.commit()
