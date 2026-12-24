@@ -17,10 +17,12 @@
 --   - tables added later still start closed, as Supabase does by itself since
 --     30 October 2026.
 --
--- The fault trigger works as in 0009 again, with its two gaps, and a changed staff number
--- is no longer logged. The lines already in the activity log stay, and so do the payment
+-- The fault trigger works as in 0009 again, with its two gaps, a changed staff number is no
+-- longer logged, and an admin can change a customer's ID. The lines already in the activity log stay, and so do the payment
 -- flags that 0010 put right.
 
+drop trigger if exists customers_keep_id on public.customers;
+drop function if exists public.customers_keep_id();
 drop trigger if exists customers_log_change on public.customers;
 drop function if exists public.customers_log_change();
 drop function if exists public.office_audit(text, text, text, jsonb, text);
