@@ -184,23 +184,50 @@ guarantee and reports `database_identity=confirmed_by_tls_and_expected_target`
 when the session does not expose a project suffix. The project identity is
 ultimately the operator's `POS_EXPECTED_TARGET` assertion, backed by verified TLS.
 
-To apply migrations `0001`-`0015` afterwards (deliberate, separate step):
+### A new, empty project for the shop, in one go
+
+This is the short way for staging and production, without a database password on
+the PC:
+
+```powershell
+npm run supabase:new-project
+Get-Content supabase\.temp\new-project.sql -Raw -Encoding UTF8 | Set-Clipboard
+```
+
+The file holds the baseline and every migration, and records them in the history.
+Open the **new** project's SQL Editor, paste all of it and run it once. The
+dashboard asks whether you are sure, because the file also changes and drops things
+it has just made. It does everything or nothing, and refuses a project that already
+has tables. CI sets up a throwaway Supabase with the same file on every pull request.
+
+Then go on with *Check the project*, and **leave out *One migration at a time***: the file
+holds them all, and running an old one again would bring its old rules back.
+
+### One migration at a time
+
+To apply migrations `0001`-`0015` after the baseline (deliberate, separate step):
 
 ```bash
 supabase projects list
-for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
+(for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
          0004_rpc_search_path_hardening 0005_customers_payroll_hirepurchase \
          0006_phase43_workflows 0007_mobile_money_reconciliation \
          0008_authorize_admin_policies 0009_phase47_faults \
          0010_lock_open_tables 0011_hire_purchase_rules \
          0012_payroll_deductions 0013_private_details 0014_till_sync \
          0015_payroll_take_back; do
-  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql"
-done
+  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql" || exit 1
+done)
 ```
 
-The baseline must come first: 0001 references the canonical POS tables. Verify
-afterwards:
+The baseline must come first: 0001 references the canonical POS tables. Each one runs
+once, in this order. At the first error the loop stops and reports it: the brackets keep
+`exit` from closing your terminal. Don't use `supabase db push`
+here: it takes the `.rollback.sql` files for migrations too.
+
+### Check the project
+
+With a database login, `ProbeState` counts what is there:
 
 ```bash
 cd server/tools && javac ProbeState.java
