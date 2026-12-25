@@ -49,6 +49,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Changed by `0010` | 21 policies (20 `TO authenticated`), 17 functions, 6 triggers (each counted once: 3 before), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
 | Changed by `0011` | 34 tables, all with RLS; 25 policies (24 `TO authenticated`); 39 functions; 7 triggers (the state probe counts each one once since `6d7ee15`; counted that way, the 5 above are 3) |
 | Changed by `0012` | 38 tables, all with RLS; 7 views; 37 policies (36 `TO authenticated`); 57 functions; 11 triggers |
+| Changed by `0013` | 40 tables, all with RLS; 70 functions; 11 triggers |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -199,6 +200,10 @@ Access: admin-only through RLS (`customers_admin_all`), never reachable by anon
 (verified). Not written to logs by the E2E or the server's structured logging.
 Retention and masking (e.g. last 4 digits for display) are **undecided**, which
 is why this blocks GO rather than being accepted silently.
+
+Ghana card numbers, districts or stations and witness details (`0013`) are kept apart:
+no role can open their tables, lists show them masked, and every opening is logged. How
+long to keep them is **undecided** too.
 
 ### 4.5 Audit-log retention — classification: **production blocker until decided**
 

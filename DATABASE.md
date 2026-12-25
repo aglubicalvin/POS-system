@@ -2,7 +2,7 @@
 
 PostgreSQL 18 (Supabase). Canonical DDL: `server/src/main/resources/db/schema.sql`
 (recorded as migration `0000 baseline_schema`). Admin extensions live in
-`supabase/migrations/0001`–`0012`. The till uses a parallel SQLite dialect in
+`supabase/migrations/0001`–`0013`. The till uses a parallel SQLite dialect in
 `src/db/schema.ts`; the two are kept field-identical by `tests/schema.test.ts`.
 
 Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views,
@@ -13,7 +13,8 @@ security for the 14 tables that had none, so all 30 have it (checked by
 `CleanReplayMigrationTest`; not yet measured on a project). `ProbeState` counts each
 trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events.
 `0011` adds 4 tables, 4 policies, 22 functions and a trigger;
-`0012` adds 4 tables, 1 view, 12 policies, 18 functions and 4 triggers.
+`0012` adds 4 tables, 1 view, 12 policies, 18 functions and 4 triggers;
+`0013` adds 2 tables and 13 functions.
 
 ## 1. Table structures
 
@@ -42,7 +43,7 @@ trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events
 | `pending_events` | (`device_id`,`seq`) | Buffered gap events |
 | `rejected_events` | (`device_id`,`seq`) | Permanently invalid payloads |
 
-### Admin extensions (17)
+### Admin extensions (19)
 
 | Table | Key | Purpose |
 | --- | --- | --- |
@@ -50,6 +51,8 @@ trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events
 | `product_categories` | `product_id` | One category per product |
 | `product_price_audit` | `audit_id` | Old/new price, changed_by, reason |
 | `customers` | `customer_id` uuid | Staff number, company, phone, payment preference |
+| `customer_private_details` | `customer_id` | Ghana card number, district or station; reached only through functions that log it |
+| `hire_purchase_witnesses` | `witness_id` | One per contract: name, phone, Ghana card, address, when the paper form was signed; a removed one keeps only its ID; reached the same way |
 | `payroll_deductions` | `deduction_id` | One row per customer per month: what the instalments due that month add up to, what came off the salary for it, and whether that makes it part paid or paid |
 | `payroll_reports` | `report_id` | Each import of the employer's report that brought something new; discarded ones keep the reason |
 | `payroll_report_lines` | `line_id` | Staff number, name and amount as reported; matched, for review, set aside or paid |
@@ -88,7 +91,9 @@ erDiagram
   payroll_deductions ||--o{ payroll_report_lines : matched_by
   payroll_receipts ||--o{ payroll_report_lines : pays
   payroll_report_lines ||--o{ hire_purchase_receipts : brings
+  customers ||--o| customer_private_details : has
   customers ||--o{ hire_purchase_contracts : signs
+  hire_purchase_contracts |o--o| hire_purchase_witnesses : witnessed_by
   hire_purchase_contracts ||--o{ hire_purchase_payments : schedules
   hire_purchase_contracts ||--o{ hire_purchase_receipts : receives
   payments ||--o| hire_purchase_receipts : is
@@ -146,6 +151,7 @@ erDiagram
 | `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, direct writes only to `customers`, `payroll_deductions`, `faults` and `approval_queues`, new tables start closed; a fault blocks only a payment of its own sale; a changed staff number is logged | yes (the public key stays out) |
 | `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, reversals, late status, waiving, activity log, stock; open payroll deductions of older contracts are closed; the phone app's two old functions refuse | yes, until the first contract, payment, reversal or waiver made under it |
 | `0012_payroll_deductions` | one deduction per customer per month from the instalments, the employer's report, review list, payroll money, read access for managers; the phone app no longer writes `payroll_deductions` | yes, until the first report is imported |
+| `0013_private_details` | Ghana card, district or station and witnesses in tables nobody opens directly, masked lists, every view and change logged, also changes to a customer | yes, while no private detail is saved |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in
