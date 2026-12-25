@@ -438,6 +438,17 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a matched month still shows a line waiting for a decision`() {
+        contract(esi, 6_000, months = 2)
+        report("S-1" to 1_000L, "S-1" to 2_000L)
+        decide(line("S-1", 1_000), count = true, note = "GHS 10 was the deduction")
+        assertEquals("processed, review", standing(esi), "a decision waits even though one line is matched")
+        decide(line("S-1", 2_000), count = false, note = "Not deducted")
+        assertEquals("processed, matched", standing(esi))
+        assertBooksAgree()
+    }
+
+    @Test
     fun `money paid by hand lowers what is due, and the month still waits for the report`() {
         val contract = contract(esi, 390_000, months = 12)
         byHand(contract, 10_000)
@@ -551,7 +562,7 @@ class PayrollRulesTest {
             admin, "Esi Customer: GHS 200.00 came in, but only GHS 0.00 can be put on the instalments",
             paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 20_000L,
         )
-        assertTrue("Nothing was saved. Check that contract first, then record this line again." in refused.message.orEmpty())
+        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
         assertEquals(before, everything(), "no receipt, no paid line, no received amount")
         assertEquals("0", office.value("SELECT count(*) FROM payroll_receipts"))
         assertEquals("matched", state(line))
