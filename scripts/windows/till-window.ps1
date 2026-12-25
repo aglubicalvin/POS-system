@@ -37,9 +37,9 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
 # Edge's command line. Never --kiosk or --inprivate: both forget the pairing.
-# ?ui=new asks for the till's new look; a till without it ignores that.
+# No look in the address, so a PC where somebody chose the old one (?ui=old) keeps it.
 function Get-EdgeArguments([string]$Server, [string]$ProfileDir) {
-  $address = $Server.TrimEnd('/') + '/?ui=new'
+  $address = $Server.TrimEnd('/') + '/'
   return "--app=`"$address`" --start-fullscreen --user-data-dir=`"$ProfileDir`" " +
     '--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-sync'
 }

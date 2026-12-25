@@ -97,10 +97,11 @@ Firewall with Advanced Security*: a block rule wins over the till's allow rule.
 - It has its own browser profile. A till paired in an ordinary browser window
   has to be paired once more here. Give it the **same till name**, so that its
   shifts and sales stay together and the old pairing is cancelled.
-- It opens the till in the new look, once the installed version has it. To go
-  back, change `ui=new` to `ui=old` in the shortcut's Target (right-click it >
-  Properties), on the desktop and in the folder that Windows key + R,
-  `shell:startup` opens.
+- It opens the till in the new look, like every browser that never chose one. To
+  go back to the old look on one PC, close the till, add `?ui=old` to the address
+  in the desktop shortcut's Target (right-click it > Properties), so that it ends
+  in `/?ui=old"`, and open the till with it once. That PC then keeps the old look,
+  also after a restart. `?ui=new` brings the new look back the same way.
 - If the till PCs share a Microsoft account that backs the desktop up to OneDrive,
   turn that backup off on them. Otherwise one PC's shortcut replaces the others',
   with the wrong address in it.
