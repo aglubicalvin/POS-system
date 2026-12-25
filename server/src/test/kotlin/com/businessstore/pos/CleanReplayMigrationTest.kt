@@ -730,7 +730,9 @@ class CleanReplayMigrationTest {
         )
         fun numbers() = strings(db, "SELECT staff_number || ' ' || customer_id FROM public.customers")
         save("customer_id", Triple(ama, "Ama", "9001"), Triple(kofi, "Kofi", "9002"))
-        write(db, admin, "INSERT INTO public.payroll_deductions (customer_id, amount, deduction_month) VALUES ('$ama', 50000, '2026-12')")
+        db.read { conn -> // as the owner: nobody adds a deduction by hand since 0012
+            conn.createStatement().use { it.execute("INSERT INTO public.payroll_deductions (customer_id, amount, deduction_month) VALUES ('$ama', 50000, '2026-12')") }
+        }
 
         // Both numbers stay on their rows, so nothing would be logged. But Ama's debt would be Kofi's.
         val refused = assertFailsWith<SQLException> {
@@ -784,7 +786,7 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `signed-in users read the app's tables and write only four of them`() = onCleanDatabase { db ->
+    fun `signed-in users read the app's tables and write only three of them`() = onCleanDatabase { db ->
         val expected = (APP_TABLES + APP_VIEWS + "stock_movements").map { "$it SELECT" } + APP_WRITES
         assertEquals(expected.sorted(), rightsOf(db, "authenticated"))
     }
@@ -800,6 +802,7 @@ class CleanReplayMigrationTest {
         for (sql in listOf(
             "UPDATE public.hire_purchase_payments SET status = 'paid'",
             "UPDATE public.hire_purchase_contracts SET remaining_balance = 0",
+            "UPDATE public.payroll_deductions SET status = 'paid'",
             "DELETE FROM public.payroll_deductions",
             "UPDATE public.payments SET status = 'confirmed'",
             "UPDATE public.sales SET total = 0",
@@ -1161,13 +1164,107 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0012 rolls back to the exact earlier schema, and reapplies`() = onCleanDatabase(upTo = "0011") { db ->
+        val before = schemaOf(db)
+        apply(db, "0012_payroll_deductions.sql")
+        val after = schemaOf(db)
+        apply(db, "0012_payroll_deductions.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0012_payroll_deductions.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+    }
+
+    @Test
+    fun `contracts from before 0012 get monthly rows, and the rollback never loses a report`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            seedSaleAndPayment(db) // brings the cashier the old function looks for
+            seedStockMovement(db) // brings the product
+            fun run(sql: String) = db.read { conn -> conn.createStatement().use { it.execute(sql) } }
+            fun asAdmin(sql: String) = callAs(db, admin, sql)
+            run("INSERT INTO customers (customer_id, staff_number, full_name) VALUES ('$OLD_CUSTOMER', 'S-1', 'Esi')")
+            run("INSERT INTO payroll_deductions (customer_id, amount, deduction_month, status) VALUES ('$OLD_CUSTOMER', 700, '2026-01', 'paid')")
+            run("INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status) VALUES ('$OLD_CUSTOMER', 'replay-sale', 30, '2026-02', 'paid')")
+            // 10.00 over 4 months the old way, one month paid, and 5.00 over 2 months under 0011.
+            asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 2, 500, 0, 4, current_date)")
+            asAdmin("SELECT admin_pay_hire_purchase_installment((SELECT hp_payment_id FROM hire_purchase_payments ORDER BY due_date LIMIT 1))")
+            // And 6.00 over 2 months, all paid: the old app lowered its single row to 0.
+            val settled = asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 1, 600, 0, 2, current_date)")!!
+            repeat(2) { asAdmin("SELECT admin_pay_hire_purchase_installment((${instalmentsOf(settled)} LIMIT 1 OFFSET $it))") }
+            // And 4.00 over 2 months: nothing was paid, but someone tapped its row as paid.
+            val tapped = asAdmin("SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 1, 400, 0, 2, current_date)")!!
+            run("UPDATE payroll_deductions SET status = 'paid' WHERE sale_id = (SELECT sale_id FROM hire_purchase_contracts WHERE contract_id = '$tapped')")
+            apply(db, "0011_hire_purchase_rules.sql")
+            asAdmin("SELECT admin_set_hp_rate(0)")
+            asAdmin(
+                "SELECT admin_create_hire_purchase_contract(gen_random_uuid(), '$OLD_CUSTOMER', 'replay-product', 1, NULL, 0, 'cash', NULL, 2, current_date, 500)",
+            )
+            val rows = "SELECT coalesce(string_agg(concat_ws(' ', amount, status), ', ' ORDER BY deduction_month, amount), '') FROM payroll_deductions"
+            val before = scalarString(db, rows)
+
+            apply(db, "0012_payroll_deductions.sql")
+            // The first two months: 2.50 + 3.00 + 2.00 of the old ones, whether paid or not, and 2.50 of the new one.
+            assertEquals("1000 pending, 1000 pending, 250 pending, 250 pending", scalarString(db, "$rows WHERE from_schedule"))
+            assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_deductions WHERE status = 'cancelled'"), "the old single row")
+            // 7.00 by hand, 0.30 for an ordinary sale, 2.50 for the part-paid contract, 6.00 for the settled one, and nothing for the tapped one.
+            assertEquals("1580", scalarString(db, "SELECT total_payroll_deductions::text FROM customer_purchase_summary"))
+
+            apply(db, "0012_payroll_deductions.rollback.sql")
+            assertEquals(before, scalarString(db, rows))
+            apply(db, "0012_payroll_deductions.sql")
+            asAdmin("SELECT admin_import_payroll_report(gen_random_uuid(), to_char(current_date, 'YYYY-MM'), 'x', '[{\"staff_number\":\"S-1\",\"amount\":1}]')")
+            val refused = assertFailsWith<SQLException> { apply(db, "0012_payroll_deductions.rollback.sql") }
+            assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
+            assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_report_lines"))
+        }
+
+    @Test
+    fun `what was paid before 0012 can be reversed after it, and is due in its month again`() =
+        onCleanDatabase(upTo = "0011") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            seedSaleAndPayment(db) // brings the cashier that the next line needs
+            seedStockMovement(db) // brings the product
+            fun run(sql: String) = db.read { conn -> conn.createStatement().use { it.execute(sql) } }
+            fun asAdmin(sql: String) = callAs(db, admin, sql)
+            run("INSERT INTO customers (customer_id, staff_number, full_name) VALUES ('$OLD_CUSTOMER', 'S-1', 'Esi')")
+            asAdmin("SELECT admin_set_hp_rate(0)")
+            fun contract(deposit: Int) = asAdmin(
+                "SELECT admin_create_hire_purchase_contract(" +
+                    "gen_random_uuid(), '$OLD_CUSTOMER', 'replay-product', 1, NULL, $deposit, 'cash', NULL, 2, current_date, 500)",
+            )!!
+            fun reverse(payment: String) = asAdmin("SELECT admin_reverse_hp_payment(gen_random_uuid(), '$payment', 'Never came')")
+            // 5.00 over 2 months each: one with its first month paid, one with a deposit of 1.00 that never came, one cancelled.
+            val first = "SELECT admin_record_hp_payment(gen_random_uuid(), '${contract(0)}', 250, 'cash', NULL, current_date)->>'payment_id'"
+            val payment = asAdmin(first)!!
+            reverse(scalarString(db, "SELECT payment_id FROM hire_purchase_receipts WHERE contract_id = '${contract(100)}'")!!)
+            run("UPDATE hire_purchase_contracts SET status = 'cancelled' WHERE contract_id = '${contract(0)}'")
+
+            apply(db, "0012_payroll_deductions.sql")
+            val months = "SELECT string_agg(amount || ' ' || due, ', ' ORDER BY deduction_month) FROM payroll_month_overview"
+            assertEquals("450 200, 450 450", scalarString(db, months), "without the deposit, and without the cancelled contract")
+            reverse(payment)
+            assertEquals("450 450, 450 450", scalarString(db, months))
+        }
+
+    @Test
+    fun `the 0012 rollback waits for a report that is being imported, and then refuses`() =
+        onCleanDatabase(upTo = "0012") { db ->
+            assertRollbackWaitsFor(
+                db, "0012_payroll_deductions.rollback.sql", seedIdentity(db, "admin", supervisor = false),
+                "SELECT admin_import_payroll_report(gen_random_uuid(), to_char(shop_today(), 'YYYY-MM'), 'x', '[{\"staff_number\":\"S-1\",\"amount\":1}]')",
+            )
+            assertEquals("1", scalarString(db, "SELECT count(*)::text FROM payroll_report_lines"))
+        }
+
+    @Test
+    fun `0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0012_payroll_deductions.rollback.sql")
             apply(db, "0011_hire_purchase_rules.rollback.sql")
             apply(db, "0010_lock_open_tables.rollback.sql")
 
@@ -1205,6 +1302,7 @@ class CleanReplayMigrationTest {
             apply(db, "0009_phase47_faults.sql")
             apply(db, "0010_lock_open_tables.sql")
             apply(db, "0011_hire_purchase_rules.sql")
+            apply(db, "0012_payroll_deductions.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -1225,25 +1323,26 @@ class CleanReplayMigrationTest {
             "product_categories", "product_price_audit", "customers", "payroll_deductions",
             "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
             "hp_settings", "hire_purchase_receipts", "hire_purchase_allocations", "hire_purchase_reversals",
+            "payroll_reports", "payroll_report_lines", "payroll_receipts", "payroll_transfer_corrections",
         )
 
         val APP_VIEWS = listOf(
             "dashboard_sales_daily", "low_stock_overview", "admin_product_catalog", "admin_inventory_overview",
-            "customer_purchase_summary", "hire_purchase_overview",
+            "customer_purchase_summary", "hire_purchase_overview", "payroll_month_overview",
         )
 
         /**
-         * Everything a signed-in user may write directly: the phone app's customer and
-         * deduction forms, and a supervisor's faults. All other changes go through functions.
+         * Everything a signed-in user may write directly: the phone app's customer form,
+         * and a supervisor's faults. All other changes go through functions.
          */
         val APP_WRITES = listOf(
-            "customers INSERT", "customers UPDATE", "payroll_deductions INSERT", "payroll_deductions UPDATE",
-            "faults INSERT", "faults UPDATE", "approval_queues INSERT",
+            "customers INSERT", "customers UPDATE", "faults INSERT", "faults UPDATE", "approval_queues INSERT",
         )
 
         /**
-         * Everything a signed-in user may run. The `admin_` ones check that it is an admin;
-         * the last line says only what the calendar says, or who is asking.
+         * Everything a signed-in user may run. The `admin_` ones check that it is an admin,
+         * the `office_` one that it is a manager or an admin; the last lines say only what
+         * the calendar says, or who is asking.
          */
         val APP_FUNCTIONS = listOf(
             "admin_update_product_price(text,bigint,text)", "admin_set_product_category(text,text)",
@@ -1256,7 +1355,12 @@ class CleanReplayMigrationTest {
             // The phone app's old two. They only say to use the office pages.
             "admin_create_hire_purchase_contract(uuid,text,bigint,bigint,bigint,integer,date)",
             "admin_pay_hire_purchase_installment(uuid)",
-            "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()", "is_admin()", "is_supervisor()",
+            "admin_preview_payroll_report(text,jsonb)", "admin_import_payroll_report(uuid,text,text,jsonb)",
+            "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
+            "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(uuid,text,bigint,bigint,text)",
+            "office_note_payroll_line(uuid,text)",
+            "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()",
+            "is_admin()", "is_manager()", "is_supervisor()",
         )
 
         const val OLD_CUSTOMER = "7b1f0e52-6f6c-4b7e-9d53-0c1c5a0a0010"

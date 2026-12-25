@@ -13,15 +13,18 @@ export interface Customer {
   payment_method_preference: PaymentChannel;
   is_active: boolean;
 }
-export interface PayrollDeduction {
+/**
+ * One customer's month in `payroll_month_overview`: `due` is what its instalments still owe,
+ * `received_amount` what came off the salary for it.
+ */
+export interface PayrollMonth {
   deduction_id: string;
-  customer_id: string;
-  sale_id: string | null;
+  staff_number: string | null;
+  full_name: string;
   amount: number;
-  deduction_month: string;
-  status: 'pending' | 'processed' | 'paid' | 'cancelled';
-  notes: string | null;
-  customers?: Pick<Customer, 'staff_number' | 'full_name' | 'company'>;
+  due: number;
+  received_amount: number;
+  state: 'expected' | 'review' | 'matched' | 'part_paid' | 'paid' | 'nothing_due' | 'missing';
 }
 export interface Purchase {
   sale_id: string;
@@ -98,24 +101,32 @@ export async function saveCustomer(input: Omit<Customer, 'customer_id'>, custome
   if (error) throw new Error(`customer save failed: ${error.message}`);
 }
 
-export async function listPayroll(month: string): Promise<PayrollDeduction[]> {
-  const { data, error } = await client().from('payroll_deductions')
-    .select('deduction_id,customer_id,sale_id,amount,deduction_month,status,notes,customers(staff_number,full_name,company)')
-    .eq('deduction_month', month).order('created_at', { ascending: false }).limit(1000);
+export async function listPayroll(month: string): Promise<PayrollMonth[]> {
+  const { data, error } = await client().from('payroll_month_overview')
+    .select('deduction_id,staff_number,full_name,amount,due,received_amount,state')
+    .eq('deduction_month', month).order('full_name').limit(1000);
   if (error) throw new Error(`payroll report failed: ${error.message}`);
-  return (data ?? []) as unknown as PayrollDeduction[];
+  return (data ?? []) as PayrollMonth[];
 }
 
-export async function recordPayrollDeduction(input: Pick<PayrollDeduction, 'customer_id' | 'sale_id' | 'amount' | 'deduction_month' | 'notes'>): Promise<void> {
-  if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new Error('Deduction must be a positive amount in pesewas.');
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.deduction_month)) throw new Error('Choose a valid deduction month (YYYY-MM).');
-  const { error } = await client().from('payroll_deductions').insert({ ...input, status: 'pending' });
-  if (error) throw new Error(`deduction save failed: ${error.message}`);
-}
+const PAYROLL_STATES: Record<PayrollMonth['state'], string> = {
+  expected: 'no report yet',
+  review: 'waiting for a decision',
+  matched: 'in the report, money not recorded yet',
+  part_paid: 'part paid',
+  paid: 'paid',
+  nothing_due: 'nothing due',
+  missing: 'not in the report',
+};
 
-export async function setPayrollStatus(id: string, status: PayrollDeduction['status']): Promise<void> {
-  const { error } = await client().from('payroll_deductions').update({ status, updated_at: new Date().toISOString(), ...(status === 'processed' || status === 'paid' ? { processed_at: new Date().toISOString() } : {}) }).eq('deduction_id', id);
-  if (error) throw new Error(`deduction status update failed: ${error.message}`);
+export function payrollLine(row: Pick<PayrollMonth, 'staff_number' | 'due' | 'received_amount' | 'state'>): string {
+  const received = Number(row.received_amount);
+  return [
+    `Staff #: ${row.staff_number ?? '—'}`,
+    ...(received > 0 ? [`${formatPeso(received)} received`] : []),
+    `${formatPeso(Number(row.due))} due`,
+    PAYROLL_STATES[row.state],
+  ].join(' · ');
 }
 
 export async function listPurchases(search = ''): Promise<Purchase[]> {

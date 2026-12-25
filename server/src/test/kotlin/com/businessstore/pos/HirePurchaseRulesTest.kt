@@ -6,7 +6,6 @@ import java.math.BigInteger
 import java.sql.SQLException
 import java.util.Random
 import java.util.UUID
-import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
@@ -191,8 +190,8 @@ class HirePurchaseRulesTest {
                 saved("sale_id", id),
             ),
         )
-        // No lump-sum deduction any more: the payroll migration makes one per month.
-        assertEquals("0", office.value("SELECT count(*) FROM payroll_deductions"))
+        // One payroll deduction per month (0012), together what is financed. None for the whole sum.
+        assertEquals(listOf("12", "850000"), office.row("SELECT count(*), sum(amount) FROM payroll_deductions"))
     }
 
     @Test
@@ -735,14 +734,14 @@ class HirePurchaseRulesTest {
             "SELECT public.admin_reverse_hp_payment(gen_random_uuid(), '$payment', 'Because')",
             "SELECT public.hp_refresh_status()",
         )
-        val notAdmins = listOf(
-            office.person("Yaw", "cashier"), office.person("Mansa", "manager"), office.person("Left last year", "admin", active = false),
-        )
+        val manager = office.person("Mansa", "manager")
+        val notAdmins = listOf(office.person("Yaw", "cashier"), manager, office.person("Left last year", "admin", active = false))
         for (sql in calls) {
             for (person in notAdmins) assertEquals("42501", office.refused(person, "only an admin may", sql).sqlState)
             office.refused(null, "permission denied for function", sql, role = "anon")
         }
-        for (person in notAdmins) {
+        // A manager may look since 0012 (see PayrollRulesTest). The others see nothing.
+        for (person in notAdmins - manager) {
             assertEquals(emptyList(), office.rows(person, "SELECT contract_id FROM hire_purchase_overview"))
             for (table in listOf("hp_settings", "hire_purchase_receipts", "hire_purchase_allocations", "hire_purchase_reversals")) {
                 assertEquals(emptyList(), office.rows(person, "SELECT * FROM $table"), table)
@@ -939,17 +938,6 @@ class HirePurchaseRulesTest {
             } finally {
                 conn.autoCommit = true
             }
-        }
-    }
-
-    /** Runs both at the same moment and gives back what each returned or threw. */
-    private fun together(vararg work: () -> Any?): List<Any?> {
-        val pool = Executors.newFixedThreadPool(work.size)
-        try {
-            return pool.invokeAll(work.map { Callable { runCatching(it).getOrElse { failure -> failure as SQLException } } })
-                .map { it.get() }
-        } finally {
-            pool.shutdownNow()
         }
     }
 

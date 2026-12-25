@@ -49,9 +49,10 @@ Counts change with every pull request, so they are in its description, not here.
 | `MoneyTest` | integer arithmetic, rounding |
 | `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
 | `HirePurchaseRulesTest` (36) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
+| `PayrollRulesTest` (59) | monthly rows, the employer's report, the review list, payroll money, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (28) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
+| `CleanReplayMigrationTest` (32) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.
@@ -143,6 +144,8 @@ public table and 0 auth users after the run).
 | Customers | two IDs swapped, both numbers kept | refused, so no debt moves unseen |
 | Hire purchase | part payment | oldest installment first; balance down by exactly that amount |
 | Hire purchase | same request sent twice | one contract, one payment |
+| Payroll | same report imported twice | nothing changes |
+| Payroll | matched line, not yet marked as paid | not counted as received |
 | Payroll | deduction for a month | summary totals include it |
 
 ## 15. Bug reporting and severity

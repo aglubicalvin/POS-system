@@ -97,15 +97,29 @@ without a sign-in are **refused** (`0010`).
 | Table/view | Method | Who |
 | --- | --- | --- |
 | `profiles` | SELECT | own row (any authenticated); all rows (admin) |
-| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
-| the six views | SELECT | admin only; `security_invoker` |
+| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
+| `customers`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections` | SELECT | manager or admin (`is_manager()`) |
+| `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
+| the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers`, `payroll_deductions` | POST, PATCH | admin (the phone app's forms); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
+| `customers` | POST, PATCH | admin (the phone app's form); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
 | `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
 Since `0010` nothing else can be written directly, not even by an admin. Prices,
-payments, contracts and instalments change only through the functions below, which
+payments, contracts, instalments and payroll change only through the functions below, which
 check the change and keep the balances in step.
+
+`payroll_month_overview` has one line per customer per month. Its `state` is `expected`, `review`,
+`matched`, `part_paid`, `paid`, `nothing_due` or `missing`. `part_paid` means that money came off
+the salary for that month and something is still due; `paid`, that nothing is due any more.
+`review` comes first: a line waiting for a decision shows as `review` even when the month is
+already `part_paid`, `paid` or `matched`, also when the line was imported before the month had a
+row of its own or before its customer was known (it is then found by staff number).
+`received_amount` is the money: a paid month can also
+have been paid partly by hand, or waived. In `customer_purchase_summary`, a row recorded by hand
+without a sale before `0012` is counted only until that month's monthly row has money, so the
+same month is not counted twice; a row tied to a sale (a contract's old row, or an ordinary
+sale's) is always counted.
 
 Example:
 
@@ -124,6 +138,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | --- | --- | --- |
 | `is_admin()` | `() → boolean` | `role='admin' AND is_active` |
 | `is_supervisor()` | `() → boolean` | admin **and** `is_supervisor` |
+| `is_manager()` | `() → boolean` | manager or admin, active |
 | `admin_update_product_price` | `(text, bigint, text)` | Update price + write price audit |
 | `admin_set_product_category` | `(text, text)` | Trim, upsert category |
 | `admin_update_product_media` | `(text, text, text, text)` | description/image/thumbnail |
@@ -136,6 +151,13 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_waive_hp_installment` | `(uuid, uuid, text)` | Let the customer off what is still unpaid of one installment; needs a reason |
 | `hp_refresh_status` | `(uuid = null)` | Bring one contract's status, or everyone's, in line with the calendar |
 | `admin_create_hire_purchase_contract` (7 arguments), `admin_pay_hire_purchase_installment` | the phone app's old two | Refuse since `0011`: they know no interest |
+| `admin_preview_payroll_report` | `(text, jsonb) → jsonb` | What each line of the employer's report would be; saves nothing |
+| `admin_import_payroll_report` | `(uuid, text, text, jsonb) → jsonb` | Save a month's report: exact lines match, the rest go to the review list. Moves no money |
+| `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; each decision needs its own reason. What it replaces comes back to the review list once it no longer counts. When a contract cannot take the money, a refusal names the customer and says what to do next |
+| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left, if its whole amount is not the one from before, or if the instalments cannot take the whole line (a contract whose balance and instalments disagree, or that has lost its sale). A refusal saves nothing. When the instalments cannot take the whole line, the message names the customer, says to check their contracts first, and to set the line aside until the contract is corrected |
+| `admin_correct_payroll_transfer` | `(uuid, text, bigint, bigint, text)` | The whole amount of a bank transfer was typed wrong: correct it from that amount to the right one, with a reason. Never below what is recorded, and refused if somebody corrected it meanwhile |
+| `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
+| `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
 
 ```json
@@ -145,15 +167,26 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 // mismatch → error, row unchanged
 ```
 
-The hire-purchase functions that save something take a request ID made by the page
-(`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
-first answer; the same ID with other figures is refused.
+Functions that make a contract, import a report, or record, reverse or correct money take a request ID made
+by the page (`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
+first answer; the same ID with other figures is refused. One exception: an import that had nothing
+new isn't remembered. Sent again after a newer report of that month, its lines go to the review list
+as changes. No money moves.
 
 ```json
 // POST /rest/v1/rpc/admin_quote_hire_purchase   (rate 2.5% a month, a GHS 3,000.00 TV)
 { "p_product_id": "tv", "p_quantity": 1, "p_deposit": 0, "p_months": 12, "p_start_date": "2026-12-29" }
 // 200 → { "price": 300000, "tax": 0, "interest": 90000, "total": 390000, "financed": 390000,
 //         "schedule": [{ "installment_no": 1, "due_date": "2027-01-29", "amount": 32500 }, …], … }
+```
+
+```json
+// POST /rest/v1/rpc/admin_import_payroll_report   (amounts in pesewas)
+{ "p_request_id": "…", "p_month": "2027-01", "p_file_name": "january.csv",
+  "p_lines": [{ "staff_number": "00123", "full_name": "ESI ADDO", "amount": 32500 }] }
+// 200 → { "already": 0, "matched": 1, "matched_amount": 32500, "review": 0, "report_id": "…" }
+// the same request again → the same answer
+// the same report in a new request → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
 ```
 
 Validation summary: amounts are positive bigints; references are matched exactly;

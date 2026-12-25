@@ -3,7 +3,7 @@ import {
   contractCountdown,
   depositLine,
   installmentLine,
-  recordPayrollDeduction,
+  payrollLine,
   updatePaymentReconciliation,
 } from '../src/lib/phase43';
 
@@ -54,13 +54,21 @@ describe('depositLine', () => {
   });
 });
 
-describe('recordPayrollDeduction validation', () => {
-  it('rejects non-positive amounts before any network call', async () => {
-    await expect(recordPayrollDeduction({ customer_id: 'c1', sale_id: null, amount: 0, deduction_month: '2026-03', notes: null })).rejects.toThrow('Deduction must be a positive amount in pesewas.');
+describe('payrollLine', () => {
+  const row = { staff_number: 'S-1', amount: 32_500, due: 32_500, received_amount: 0, state: 'expected' as const };
+
+  it('shows what is still due, not what was planned, once some of it came in or was waived', () => {
+    expect(payrollLine(row)).toBe('Staff #: S-1 · GHS 325.00 due · no report yet');
+    expect(payrollLine({ ...row, due: 12_500, received_amount: 20_000, state: 'part_paid' }))
+      .toBe('Staff #: S-1 · GHS 200.00 received · GHS 125.00 due · part paid');
+    expect(payrollLine({ ...row, due: 0, received_amount: 32_500, state: 'paid' }))
+      .toBe('Staff #: S-1 · GHS 325.00 received · GHS 0.00 due · paid');
+    expect(payrollLine({ ...row, due: 0, state: 'nothing_due' })).toBe('Staff #: S-1 · GHS 0.00 due · nothing due');
   });
 
-  it('rejects a malformed deduction month before any network call', async () => {
-    await expect(recordPayrollDeduction({ customer_id: 'c1', sale_id: null, amount: 100, deduction_month: 'March 2026', notes: null })).rejects.toThrow('Choose a valid deduction month (YYYY-MM).');
+  it('never calls a matched line received', () => {
+    expect(payrollLine({ ...row, staff_number: null, state: 'matched' }))
+      .toBe('Staff #: — · GHS 325.00 due · in the report, money not recorded yet');
   });
 });
 
