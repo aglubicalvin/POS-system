@@ -801,6 +801,23 @@
   font-weight: 600;
 }
 
+/* A window can be longer than the screen: what went wrong, and what Manage answers, stay in view. */
+[data-ui='new'] dialog [role='alert']:not(:empty),
+[data-ui='new'] #manage-message:not(:empty) {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+}
+
+[data-ui='new'] #manage-message:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-success);
+  border-left-width: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-success-bg);
+}
+
 [data-ui='new'] dialog .print-problem:not(:empty),
 [data-ui='new'] dialog .import-problem:not(:empty) {
   padding: var(--ui-space-2) var(--ui-space-3);
