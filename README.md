@@ -193,9 +193,11 @@ npm run till:restore
   to give back (stock returns to the shelf) and how the money goes back
   (cash, or to the customer's card or MoMo with its reference). A manager
   approves with a PIN and a reason; a refund receipt prints. Items can't be
-  refunded twice, and no more than was received can be given back. **Void
-  sale** refunds everything left. **Void cart** clears a sale not yet made,
-  no PIN needed. The sales report shows refunds on their own rows and totals.
+  refunded twice, and no more than was received can be given back. If the
+  till's answer gets lost, open the sale again: it lists every refund that
+  is recorded, and how it goes back. **Void sale** refunds everything left.
+  **Void cart** clears a sale not yet made, no PIN needed. The sales report
+  shows refunds on their own rows and totals.
 - **Cash-up:** **Close shift** asks for a count of each Ghana cedi note and
   coin, without showing what the drawer should hold. A difference over the
   cash-up limit (GHS 5.00 unless a manager changes it in **Manage**) needs a

@@ -1065,6 +1065,22 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const voiding = refundMatch[2] === 'void';
     const sale = get<{ kind: string; receipt_number: string }>(db, 'SELECT kind, receipt_number FROM sales WHERE sale_id = ?', saleId);
     if (!sale || sale.kind !== 'sale') return respondJson(res, 404, { error: 'sale not found' });
+    // The till says how many refunds of this sale the cashier sees. If the sale has
+    // another number, nothing is recorded: this one was sent before, or the sale was
+    // refunded elsewhere meanwhile. Looked at before all else, because that refund
+    // changes what the other checks find (after a void nothing is left to refund).
+    if (body.refundsSeen !== undefined) {
+      const seen = body.refundsSeen;
+      if (typeof seen !== 'number' || !Number.isInteger(seen) || seen < 0) throw new BadRequestError('refundsSeen must be a whole number, 0 or more');
+      const recorded = get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM sales WHERE original_sale_id = ? AND kind = 'refund'", saleId)!.n;
+      if (recorded !== seen) {
+        return respondJson(res, 409, { code: 'sale_changed', error: `a refund of ${sale.receipt_number} was recorded meanwhile: open the sale again` });
+      }
+    }
+    const refundId = body.refundId;
+    if (refundId !== undefined && (typeof refundId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(refundId))) {
+      throw new BadRequestError('refundId must be a UUID');
+    }
     let lines: RefundLine[];
     if (voiding) {
       lines = remainingRefundLines(db, saleId);
@@ -1092,30 +1108,18 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const approved = checkManagerApproval(context, session, body, 'refund', address);
     if ('status' in approved) return respondJson(res, approved.status, approved.body);
     try {
-      const { refund, refundedTotal } = refundSale(db, {
+      const { refund } = refundSale(db, {
         deviceId: session.deviceId,
         saleId,
         userId: session.userId,
         approverId: approved.approverId,
         reason: approved.reason,
         lines,
+        refundId,
         shiftId: shift.shift_id,
         ...refundMethods.input,
       });
-      const paidBack = db
-        .prepare('SELECT method, provider, provider_ref, amount FROM payments WHERE sale_id = ? ORDER BY created_at, rowid')
-        .all(refund.sale_id) as Array<{ method: string; provider: string | null; provider_ref: string | null; amount: number }>;
-      const payouts = paidBack.map((p) => ({ refundMethod: refundMethodName(p.method, p.provider), amount: p.amount, reference: p.provider_ref }));
-      return respondJson(res, 201, {
-        refundSaleId: refund.sale_id,
-        receiptNumber: refund.receipt_number,
-        originalReceipt: sale.receipt_number,
-        refundedTotal,
-        // One method: kept for older tills. Split refunds list every part.
-        method: paidBack.length === 1 ? paidBack[0]!.method : null,
-        reference: paidBack.length === 1 ? paidBack[0]!.provider_ref : null,
-        payouts,
-      });
+      return respondJson(res, 201, refundAnswer(db, refund, sale.receipt_number));
     } catch (error) {
       if (error instanceof NothingToRefundError) return respondJson(res, 409, { error: error.message });
       return handleDomainError(res, error);
@@ -1178,7 +1182,12 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         // How to send money back this way (for the refund form).
         refundAs: refundMethodName(p.method, p.provider),
       })),
-      refunds: refunds.map((r) => ({ refundSaleId: r.sale_id, receiptNumber: r.receipt_number, total: r.total, createdAt: r.created_at, reason: r.reason })),
+      refunds: refunds.map((r) => ({
+        ...refundAnswer(db, r as { sale_id: string; receipt_number: string; total: number }, sale.receipt_number),
+        total: r.total,
+        createdAt: r.created_at,
+        reason: r.reason,
+      })),
       money: refundableMoney(db, saleId),
     });
   }
@@ -1486,6 +1495,23 @@ function parseRefundPayouts(
     parts.push({ ...parsed.method, amount });
   }
   return { input: { refundMethods: parts } };
+}
+
+/** A recorded refund as the till needs it: what to give back, and how. */
+function refundAnswer(db: Db, refund: { sale_id: string; receipt_number: string; total: number }, originalReceipt: string) {
+  const paidBack = db
+    .prepare('SELECT method, provider, provider_ref, amount FROM payments WHERE sale_id = ? ORDER BY created_at, rowid')
+    .all(refund.sale_id) as Array<{ method: string; provider: string | null; provider_ref: string | null; amount: number }>;
+  return {
+    refundSaleId: refund.sale_id,
+    receiptNumber: refund.receipt_number,
+    originalReceipt,
+    refundedTotal: refund.total,
+    // One method: kept for older tills. Split refunds list every part.
+    method: paidBack.length === 1 ? paidBack[0]!.method : null,
+    reference: paidBack.length === 1 ? paidBack[0]!.provider_ref : null,
+    payouts: paidBack.map((p) => ({ refundMethod: refundMethodName(p.method, p.provider), amount: p.amount, reference: p.provider_ref })),
+  };
 }
 
 function replayCheckout(
