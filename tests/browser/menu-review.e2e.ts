@@ -156,6 +156,7 @@ test('50. on a phone the open menu lies over the page: the page keeps its place 
   for (const name of ['Sell', 'Customers', 'Hire purchase', 'Payroll deductions']) {
     await tab(page, name).click();
     const content = page.locator(name === 'Sell' ? '#till-view main' : '.till-page');
+    if (name !== 'Sell') await expect(content).toContainText("isn't connected to the office");
     expect(await sideways(page), `${name}, menu folded`).toBeLessThanOrEqual(0);
     const before = await content.boundingBox();
 

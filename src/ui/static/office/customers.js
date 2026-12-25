@@ -1,7 +1,8 @@
 import { dayText, el } from '../shared/dom.js';
 import { newId } from '../shared/ids.js';
 import { moneyLong } from '../shared/money.js';
-import { badge, facts, field, input, matches, saveForm, table } from './parts.js';
+import { badge, facts, field, input, matches, saveForm, table } from '../shared/parts.js';
+import { staffKey } from '../shared/staff-number.js';
 import { privateDetails } from './private-details.js';
 
 const FIELDS = 'customer_id,full_name,staff_number,company,phone,email,is_active';
@@ -84,9 +85,8 @@ function customerForm(app, customer) {
     /** Two customers with one staff number couldn't be told apart in the employer's report. */
     async check(row) {
       if (!row.staff_number) return true;
-      const key = (number) => number.replace(/\s/g, '').toUpperCase().replace(/^0+/, '');
       const others = await app.connection.read('customers', { select: 'customer_id,full_name,staff_number', order: 'customer_id' });
-      const other = others.find((c) => c.customer_id !== id && c.staff_number && key(c.staff_number) === key(row.staff_number));
+      const other = others.find((c) => c.customer_id !== id && c.staff_number && staffKey(c.staff_number) === staffKey(row.staff_number));
       if (other) throw new Error(`${other.full_name} has this staff number already.`);
       return true;
     },

@@ -13,8 +13,9 @@
  * as they are, with their ids, listeners and hidden state, so app.js still
  * decides who sees them and the server still refuses what a role may not do.
  * New tabs either open an existing dialog the same way (Manage, then scroll
- * to the right form) or show a page. Pages for work the till cannot do yet say
- * so plainly and hold no controls.
+ * to the right form) or show a page. Pages with the office's data (tabs/) load
+ * when somebody opens them. Pages for work the till cannot do yet say so plainly
+ * and hold no controls.
  *
  * Layout ideas only, no code copied: 21st.dev "Sidebar Nav Group" and
  * "Collapsible sidebar" (grouped, foldable sections).
@@ -22,6 +23,7 @@
  * used for the fold and button presses; skipped when it is missing or when
  * the device asks for reduced motion.
  */
+import { syncText } from '../tabs/sync-text.js';
 
 const ALL = ['cashier', 'manager', 'admin'];
 const MANAGERS = ['manager', 'admin'];
@@ -49,6 +51,7 @@ export const ICONS = {
   import: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 18v-6M9 15l3 3 3-3"/>',
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h11"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  sync: '<path d="M20 11a8 8 0 0 0-14.5-3.6L3 10M4 13a8 8 0 0 0 14.5 3.6L21 14"/><path d="M3 5v5h5M21 19v-5h-5"/>',
 };
 
 /**
@@ -63,7 +66,7 @@ export const SECTIONS = [
       { key: 'sell', label: 'Sell', short: 'Sell', icon: 'sell', roles: ALL, page: 'sell' },
       { key: 'find', label: 'Find sale & refunds', short: 'Find', icon: 'find', roles: ALL, button: 'find-sale' },
       { key: 'customers', label: 'Customers', short: 'Customers', icon: 'customers', roles: ALL, page: 'customers' },
-      { key: 'hire', label: 'Hire purchase', short: 'Hire', icon: 'hire', roles: ALL, page: 'hire' },
+      { key: 'hire', label: 'Hire purchase', short: 'Hire', icon: 'hire', roles: MANAGERS, page: 'hire' },
       { key: 'payroll', label: 'Payroll deductions', short: 'Payroll', icon: 'payroll', roles: MANAGERS, page: 'payroll' },
     ],
   },
@@ -155,17 +158,17 @@ export function initials(name) {
 
 /* ------------------------------------------------------------------ pages */
 
+/** Pages with the office's data, in tabs/. "sync" opens from the "Last synced" line at the foot of the menu. */
+const OFFICE_PAGES = new Set(['customers', 'hire', 'payroll', 'sync']);
+const SYNC_ASKED_EVERY_MS = 60_000;
+
 const NOT_YET = 'Not available in the till yet';
 const PAGES = {
-  customers: { title: 'Customers', text: 'Customer records are kept on paper for now.' },
-  hire: { title: 'Hire purchase' },
-  payroll: { title: 'Payroll deductions', text: 'Deductions from staff pay are worked out on paper for now.' },
   suppliers: { title: 'Suppliers', text: 'Supplier details are kept on paper for now.' },
   history: { title: 'Sales history', text: 'To look up one sale, use Find sale & refunds. Managers can list sales in Reports.' },
   activity: { title: 'Activity log', text: 'The till records changes, but there is no screen to read them here yet.' },
   tills: { title: 'Tills & devices', text: 'A new till is paired once from its own login screen by an admin.' },
 };
-const HIRE_COLUMNS = ['Name of staff', 'Staff no.', 'District / station', 'Telephone', 'Item', 'Brand', 'Qty', 'Unit price', 'Interest', 'Total amount', 'Duration', 'Status'];
 
 function escapeText(text) {
   return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -192,14 +195,6 @@ function pageHtml(key) {
   let html = `<h1>${escapeText(page.title)}</h1>
     <div class="till-notice" role="status"><strong>${NOT_YET}</strong> — keep using the paper forms.</div>`;
   if (page.text) html += `<p class="till-muted">${escapeText(page.text)}</p>`;
-  if (key === 'hire') {
-    html += `<p class="till-muted">When hire purchase is built, agreements will be listed here with the same details as the shop's Goods Received Form.</p>
-      <div class="till-table-wrap"><table class="till-table">
-        <thead><tr>${HIRE_COLUMNS.map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead>
-        <tbody><tr><td colspan="${HIRE_COLUMNS.length}" class="till-empty">No agreements in the till. Agreements are on paper for now.</td></tr></tbody>
-      </table></div>
-      <p class="till-muted">The agreement form will also ask for the applicant's Ghana card no. and a witness: name, telephone, Ghana card no., digital address / house no. and signature.</p>`;
-  }
   return html;
 }
 
@@ -261,7 +256,6 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
   const page = doc.createElement('section');
   page.className = 'till-page';
   page.hidden = true;
-  page.setAttribute('aria-live', 'polite');
   tillView.append(page);
 
   const svg = (name) =>
@@ -309,6 +303,8 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
   let openOver = false;
   const isFolded = () => (narrow.matches ? !openOver : state.folded);
   const badges = {};
+  let syncStatus = null;
+  let syncLine = null;
 
   const storageKey = () => `till-menu:${user ? user.userId : '*'}`;
   const loadState = () => {
@@ -425,6 +421,15 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     text.append(strong, role);
     who.append(avatar, text);
     foot.append(who);
+    // Managers can open what the office hasn't got yet; everybody else only reads the line.
+    syncLine = doc.createElement(user && MANAGERS.includes(user.role) ? 'button' : 'p');
+    syncLine.className = `till-tab till-sync${current === 'sync' ? ' is-current' : ''}`;
+    if (syncLine.localName === 'button') {
+      syncLine.type = 'button';
+      syncLine.dataset.page = 'sync';
+    }
+    foot.append(syncLine);
+    showSync();
     if (logout) foot.append(logout);
     if (details && (details.address || details.phone)) {
       const address = doc.createElement('p');
@@ -452,19 +457,64 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     showPage();
   }
 
+  // The page with the office's data that is open now, and how often one was opened: an
+  // answer that comes when somebody has left the page, or logged out, is dropped.
+  let openPage = null;
+  let opened = 0;
+  function closePage() {
+    openPage = null;
+    opened += 1;
+    page.replaceChildren();
+  }
+
   function showPage() {
     doc.body.dataset.tillPage = current;
     const onSale = current === 'sell';
+    const isOffice = OFFICE_PAGES.has(current);
     main.hidden = !onSale;
     page.hidden = onSale;
-    if (!onSale) page.innerHTML = pageHtml(current);
-    if (!onSale) {
-      // A page's real buttons show only when the button they stand for is usable.
-      for (const proxy of page.querySelectorAll('[data-proxy]')) {
-        const original = doc.getElementById(proxy.dataset.proxy);
-        proxy.hidden = !original || original.hidden;
-      }
+    page.classList.toggle('office-parts', isOffice);
+    page.setAttribute('aria-live', isOffice ? 'off' : 'polite');
+    // The menu draws itself again often. What somebody is typing on a page has to stay.
+    if (isOffice && openPage === current) return;
+    closePage();
+    if (onSale) return;
+    if (isOffice) return openOfficePage();
+    page.innerHTML = pageHtml(current);
+    // A page's real buttons show only when the button they stand for is usable.
+    for (const proxy of page.querySelectorAll('[data-proxy]')) {
+      const original = doc.getElementById(proxy.dataset.proxy);
+      proxy.hidden = !original || original.hidden;
     }
+  }
+
+  async function openOfficePage() {
+    openPage = current;
+    const mine = opened;
+    const isOpen = () => mine === opened;
+    try {
+      const { openTab } = await import('../tabs/tabs.js');
+      if (isOpen()) await openTab(openPage, page, { user, isOpen, showSync });
+    } catch {
+      if (isOpen()) page.textContent = 'The till server does not answer. Try again in a moment.';
+    }
+  }
+
+  /** The line that says when the shop's records last reached the office. */
+  function showSync(status = syncStatus) {
+    syncStatus = status;
+    if (!syncLine) return;
+    syncLine.hidden = !status;
+    if (!status) return;
+    const { text, short, late } = syncText(status, new Date());
+    syncLine.innerHTML = `${svg('sync')}<span class="till-tab-label" data-short="${escapeText(short)}">${escapeText(text)}</span>`;
+    syncLine.classList.toggle('is-late', late);
+  }
+
+  async function refreshSync() {
+    if (!user) return;
+    // Without an answer the last known time stays, and gets old by itself.
+    showSync(await ask('/api/shop/status').catch(() => syncStatus));
   }
 
   /** Fold or unfold, with a spring when motion is allowed (Framer Motion's spring, stiffness 400, damping 40). */
@@ -503,6 +553,18 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     Promise.all(folding).then(clear, clear);
   }
 
+  /** Asks the till server something, as this till and whoever is logged in. */
+  async function ask(path) {
+    const headers = {};
+    const token = win.sessionStorage.getItem('till-token');
+    const device = win.localStorage.getItem('till-device');
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (device) headers['x-till-device'] = device;
+    const response = await win.fetch(path, { headers });
+    if (!response.ok) throw new Error(`${path}: ${response.status}`);
+    return response.json();
+  }
+
   async function refreshBadges() {
     if (!user) return;
     if (user.role === 'admin') {
@@ -513,18 +575,8 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
         badges.staff = 0;
       }
     }
-    try {
-      const headers = {};
-      const token = win.sessionStorage.getItem('till-token');
-      const device = win.localStorage.getItem('till-device');
-      if (token) headers.authorization = `Bearer ${token}`;
-      if (device) headers['x-till-device'] = device;
-      const response = await win.fetch('/api/payments/unconfirmed', { headers });
-      const rows = response.ok ? await response.json() : [];
-      badges.momo = Array.isArray(rows) ? rows.length : 0;
-    } catch {
-      badges.momo = 0;
-    }
+    const rows = await ask('/api/payments/unconfirmed').catch(() => []);
+    badges.momo = Array.isArray(rows) ? rows.length : 0;
     render();
   }
 
@@ -573,6 +625,7 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     if (target.dataset.manage) openManageAt(target.dataset.manage);
     if (target.dataset.page) {
       current = target.dataset.page;
+      closePage(); // The open tab pressed again: ask again.
       render();
       if (current === 'sell') doc.getElementById('product-search')?.focus();
     }
@@ -596,9 +649,11 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
       current = 'sell';
       render();
       refreshBadges();
-    }
+      refreshSync();
+    } else closePage();
   };
   new win.MutationObserver(sync).observe(tillView, { attributes: true, attributeFilter: ['hidden'] });
+  win.setInterval(refreshSync, SYNC_ASKED_EVERY_MS);
   wirePress(doc);
   sync();
 }

@@ -40,6 +40,9 @@ Counts change with every pull request, so they are in its description, not here.
 - `contract/shop-records.json` is a whole day as the till sends it, made by
   `npm run contract:emit-shop`. `TillSyncTest` puts it through the real `till_push` and
   compares the books.
+- The office's data on the till: who gets which list, a manager's PIN for customer details,
+  what waits in the queue and that nobody can read it there (`tests/shop-desk.test.ts`,
+  `tests/customer-details.test.ts`), and in a real browser `till-tabs.e2e.ts`.
 - Office pages: signing in, idle sign-out and lost answers (`tests/office-connection.test.ts`),
   what the till server gives out (`tests/office-page.test.ts`), and what the reader of the
   employer's file makes of real-looking spreadsheets (`tests/payroll-report.test.ts`). In a
@@ -62,10 +65,10 @@ Counts change with every pull request, so they are in its description, not here.
 | `HirePurchaseRulesTest` (36) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
 | `TillSyncTest` (23) | what the tills send: once each, in any order, two tills at once, one bad record, totals, stock, who may call |
 | `PrivateDetailsTest` (13) | Ghana cards, districts and witnesses: who sees them, masks, the activity log |
-| `PayrollRulesTest` (59) | monthly rows, the employer's report, the review list, payroll money, who may do what |
+| `PayrollRulesTest` (68) | monthly rows, the employer's report, the review list, payroll money and taking it back, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (35) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
+| `CleanReplayMigrationTest` (38) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.

@@ -1,13 +1,13 @@
 import { initials } from '../brand/side-menu.js';
 import { mounted } from '../brand/brand-bar.js';
 import { el, fill } from '../shared/dom.js';
+import { answered, isUnsure, LOST_ENTRY } from '../shared/parts.js';
 import { createConnection } from './connection.js';
 import { contractPage } from './contract.js';
 import { contractsPage } from './contracts.js';
 import { customerPage, customersPage } from './customers.js';
 import { showMenu, startMenuButton } from './menu.js';
 import { newContractPage } from './new-contract.js';
-import { answered, isUnsure, LOST_ENTRY } from './parts.js';
 import { payrollPage } from './payroll.js';
 import { settingsPage } from './settings.js';
 

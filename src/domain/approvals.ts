@@ -42,6 +42,7 @@ const APPROVAL_CAPABILITY: Record<string, Capability> = {
   'stock.adjust.large': 'stock.adjust.large',
   // A discount past the cashier limit is signed off by a manager, who may always discount.
   'sale.discount.approval': 'sale.discount.any',
+  'customer.details': 'customer.details',
 };
 
 export function createApproval(db: Db, input: CreateApprovalInput): ApprovalRow {

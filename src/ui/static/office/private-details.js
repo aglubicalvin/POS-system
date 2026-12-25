@@ -1,6 +1,6 @@
 import { el, fill, timeText, today } from '../shared/dom.js';
 import { newId } from '../shared/ids.js';
-import { ask, facts, field, input, saveForm } from './parts.js';
+import { ask, facts, field, input, saveForm } from '../shared/parts.js';
 
 const CARD = { maxlength: 20, placeholder: 'GHA-123456789-0' };
 

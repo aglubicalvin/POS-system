@@ -1,8 +1,10 @@
 import { dayText, el, monthText, timeText, today } from '../shared/dom.js';
 import { moneyLong, parseGhs, toGhsText } from '../shared/money.js';
 import {
-  ask, countOf, customerText, facts, field, formDialog, input, moneyInput, picker, readMoney, readReason, saveForm, seenInAccount, table,
-} from './parts.js';
+  ask, countOf, customerText, field, formDialog, input, moneyInput, picker, readMoney, readReason, saveForm, seenInAccount, table,
+} from '../shared/parts.js';
+import { payrollSums, payrollTable } from '../shared/payroll-list.js';
+import { staffKey } from '../shared/staff-number.js';
 import { importCard } from './payroll-import.js';
 
 /**
@@ -10,17 +12,6 @@ import { importCard } from './payroll-import.js';
  * and which of it has arrived in the bank. A line counts as money received only once an
  * admin records the bank transfer that brought it.
  */
-
-/** What `state` in payroll_month_overview means. */
-const STATES = {
-  expected: 'Waiting for the report',
-  missing: 'Not in the report',
-  review: 'Needs a decision',
-  matched: 'Matched, money not in yet',
-  part_paid: 'Part paid',
-  paid: 'Paid',
-  nothing_due: 'Nothing due',
-};
 
 const add = (rows, column) => rows.reduce((sum, row) => sum + row[column], 0);
 
@@ -47,13 +38,11 @@ async function settledBy(connection, people) {
       money.some(byReport) && 'from another month\'s deduction',
     ].filter(Boolean).join(' and ');
     const waived = add(mine, 'waived_amount') > 0;
-    const otherwise = waived ? 'Waived' : add(mine, 'paid_amount') > 0 ? 'Marked as paid in the old app' : STATES.nothing_due;
+    const otherwise = waived ? 'Waived' : add(mine, 'paid_amount') > 0 ? 'Marked as paid in the old app' : null;
     return [id, paid ? `Paid ${paid}${waived ? ', the rest waived' : ''}` : otherwise];
   }));
 }
 
-/** As the database compares them: "00 123" is "123". */
-const staffKey = (number) => number.replace(/\s/g, '').toUpperCase().replace(/^0+/, '');
 const isSame = (one, other) => one.trim().toUpperCase() === other.trim().toUpperCase();
 
 export async function payrollPage(app, asked) {
@@ -63,10 +52,11 @@ export async function payrollPage(app, asked) {
   const isChosen = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked ?? '');
   const month = isChosen ? asked : thisMonth;
   const where = { deduction_month: `eq.${month}` };
-  const [people, reports, receipts] = await Promise.all([
+  const [people, reports, booked, takenBack] = await Promise.all([
     connection.read('payroll_month_overview', { where, order: 'full_name,deduction_id' }),
     connection.read('payroll_reports', { where, order: 'imported_at,report_id' }),
     connection.read('payroll_receipts', { order: 'recorded_at,request_id' }),
+    connection.read('payroll_take_backs', { order: 'taken_back_at,request_id' }),
   ]);
   const all = reports.length === 0 ? [] : await connection.read('payroll_report_lines', {
     select: '*,customers(full_name)', where: { report_id: `in.(${reports.map((r) => r.report_id).join(',')})` }, order: 'staff_number,line_id',
@@ -77,18 +67,24 @@ export async function payrollPage(app, asked) {
     .map((line) => ({ ...line, file: report.file_name ?? timeText(report.imported_at) })));
   const of = (...states) => lines.filter((line) => states.includes(line.state));
   const [review, matched, done] = [of('review'), of('matched'), of('paid', 'set_aside')];
-  const transfers = receipts.filter((receipt) => lines.some((line) => line.receipt_id === receipt.request_id));
+  // A receipt's total stays as it was recorded; what was taken back since doesn't count.
+  const receipts = booked.map((receipt) => ({
+    ...receipt, total: receipt.total - add(takenBack.filter((back) => back.receipt_id === receipt.request_id), 'amount'),
+  }));
+  const isOf = (receipt) => (line) => line.receipt_id === receipt.request_id
+    || takenBack.some((back) => back.line_id === line.line_id && back.receipt_id === receipt.request_id);
+  // Also those of a discarded report: its money was taken back, but the whole amount may still be wrong.
+  const transfers = receipts.filter((receipt) => all.some(isOf(receipt)));
 
   const chosen = input('month', { value: month, max: thisMonth, onchange: () => chosen.value && app.go(`payroll/${chosen.value}`) });
   const count = { text: 'Count it', act: (line) => countIt(app, line, lines) };
   const aside = { text: 'Set aside', act: (line) => setAside(app, line) };
+  const back = { text: 'Take back', act: (line) => takeBack(app, line) };
   const note = { text: 'Add a note', act: (line) => addNote(app, line) };
 
   return [
     el('div', { class: 'office-head' }, el('h1', null, 'Payroll deductions'), field('Month', chosen)),
-    facts([
-      ['Received', el('strong', null, moneyLong(add(people, 'received_amount')))],
-      ['Still due', el('strong', null, moneyLong(add(people, 'due')))],
+    payrollSums(people, [
       ['Matched, money not in yet', moneyLong(add(matched, 'amount'))],
       ['Lines that need a decision', review.length],
     ]),
@@ -97,25 +93,16 @@ export async function payrollPage(app, asked) {
       table('Needs a decision', [
         ...LINE,
         { title: 'Why', long: true, cell: (line) => [line.reason, line.note && `Note: ${line.note}`].filter(Boolean).join('. ') },
-        buttons(isAdmin ? [count, aside] : [note]),
+        buttons(() => (isAdmin ? [count, aside] : [note])),
       ], review, ''),
     ],
     matched.length > 0 && [
       el('h2', null, 'Matched, money not in yet'),
-      isAdmin ? moneyForm(app, month, matched, receipts, buttons([aside])) : table('Matched lines', LINE, matched, ''),
+      isAdmin ? moneyForm(app, month, matched, receipts, buttons(() => [aside])) : table('Matched lines', LINE, matched, ''),
     ],
     isAdmin && (isChosen ? importCard(app, month, people, matched) : askMonth(app, thisMonth)),
     el('h2', null, `Due in ${monthText(month)}`),
-    el('p', null, 'Received is what came off the salary for this month, also when some of it paid another month.'),
-    table('Due this month', [
-      { title: 'Staff no.', cell: (row) => row.staff_number },
-      { title: 'Name', cell: (row) => el('a', { href: `#customer/${row.customer_id}` }, row.full_name) },
-      { title: 'Company', cell: (row) => row.company },
-      { title: 'Deduction', number: true, cell: (row) => moneyLong(row.amount) },
-      { title: 'Still due', number: true, cell: (row) => moneyLong(row.due) },
-      { title: 'Received', number: true, cell: (row) => moneyLong(row.received_amount) },
-      { title: 'State', cell: (row) => settled.get(row.deduction_id) ?? STATES[row.state] ?? row.state },
-    ], people, 'No instalment is due in this month.'),
+    payrollTable(people, (row) => el('a', { href: `#customer/${row.customer_id}` }, row.full_name), (row) => settled.get(row.deduction_id)),
     transfers.length > 0 && [
       el('h2', null, 'Bank transfers'),
       table('Bank transfers', [
@@ -131,7 +118,7 @@ export async function payrollPage(app, asked) {
       table('Received or set aside', [
         ...LINE,
         { title: 'State', long: true, cell: (line) => (line.state === 'paid' ? 'Received' : `Set aside: ${line.note ?? line.reason}`) },
-        ...(isAdmin ? [{ title: '', cell: (line) => line.state === 'set_aside' && small(count.text, line.staff_number, () => count.act(line)) }] : []),
+        ...(isAdmin ? [buttons((line) => [line.state === 'paid' ? back : count])] : []),
       ], done, ''),
     ],
     reports.length > 0 && [
@@ -159,10 +146,16 @@ const LINE = [
 ];
 
 const small = (text, about, act, css = '') => el('button', { type: 'button', class: `is-small ${css}`, 'aria-label': `${text}: ${about}`, onclick: act }, text);
-const buttons = (choices) => ({
+const buttons = (choicesOf) => ({
   title: '',
-  cell: (line) => el('div', { class: 'office-buttons' }, choices.map(({ text, act }) => small(text, line.staff_number, () => act(line)))),
+  cell: (line) => el('div', { class: 'office-buttons' }, choicesOf(line).map(({ text, act }) => small(text, line.staff_number, () => act(line)))),
 });
+
+const readWhole = (whole) => {
+  const total = readMoney(whole, 'the whole transfer');
+  if (total === 0) throw new Error('Enter the whole amount of the transfer, as the bank shows it.');
+  return total;
+};
 
 /** On the first days of a month everybody has last month's report in hand, so no month is filled in. */
 function askMonth(app, thisMonth) {
@@ -211,8 +204,7 @@ function moneyForm(app, month, lines, receipts, more) {
       const paid = chosen();
       if (paid.length === 0) throw new Error('Tick the lines that this transfer paid.');
       if (!reference.value.trim()) throw new Error('Enter the bank\'s transaction number.');
-      const total = readMoney(whole, 'the whole transfer');
-      if (total === 0) throw new Error('Enter the whole amount of the transfer, as the bank shows it.');
+      const total = readWhole(whole);
       if (!received.value) throw new Error('Choose the day the money came in.');
       seen.check();
       return { p_line_ids: paid.map((line) => line.line_id), p_received_on: received.value, p_reference: reference.value.trim(), p_transfer_total: total };
@@ -221,7 +213,7 @@ function moneyForm(app, month, lines, receipts, more) {
       title: `Record ${moneyLong(add(chosen(), 'amount'))} from ${countOf(chosen().length, 'line')}?`,
       lines: [
         `Transfer ${sent.p_reference} of ${moneyLong(sent.p_transfer_total)}, received on ${dayText(sent.p_received_on)}.`,
-        'Payments can\'t be taken back here, so check the amounts first.',
+        'Check the amounts first. A wrong line can be taken back later, with a reason.',
       ],
       button: 'Record this money',
     }),
@@ -270,21 +262,33 @@ async function countIt(app, line, lines) {
 /** A dialog that only asks why. */
 function reasonDialog(app, { title, lines, button, label = 'Why', what, save, saved }) {
   const why = input('text', { maxlength: 200 });
-  formDialog(app, { title, lines, button, fields: field(label, why, 'The activity log keeps this.'), read: () => readReason(why, what), save: (_, note) => save(note), saved: () => saved });
+  formDialog(app, { title, lines, button, fields: field(label, why, 'The activity log keeps this.'), read: () => readReason(why, what), save, saved: () => saved });
 }
 
 const setAside = (app, line) => reasonDialog(app, {
   title: `Set aside ${moneyLong(line.amount)} of staff number ${line.staff_number}?`,
   lines: ['It won\'t count for anybody. What is due stays due.'],
   button: 'Set aside', what: 'Say why it doesn\'t count.',
-  save: (note) => app.connection.call('admin_resolve_payroll_line', { p_line_id: line.line_id, p_count_it: false, p_note: note }),
+  save: (_, note) => app.connection.call('admin_resolve_payroll_line', { p_line_id: line.line_id, p_count_it: false, p_note: note }),
   saved: `The line of staff number ${line.staff_number} is set aside.`,
+});
+
+/** The money was recorded by mistake: another line, another month, or it never came. */
+const takeBack = (app, line) => reasonDialog(app, {
+  title: `Take back ${moneyLong(line.amount)} of staff number ${line.staff_number}?`,
+  lines: ['All payments that this line made stop counting. What it paid is owed again, and the line waits for a decision.'],
+  button: 'Take it back', what: 'Say why the money is taken back.',
+  // The receipt this page shows goes along, so money that was recorded since is never taken back.
+  save: (id, reason) => app.connection.call('admin_take_back_payroll_line', {
+    p_request_id: id, p_line_id: line.line_id, p_receipt_id: line.receipt_id, p_reason: reason,
+  }),
+  saved: `${moneyLong(line.amount)} of staff number ${line.staff_number} is taken back.`,
 });
 
 const addNote = (app, line) => reasonDialog(app, {
   title: `A note on staff number ${line.staff_number}`,
   button: 'Save the note', label: 'Note', what: 'Write the note first.',
-  save: (note) => app.connection.call('office_note_payroll_line', { p_line_id: line.line_id, p_note: note }),
+  save: (_, note) => app.connection.call('office_note_payroll_line', { p_line_id: line.line_id, p_note: note }),
   saved: 'The note is saved.',
 });
 
@@ -292,7 +296,7 @@ const discard = (app, report) => reasonDialog(app, {
   title: `Discard ${report.file_name ?? 'this report'}?`,
   lines: ['For the wrong file or the wrong month. None of its lines count then.'],
   button: 'Discard', what: 'Say why the report is discarded.',
-  save: (reason) => app.connection.call('admin_discard_payroll_report', { p_report_id: report.report_id, p_reason: reason }),
+  save: (_, reason) => app.connection.call('admin_discard_payroll_report', { p_report_id: report.report_id, p_reason: reason }),
   saved: 'The report is discarded.',
 });
 
@@ -304,7 +308,7 @@ function correct(app, receipt) {
     lines: [`It is recorded with ${moneyLong(receipt.transfer_total)}. What the customers paid stays as it is.`],
     fields: [field('Whole transfer in GHS', whole, 'As the bank shows it.'), field('Why', why, 'The activity log keeps this.')],
     button: 'Correct it',
-    read: () => ({ total: readMoney(whole, 'the whole transfer'), reason: readReason(why, 'Say why it is corrected.') }),
+    read: () => ({ total: readWhole(whole), reason: readReason(why, 'Say why it is corrected.') }),
     // The amount this page showed goes along, so somebody else's correction is never undone.
     save: (id, { total, reason }) => app.connection.call('admin_correct_payroll_transfer', {
       p_request_id: id, p_reference: receipt.reference, p_from: receipt.transfer_total, p_transfer_total: total, p_reason: reason,

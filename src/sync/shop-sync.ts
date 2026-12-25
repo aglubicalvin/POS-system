@@ -1,6 +1,8 @@
 import { all, get, nowIso, run, transaction, type Db, type SqlValue } from '../db/db.ts';
+import { forgetSentEntries, isCustomerRecord, removeEntry } from '../domain/customer-details.ts';
 import { queueChangedRows, STAFF_FIELDS } from '../domain/outbox-rows.ts';
 import { findEvent, markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
+import type { Sealer } from '../domain/sealed-payload.ts';
 import { toSyncEvent } from './client.ts';
 import { applyOfficeStock, followOfficePrices } from './office-changes.ts';
 import { ShopError, type OfficeCopy, type RecordAnswer, type ShopClient, type ShopRecord } from './shop-client.ts';
@@ -17,6 +19,7 @@ import { ShopError, type OfficeCopy, type RecordAnswer, type ShopClient, type Sh
  *   manager and tried again later; the others go on. When Supabase itself is in trouble,
  *   no record gets the blame.
  * - Without internet it tries again, less and less often, and nothing is lost.
+ * - Customers typed in at a till wait sealed. They are opened here, just before they are sent.
  */
 
 /** Supabase gives the public key 3 seconds for a call. Fifty sales take a tenth of one. */
@@ -50,11 +53,15 @@ export interface SyncProblem {
   at: string;
   refused: boolean;
   reason: string;
+  /** Only customer details can be taken out. A sale, a payment or stock has to arrive. */
+  canRemove: boolean;
 }
 
 export interface ShopSyncOptions {
   /** The server PC's own till. Changes that belong to no till are sent in its name. */
   deviceId?: string;
+  /** Opens the customer details that wait in the outbox. */
+  sealer?: Sealer;
   everyMs?: number;
   log?: (message: string) => void;
 }
@@ -63,6 +70,7 @@ export class ShopSync {
   readonly #db: Db;
   readonly #shop: Pick<ShopClient, 'push' | 'pull'>;
   readonly #deviceId: string;
+  readonly #sealer: Sealer | undefined;
   readonly #everyMs: number;
   readonly #log: (message: string) => void;
 
@@ -80,6 +88,7 @@ export class ShopSync {
     this.#db = db;
     this.#shop = shop;
     this.#deviceId = options.deviceId ?? 'server';
+    this.#sealer = options.sealer;
     this.#everyMs = options.everyMs ?? EVERY_MS;
     this.#log = options.log ?? (() => {});
   }
@@ -113,6 +122,12 @@ export class ShopSync {
     await this.syncNow();
   }
 
+  /** Take out customer details that a manager doesn't want sent. Returns how many records. */
+  async remove(eventId: string, by: { userId: string; deviceId: string }): Promise<number> {
+    while (this.#running) await this.#running;
+    return removeEntry(this.#db, eventId, by);
+  }
+
   status(): SyncStatus {
     const counts = get<{ refused: number; all_of_them: number }>(
       this.#db,
@@ -137,11 +152,12 @@ export class ShopSync {
       limit,
     ).map((row) => ({
       eventId: row.event_id,
-      what: describe(row),
+      what: isCustomerRecord(row) ? this.#describeCustomer(row) : describe(row),
       till: row.till ?? row.device_id,
       at: row.created_at,
       refused: row.status === 'failed',
       reason: row.last_error ?? '',
+      canRemove: isCustomerRecord(row),
     }));
   }
 
@@ -175,9 +191,10 @@ export class ShopSync {
       }
       // This fails as well when Supabase is in trouble. So whoever fails after it is to blame.
       await this.#askOffice();
-      for (const row of sent.alone) {
-        if (findEvent(this.#db, row.event_id)?.status === 'acked') continue; // a newer record took its place
-        await this.#send([row]).catch((error) => markFailed(this.#db, row.event_id, blame(error).message));
+      for (const { event_id: id } of sent.alone) {
+        const row = findEvent(this.#db, id); // as it is now: a newer record may have taken its place, or a part of it
+        if (!row || row.status === 'acked') continue;
+        await this.#send([row]).catch((error) => markFailed(this.#db, id, blame(error).message));
       }
       this.#keep('last_synced_at', nowIso());
       if (this.#problem !== null) this.#log('sync works again');
@@ -226,8 +243,33 @@ export class ShopSync {
   }
 
   async #send(rows: OutboxRow[]): Promise<{ saved: number; waiting: number }> {
-    const { results } = await this.#shop.push(rows.map(toShopRecord), this.#stop.signal);
+    const records = this.#toShopRecords(rows);
+    if (records.length === 0) return { saved: 0, waiting: 0 };
+    const { results } = await this.#shop.push(records, this.#stop.signal);
     return settle(this.#db, rows, results);
+  }
+
+  /** As they are sent. Details that this shop key can't open step aside for a manager to see. */
+  #toShopRecords(rows: OutboxRow[]): ShopRecord[] {
+    return rows.flatMap((row) => {
+      const record = toShopRecord(row);
+      if (!isCustomerRecord(row)) return [record];
+      const payload = this.#sealer?.open(record.payload);
+      if (payload) return [{ ...record, payload }];
+      markFailed(this.#db, row.event_id, 'typed in before the shop key changed: remove it here and type it in again');
+      return [];
+    });
+  }
+
+  #describeCustomer(row: OutboxRow): string {
+    const values = this.#sealer?.open(JSON.parse(row.payload));
+    if (!values) return 'Customer details';
+    if (row.event_type === 'customer.added') return `New customer: ${values.fullName}`;
+    const known = this.#copy?.data.customers.find((customer) => customer.customer_id === row.aggregate_id)?.full_name;
+    const added = known ?? this.#sealer?.open(JSON.parse(
+      get<{ payload: string }>(this.#db, "SELECT payload FROM outbox WHERE event_type = 'customer.added' AND aggregate_id = ?", row.aggregate_id)?.payload ?? '{}',
+    ))?.fullName;
+    return `${row.event_type === 'hp.witness_saved' ? 'Witness' : 'Private details'} of ${added ?? 'a customer'}`;
   }
 
   async #askOffice(): Promise<void> {
@@ -242,6 +284,7 @@ export class ShopSync {
     transaction(this.#db, () => {
       for (const change of answer.stock) applyOfficeStock(this.#db, change);
       followOfficePrices(this.#db, this.#copy?.data.prices ?? [], this.#deviceId);
+      forgetSentEntries(this.#db);
       this.#keep('first_pull_at', first ?? answer.at);
       this.#keep('last_pull_at', answer.at);
     });
@@ -331,5 +374,7 @@ function describe(row: OutboxRow): string {
       return `Staff: ${payload.full_name}`;
     case 'product.upserted':
       return `Product ${payload.sku} ${payload.name}`;
+    default:
+      return 'Record';
   }
 }
