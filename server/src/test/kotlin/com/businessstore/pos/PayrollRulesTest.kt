@@ -643,6 +643,8 @@ class PayrollRulesTest {
         assertEquals(listOf("3000", "0", "3000", "paid"), month(kojo))
         decide(line("S-1", 3_000), count = true, note = "The first report was right")
         markPaid(line("S-1", 3_000), total = 6_000, reference = "BNK-2")
+        assertEquals(listOf("3000", "0", "3000", "review"), month(esi)) // the second report's line still waits
+        decide(line("S-1", 2_000), count = false, note = "The first report was right")
         assertEquals(listOf("3000", "0", "3000", "paid"), month(esi))
         assertBooksAgree()
     }
@@ -697,6 +699,8 @@ class PayrollRulesTest {
         report("S-1" to 30_000L)
         decide(line("S-1", 30_000), count = true, note = "That is what came in")
         markPaid(line("S-1", 30_000), total = 30_000)
+        assertEquals(listOf("32500", "2500", "30000", "review"), month(esi)) // the line that was taken back still waits
+        decide(line("S-1", 32_500), count = false, note = "Only GHS 300.00 came in")
         assertEquals(listOf("32500", "2500", "30000", "part_paid"), month(esi))
         refusedCorrection("GHS 300.00 of this transfer is already recorded", 29_999, from = 30_000)
         assertBooksAgree()
