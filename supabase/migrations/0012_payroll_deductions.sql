@@ -797,6 +797,18 @@ begin
       having sum(least(s.owed, greatest(l.amount - s.before, 0))) > 0
        order by s.contract_id
     loop
+      -- A contract whose balance and instalments disagree is left alone by 0011. Say whose
+      -- money it is and what to do next, instead of 0011's bare message.
+      if exists (
+        select 1 from public.hire_purchase_contracts c
+         where c.contract_id = part.contract_id
+           and c.remaining_balance <> (
+             select coalesce(sum(i.amount - i.paid_amount - i.waived_amount), 0)
+               from public.hire_purchase_payments i where i.contract_id = c.contract_id)
+      ) then
+        raise exception '%: % came in, but a contract''s balance does not match what its instalments still owe, so nothing was put on it. Nothing was saved. Check the customer''s contracts first, then record this line again.',
+          l.full_name, public.ghs_text(l.amount);
+      end if;
       perform public.hp_lock_contract(part.contract_id);
       perform public.hp_receive(part.contract_id, public.payroll_booking_id(l.line_id, part.contract_id),
         part.amount, 'payroll_deduction', v_reference, p_received_on, l.line_id);
@@ -913,8 +925,9 @@ select d.deduction_id, d.deduction_month, d.customer_id, c.staff_number, c.full_
 
 -- The customer list used to add up what was still owed. It now shows what came in.
 -- A row recorded by hand before 0012 stays history once that month's monthly row has money:
--- it was the same deduction, so it is not counted a second time. A contract's old row is
--- different: its money is for all the contract's instalments, so it is always counted.
+-- it was the same deduction, so it is not counted a second time. A row tied to a sale is
+-- different: a contract's old row is money for all its instalments, and an ordinary sale
+-- is another debt, so both are always counted.
 create or replace view public.customer_purchase_summary
 with (security_invoker = true) as
 with sales_by_customer as (
@@ -926,8 +939,8 @@ with sales_by_customer as (
 ), deductions_by_customer as (
   select d.customer_id,
     coalesce(sum(case when d.from_schedule
-                        or exists (select 1 from public.hire_purchase_contracts c where c.sale_id = d.sale_id)
-                        or not exists (
+                       or d.sale_id is not null
+                       or not exists (
                           select 1 from public.payroll_deductions m
                            where m.customer_id = d.customer_id and m.deduction_month = d.deduction_month
                              and m.from_schedule and m.received_amount > 0

@@ -113,10 +113,11 @@ check the change and keep the balances in step.
 `matched`, `part_paid`, `paid`, `nothing_due` or `missing`. `part_paid` means that money came off
 the salary for that month and something is still due; `paid`, that nothing is due any more.
 `review` comes first: a line waiting for a decision shows as `review` even when the month is
-already `part_paid` or `paid`. `received_amount` is the money: a paid month can also have been
-paid partly by hand, or waived. In `customer_purchase_summary`, a row recorded by hand before
-`0012` is counted only until that month's monthly row has money, so the same month is not
-counted twice.
+already `part_paid`, `paid` or `matched`. `received_amount` is the money: a paid month can also
+have been paid partly by hand, or waived. In `customer_purchase_summary`, a row recorded by hand
+without a sale before `0012` is counted only until that month's monthly row has money, so the
+same month is not counted twice; a row tied to a sale (a contract's old row, or an ordinary
+sale's) is always counted.
 
 Example:
 
