@@ -642,11 +642,15 @@ async function sendCheckout(body) {
 /**
  * Say why a sale was refused. On a narrow screen only the first lines of the cart
  * may show, and the reason would lie over Sell: then scroll until it stands above.
+ * Twice, because a Sell that was cut off by the screen's edge moves up at first.
  */
 function showRefused(text) {
   $('checkout-error').textContent = text;
-  const [why, sell] = [$('checkout-error'), $('checkout')].map((element) => element.getBoundingClientRect());
-  if (why.bottom > sell.top && why.top < sell.bottom) window.scrollBy(0, why.bottom - sell.top + 8);
+  for (let round = 0; round < 2; round += 1) {
+    const [why, sell] = [$('checkout-error'), $('checkout')].map((element) => element.getBoundingClientRect());
+    if (why.bottom <= sell.top || why.top >= sell.bottom) return;
+    window.scrollBy(0, why.bottom - sell.top + 8);
+  }
 }
 
 async function checkout(approval) {
