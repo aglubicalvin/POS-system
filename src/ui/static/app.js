@@ -1051,6 +1051,7 @@ async function sendImport(dryRun) {
 
 function showImport(result) {
   const { rows, summary } = result;
+  $('import-summary').className = result.ok ? '' : 'import-problem';
   $('import-summary').textContent = result.ok
     ? `${summary.rows} row(s) look good.${result.dryRun ? ' Press Import to save them.' : ''}`
     : `${summary.errors} of ${summary.rows} row(s) have problems. Nothing was saved: fix the file and preview again.`;

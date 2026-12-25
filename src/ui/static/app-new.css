@@ -801,7 +801,8 @@
   font-weight: 600;
 }
 
-[data-ui='new'] dialog .print-problem:not(:empty) {
+[data-ui='new'] dialog .print-problem:not(:empty),
+[data-ui='new'] dialog .import-problem:not(:empty) {
   padding: var(--ui-space-2) var(--ui-space-3);
   border-left: 4px solid var(--ui-danger);
   background: var(--ui-danger-bg);
@@ -1218,12 +1219,12 @@
   --menu-now: var(--menu-folded);
 }
 
-[data-ui='new'] #till-view {
+[data-ui='new'] .brand-bar ~ #till-view {
   padding: calc(var(--brand-bar-height) + var(--brand-line)) 0 0 var(--menu-now);
 }
 
-/* Every header control now lives in the banner or the menu. */
-[data-ui='new'] #till-view > header {
+/* Every header control now lives in the banner or the menu. If their files can't load, the header stays. */
+[data-ui='new'] .brand-bar ~ #till-view > header {
   display: none;
 }
 
@@ -1643,6 +1644,30 @@
   min-height: 64px;
   font-size: 1.5rem;
   box-shadow: 0 -10px 12px var(--ui-surface), 0 16px 0 var(--ui-surface);
+}
+
+/* Why a sale was refused stands right above Sell and, like Sell, is always in view. */
+[data-ui='new'] #cart #checkout,
+[data-ui='new'] #cart #void-cart,
+[data-ui='new'] #cart #payment-status {
+  order: 1;
+}
+
+[data-ui='new'] #checkout-error:not(:empty) {
+  position: sticky;
+  bottom: calc(64px + var(--ui-space-2));
+  z-index: 2;
+}
+
+/* On a narrow screen the page can be scrolled past the scan message: pin it under the banner. */
+@media (max-width: 860px) {
+  [data-ui='new'] #scan-message:not(:empty) {
+    position: fixed;
+    top: calc(var(--brand-bar-height) + var(--brand-line) + var(--ui-space-2));
+    left: calc(var(--menu-now) + var(--ui-space-4));
+    right: var(--ui-space-4);
+    z-index: 2;
+  }
 }
 
 /* ----------------------------------------- status: never colour alone */

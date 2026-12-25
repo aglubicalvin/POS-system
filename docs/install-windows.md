@@ -101,7 +101,9 @@ Firewall with Advanced Security*: a block rule wins over the till's allow rule.
   go back to the old look on one PC, close the till, add `?ui=old` to the address
   in the desktop shortcut's Target (right-click it > Properties), so that it ends
   in `/?ui=old"`, and open the till with it once. That PC then keeps the old look,
-  also after a restart. `?ui=new` brings the new look back the same way.
+  also after a restart. `?ui=new` brings the new look back the same way. On a PC
+  that got its shortcuts before 26 December 2026, run the script again first:
+  those shortcuts ask for the new look every time.
 - If the till PCs share a Microsoft account that backs the desktop up to OneDrive,
   turn that backup off on them. Otherwise one PC's shortcut replaces the others',
   with the wrong address in it.
