@@ -590,6 +590,48 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `money is refused with the customer's name when a mismatched contract would take a share`() {
+        val stale = contract(esi, 6_000, months = 1)
+        mismatched(stale, 20_000) // the balance says GHS 200; its instalment still owes GHS 60
+        report("S-1" to 20_000L)
+        val line = line("S-1", 20_000)
+        decide(line, count = true, note = "The contract still shows GHS 200")
+        val before = everything()
+        val refused = office.refused(
+            admin, "Esi Customer: GHS 200.00 came in, but a contract's balance does not match what its instalments still owe",
+            paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 20_000L,
+        )
+        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertEquals(before, everything(), "no receipt, no paid line, no received amount, no share")
+        assertEquals("0", office.value("SELECT count(*) FROM payroll_receipts"))
+        assertEquals("matched", state(line))
+        assertEquals("0", received(esi))
+    }
+
+    @Test
+    fun `a hand row for an ordinary sale is still counted when the month has report money`() {
+        contract(esi, 6_000, months = 2)
+        office.run(
+            "INSERT INTO users (user_id, device_id, full_name, role, mfa_enabled, failed_attempts, is_active, created_at, updated_at) " +
+                "VALUES ('cashier-1', NULL, 'Ama', 'cashier', FALSE, 0, TRUE, now(), now())",
+        )
+        office.run(
+            "INSERT INTO sales (sale_id, device_id, receipt_number, cashier_id, currency, subtotal, discount_total, tax_total, " +
+                "total, kind, status, sync_state, created_at, customer_id) " +
+                "VALUES ('SALE-1', 'till-1', 'TILL1-1', 'cashier-1', 'GHS', 4000, 0, 0, 4000, 'sale', 'completed', 'synced', now(), ?)",
+            esi,
+        )
+        office.run(
+            "INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status, received_amount) " +
+                "VALUES (?, 'SALE-1', 4000, ?, 'paid', 4000)",
+            esi, month,
+        )
+        report("S-1" to 3_000L)
+        markPaid(line("S-1", 3_000), total = 3_000)
+        assertEquals("7000", received(esi), "an ordinary sale's hand row is a different debt from this month's instalments")
+    }
+
+    @Test
     fun `a month recorded on the phone before 0012 is not counted again once the report pays it`() {
         office.run(
             "INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status, received_amount) " +
