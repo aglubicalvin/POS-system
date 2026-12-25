@@ -18,7 +18,8 @@ const newLook = (page: Page) =>
 
 const menu = (page: Page) => page.locator('nav.till-menu');
 const tab = (page: Page, name: string) => menu(page).getByRole('button', { name, exact: true });
-const labels = (page: Page) => menu(page).locator('.till-tab .till-tab-label:visible').allTextContents();
+/** The line at the foot says when the till last synced: it looks like a tab, but isn't one. */
+const labels = (page: Page) => menu(page).locator('.till-tab:not(.till-sync) .till-tab-label:visible').allTextContents();
 
 test('34. the menu button folds the menu to an icon strip with the top section only, and opens it again', async ({ page, till }) => {
   await newLook(page);
@@ -67,7 +68,7 @@ test('35. sections fold with their chevron, "Show N more" reveals the rest, and 
 });
 
 const ROLE_TABS = {
-  cashier: ['Sell', 'Find sale & refunds', 'Customers', 'Hire purchase', 'Sales history', 'Cash-up & Z-reports', 'Unconfirmed MoMo'],
+  cashier: ['Sell', 'Find sale & refunds', 'Customers', 'Sales history', 'Cash-up & Z-reports', 'Unconfirmed MoMo'],
   manager: [
     'Sell', 'Find sale & refunds', 'Customers', 'Hire purchase', 'Payroll deductions',
     'Products', 'Goods received', 'Suppliers',
@@ -94,6 +95,7 @@ for (const [role, name, pin] of [
     await expect(tab(page, 'Sell')).toHaveAttribute('aria-current', 'page');
     expect(await labels(page)).toEqual([...ROLE_TABS[role]]);
     await expect(menu(page).locator('.till-menu-who')).toContainText(name);
+    await expect(menu(page).locator('.till-sync')).toHaveText('Not connected to the office');
   });
 }
 
@@ -135,10 +137,16 @@ test('37. every existing screen opens from the menu, and tabs with no backend sa
   await expect(tab(page, 'Cash-up & Z-reports')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#till-view main')).toBeHidden();
 
+  // Their data comes from the office, and this till isn't connected to one.
+  for (const name of ['Customers', 'Hire purchase', 'Payroll deductions']) {
+    await tab(page, name).click();
+    await expect(page.locator('.till-page h1')).toHaveText(name);
+    await expect(page.locator('.till-page')).toContainText("This till isn't connected to the office yet.");
+    await expect(page.locator('.till-page button, .till-page input, .till-page select')).toHaveCount(0);
+  }
+  await expect(menu(page)).toContainText('Not connected to the office');
+
   for (const [tabName, title] of [
-    ['Customers', 'Customers'],
-    ['Hire purchase', 'Hire purchase'],
-    ['Payroll deductions', 'Payroll deductions'],
     ['Suppliers', 'Suppliers'],
     ['Activity log', 'Activity log'],
     ['Tills & devices', 'Tills & devices'],
@@ -149,10 +157,6 @@ test('37. every existing screen opens from the menu, and tabs with no backend sa
     await expect(page.locator('.till-page')).toContainText('Not available in the till yet');
     // No working-looking buttons on a page with no backend.
     await expect(page.locator('.till-page button, .till-page input, .till-page select')).toHaveCount(0);
-  }
-  for (const column of ['Name of staff', 'Staff no.', 'District / station', 'Telephone', 'Item', 'Brand', 'Qty', 'Unit price', 'Interest', 'Total amount', 'Duration', 'Status']) {
-    await tab(page, 'Hire purchase').click();
-    await expect(page.locator('.till-page th', { hasText: column }).first()).toBeVisible();
   }
 
   await tab(page, 'Sell').click();
@@ -168,15 +172,15 @@ test('38. keyboard only: fold the menu, unfold it, and open a tab with Enter', a
   await expect(page.locator('.brand-bar .brand-menu-button')).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Space');
   await expect(page.locator('.brand-bar .brand-menu-button')).toHaveAttribute('aria-expanded', 'true');
-  // Tab forward until the Hire purchase tab has focus, then open it.
+  // Tab forward until the Customers tab has focus, then open it.
   for (let i = 0; i < 30; i += 1) {
     await page.keyboard.press('Tab');
     const focused = await page.evaluate(() => (globalThis as any).document.activeElement?.textContent?.trim());
-    if (focused === 'Hire purchase') break;
+    if (focused === 'Customers') break;
   }
   await page.keyboard.press('Enter');
-  await expect(page.locator('.till-page h1')).toHaveText('Hire purchase');
-  await expect(tab(page, 'Hire purchase')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.till-page h1')).toHaveText('Customers');
+  await expect(tab(page, 'Customers')).toHaveAttribute('aria-current', 'page');
   // Every menu tab is at least 44px tall.
   for (const box of await menu(page).locator('.till-tab:visible').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) {
     expect(box).toBeGreaterThanOrEqual(44);
@@ -276,6 +280,7 @@ test('39. no blue colour is left on any new-look screen (the logo image aside)',
   await page.click('#report-close');
 
   await tab(page, 'Hire purchase').click();
+  await expect(page.locator('.till-page .till-notice')).toBeVisible();
   await sweep('hire purchase');
   await tab(page, 'Products').click();
   await sweep('manage');

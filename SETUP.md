@@ -184,22 +184,50 @@ guarantee and reports `database_identity=confirmed_by_tls_and_expected_target`
 when the session does not expose a project suffix. The project identity is
 ultimately the operator's `POS_EXPECTED_TARGET` assertion, backed by verified TLS.
 
-To apply migrations `0001`-`0014` afterwards (deliberate, separate step):
+### A new, empty project for the shop, in one go
+
+This is the short way for staging and production, without a database password on
+the PC:
+
+```powershell
+npm run supabase:new-project
+Get-Content supabase\.temp\new-project.sql -Raw -Encoding UTF8 | Set-Clipboard
+```
+
+The file holds the baseline and every migration, and records them in the history.
+Open the **new** project's SQL Editor, paste all of it and run it once. The
+dashboard asks whether you are sure, because the file also changes and drops things
+it has just made. It does everything or nothing, and refuses a project that already
+has tables. CI sets up a throwaway Supabase with the same file on every pull request.
+
+Then go on with *Check the project*, and **leave out *One migration at a time***: the file
+holds them all, and running an old one again would bring its old rules back.
+
+### One migration at a time
+
+To apply migrations `0001`-`0015` after the baseline (deliberate, separate step):
 
 ```bash
 supabase projects list
-for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
+(for f in 0001_admin_foundation 0002_product_management 0003_dashboard_aggregation_and_authz \
          0004_rpc_search_path_hardening 0005_customers_payroll_hirepurchase \
          0006_phase43_workflows 0007_mobile_money_reconciliation \
          0008_authorize_admin_policies 0009_phase47_faults \
          0010_lock_open_tables 0011_hire_purchase_rules \
-         0012_payroll_deductions 0013_private_details 0014_till_sync; do
-  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql"
-done
+         0012_payroll_deductions 0013_private_details 0014_till_sync \
+         0015_payroll_take_back; do
+  supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql" || exit 1
+done)
 ```
 
-The baseline must come first: 0001 references the canonical POS tables. Verify
-afterwards:
+The baseline must come first: 0001 references the canonical POS tables. Each one runs
+once, in this order. At the first error the loop stops and reports it: the brackets keep
+`exit` from closing your terminal. Don't use `supabase db push`
+here: it takes the `.rollback.sql` files for migrations too.
+
+### Check the project
+
+With a database login, `ProbeState` counts what is there:
 
 ```bash
 cd server/tools && javac ProbeState.java
@@ -207,8 +235,8 @@ CHECK_URL=jdbc:postgresql://<host>:5432/postgres CHECK_USER=… CHECK_PASS=… \
 PROBE_CONFIRM=yes java -cp .:<postgresql.jar> ProbeState
 ```
 
-Expected: 41 tables, all with row level security, 7 views, 37 policies,
-89 functions, 11 triggers.
+Expected: 42 tables, all with row level security, 7 views, 38 policies,
+90 functions, 11 triggers.
 
 Then run this check in the Supabase SQL editor (it only reads). It must return
 **no rows**. A row is a table without access rules, a view that skips the rules of
@@ -317,12 +345,34 @@ What is new is sent every 20 seconds. Without internet the tills go on selling, 
 till server tries again, at least every 5 minutes, until everything has arrived. Each
 record has an ID, so one that is sent twice is saved once.
 
+The foot of the till's menu says when it last synced (new look). Managers press it to see what
+the office hasn't got yet, and why.
+
 - A secret (`sb_secret_…`) or `service_role` key never belongs on a till PC. The till
   refuses to start with one.
 - The shop key can send records and fetch what managers see on the till, nothing else.
   `till.config.json` holds it, so keep that file for administrators and the till's service.
 - If the PC is stolen or sold, an admin cancels its key. It stops working at once.
+- Before you change the shop key, look that nothing waits to be sent. Customer details typed
+  at a till wait locked with that key: with another one they have to be typed in again.
 - To stop sending, take `sync` out of `till.config.json` and restart the till server.
+
+### The office pages
+
+`/office` on the till server, for managers and admins: hire purchase, payroll deductions,
+customers and their private details, the interest rate and the shop keys. They work as soon as `till.config.json` knows the project
+(step 1 above), and they need internet.
+
+- **Who gets in:** an account under Authentication → Users in Supabase, with a row in
+  `profiles` that is active and has the role `admin` or `manager`. The phone app's admin
+  signs in with the same e-mail and password. A till PIN doesn't work there.
+- **Use them on the server PC** (`http://127.0.0.1:8787/office`). They open on the other PCs
+  too, but there the page comes over the shop network without protection: somebody on that
+  network could change it and catch the password. The page says so.
+- Nothing is saved on the PC but the sign-in, in that browser tab. It ends after 15
+  minutes without use, when the tab closes, or with **Sign out**.
+- The first time, an admin sets the interest rate under Settings: no contract can be made
+  before that.
 
 ## 8. AI agents and MCP
 

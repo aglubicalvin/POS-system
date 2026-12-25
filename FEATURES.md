@@ -13,8 +13,8 @@ and correspond to `docs/roadmap.md`.
 | F4 | Money integrity | integer pesewas end to end, server-side recompute | P0 | S | done |
 | F5 | Till auth | PIN login bound to device, Argon2id, lockout | P0 | M | done |
 | F6 | Admin auth | Supabase session + RLS `is_admin()`, SecureStore | P0 | M | done |
-| F7 | Customers & payroll | records, one deduction per month, employer's report with a review list, private details for managers and admins, purchase summary | P1 | M | database done; office pages next |
-| F8 | Hire purchase | contracts with interest, schedule, part payments, late status, waiving | P1 | L | database done; office pages next |
+| F7 | Customers & payroll | records, one deduction per month, employer's report with a review list, private details for managers and admins, purchase summary | P1 | M | database, office pages and the till's pages done |
+| F8 | Hire purchase | contracts with interest, schedule, part payments, late status, waiving | P1 | L | database, office pages and the till's page done |
 | F9 | MoMo reconciliation | idempotent RPC, mismatch refusal | P1 | M | done |
 | F10 | Faults & approvals | supervisor lifecycle, payment blocking, queue | P1 | L | done |
 | F11 | Reporting | daily sales, stock, review queue, discrepancies, dashboard | P1 | M | done |
@@ -71,7 +71,7 @@ and correspond to `docs/roadmap.md`.
 | Feature | Objects |
 | --- | --- |
 | F6 | `profiles`, `is_admin()`, 0008 policy retarget |
-| F7 | `customers`, `customer_private_details`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections`, `payroll_month_overview`, `customer_purchase_summary` |
+| F7 | `customers`, `customer_private_details`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections`, `payroll_take_backs`, `payroll_month_overview`, `customer_purchase_summary` |
 | F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hire_purchase_witnesses`, `hp_settings`, `hire_purchase_overview` |
 | F9 | reconcile RPC (0007) |
 | F10 | `faults`, `approval_queues`, `is_supervisor()`, `payments.blocked` (0009) |
@@ -107,7 +107,7 @@ screen list.
 | F1/F2/F3 | `till_push`, `till_pull` (the rollout's way); `POST /sync`, `GET /sync/pull` on the Kotlin server |
 | F5 | `POST /devices`, till PIN check (local) |
 | F6 | Supabase Auth + PostgREST reads |
-| F7/F8 | `admin_set_hp_rate`, `admin_quote_hire_purchase`, `admin_create_hire_purchase_contract`, `admin_record_hp_payment`, `admin_reverse_hp_payment`, `admin_waive_hp_installment`, `admin_preview_payroll_report`, `admin_import_payroll_report`, `admin_resolve_payroll_line`, `admin_mark_payroll_paid`, `admin_correct_payroll_transfer`, `admin_discard_payroll_report`, `office_note_payroll_line`, table reads |
+| F7/F8 | `admin_set_hp_rate`, `admin_quote_hire_purchase`, `admin_create_hire_purchase_contract`, `admin_record_hp_payment`, `admin_reverse_hp_payment`, `admin_waive_hp_installment`, `admin_preview_payroll_report`, `admin_import_payroll_report`, `admin_resolve_payroll_line`, `admin_mark_payroll_paid`, `admin_take_back_payroll_line`, `admin_correct_payroll_transfer`, `admin_discard_payroll_report`, `office_note_payroll_line`, table reads |
 | F9 | `admin_reconcile_mobile_money_payment` |
 | F10 | `faults` table writes (supervisor), `process_approval_queues` |
 | F11 | `GET /reports/*`, dashboard views |

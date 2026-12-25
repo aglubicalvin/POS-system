@@ -74,6 +74,8 @@ export function seedShopDb(dbPath: string): Omit<Shop, 'server' | 'base' | 'clos
 export interface ShopExtras {
   backupDir?: string;
   shopName?: string;
+  /** The sync with the office, on this shop's own database. */
+  shop?: (db: Db, tills: ShopTill[]) => NonNullable<TillUiOptions['shop']>;
   /** Receipt printers by till name or device id. */
   printers?: (tills: ShopTill[]) => Record<string, PrinterConfig>;
 }
@@ -89,8 +91,9 @@ export async function startShop(options: Partial<TillUiOptions> = {}, extras: Sh
       printers: extras.printers ? extras.printers(seeded.tills) : {},
     }),
   };
+  const office = extras.shop ? { shop: extras.shop(seeded.db, seeded.tills) } : {};
   // Nothing is trusted for being local: every till identifies itself.
-  const server = await startTillUi(seeded.db, { port: 0, loopbackAddresses: [], ...backups, ...printing, ...options });
+  const server = await startTillUi(seeded.db, { port: 0, loopbackAddresses: [], ...backups, ...printing, ...office, ...options });
   return {
     ...seeded,
     dir,
