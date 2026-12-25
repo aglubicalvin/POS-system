@@ -581,6 +581,7 @@ declare
   v_report       public.payroll_reports%rowtype;
   v_note         text := trim(p_note);
   v_customer_id  uuid;
+  v_name         text;
   v_deduction_id uuid;
   v_owed         bigint;
   v_received     bigint;
@@ -600,12 +601,30 @@ begin
 
   if p_count_it then
     if v_customer_id is null then raise exception 'choose the customer first'; end if;
-    if not exists (select 1 from public.customers c where c.customer_id = v_customer_id) then raise exception 'customer not found'; end if;
+    select c.full_name into v_name from public.customers c where c.customer_id = v_customer_id;
+    if not found then raise exception 'customer not found'; end if;
     if v_line.amount = 0 then raise exception 'nothing was deducted: set this line aside'; end if;
     select coalesce(sum(c.remaining_balance), 0) into v_owed
       from public.hire_purchase_contracts c where c.customer_id = v_customer_id and c.status in ('active', 'defaulted');
     if v_line.amount > v_owed then
-      raise exception 'this customer owes only % in all: set this line aside, and record what is owed by hand', public.ghs_text(v_owed);
+      -- A contract 0011 leaves alone can't take a payment by hand either, so don't send the
+      -- admin there. Say whose money it is and what to do until the contract is put right.
+      if exists (
+        select 1 from public.hire_purchase_contracts c
+         where c.customer_id = v_customer_id and c.status in ('active', 'defaulted') and c.sale_id is null
+      ) then
+        raise exception '%: a contract has lost its sale, so this line cannot be recorded by hand either. Set it aside until the contract is corrected.', v_name;
+      end if;
+      if exists (
+        select 1 from public.hire_purchase_contracts c
+         where c.customer_id = v_customer_id and c.status in ('active', 'defaulted')
+           and c.remaining_balance <> (
+             select coalesce(sum(i.amount - i.paid_amount - i.waived_amount), 0)
+               from public.hire_purchase_payments i where i.contract_id = c.contract_id)
+      ) then
+        raise exception '%: a contract''s balance does not match what its instalments still owe, so this line cannot be recorded by hand either. Set it aside until the contract is corrected.', v_name;
+      end if;
+      raise exception '% owes only % in all: set this line aside, and record what is owed by hand', v_name, public.ghs_text(v_owed);
     end if;
     insert into public.payroll_deductions as d (customer_id, deduction_month, amount, status, from_schedule)
     values (v_customer_id, v_report.deduction_month, 0, 'pending', true)
@@ -775,8 +794,16 @@ begin
       from public.hire_purchase_contracts c
      where c.customer_id = l.customer_id and c.contract_id = any (v_contracts) and c.status in ('active', 'defaulted');
     if l.amount > v_owed then
-      -- A contract whose balance and instalments disagree is left alone by 0011, so
-      -- recording what is owed by hand would be refused too. Say what to do instead.
+      -- A contract 0011 leaves alone can't take a payment by hand either, so don't send the
+      -- admin there. Say whose money it is and what to do until the contract is put right.
+      if exists (
+        select 1 from public.hire_purchase_contracts c
+         where c.customer_id = l.customer_id and c.contract_id = any (v_contracts)
+           and c.status in ('active', 'defaulted') and c.sale_id is null
+      ) then
+        raise exception '%: % came in, but a contract has lost its sale, so nothing was put on it. Nothing was saved. Check the customer''s contracts first; set this line aside until the contract is corrected.',
+          l.full_name, public.ghs_text(l.amount);
+      end if;
       if exists (
         select 1 from public.hire_purchase_contracts c
          where c.customer_id = l.customer_id and c.contract_id = any (v_contracts)
@@ -785,7 +812,7 @@ begin
              select coalesce(sum(i.amount - i.paid_amount - i.waived_amount), 0)
                from public.hire_purchase_payments i where i.contract_id = c.contract_id)
       ) then
-        raise exception '%: % came in, but a contract''s balance does not match what its instalments still owe, so nothing was put on it. Nothing was saved. Check the customer''s contracts first, then record this line again.',
+        raise exception '%: % came in, but a contract''s balance does not match what its instalments still owe, so nothing was put on it. Nothing was saved. Check the customer''s contracts first; set this line aside until the contract is corrected.',
           l.full_name, public.ghs_text(l.amount);
       end if;
       raise exception '%: % came in but only % is still owed. Set that line aside, and record what is owed by hand',
@@ -822,11 +849,11 @@ begin
         into v_no_sale, v_mismatch
         from public.hire_purchase_contracts c where c.contract_id = part.contract_id;
       if v_no_sale then
-        raise exception '%: % came in, but a contract has lost its sale, so nothing was put on it. Nothing was saved. Check the customer''s contracts first, then record this line again.',
+        raise exception '%: % came in, but a contract has lost its sale, so nothing was put on it. Nothing was saved. Check the customer''s contracts first; set this line aside until the contract is corrected.',
           l.full_name, public.ghs_text(l.amount);
       end if;
       if v_mismatch then
-        raise exception '%: % came in, but a contract''s balance does not match what its instalments still owe, so nothing was put on it. Nothing was saved. Check the customer''s contracts first, then record this line again.',
+        raise exception '%: % came in, but a contract''s balance does not match what its instalments still owe, so nothing was put on it. Nothing was saved. Check the customer''s contracts first; set this line aside until the contract is corrected.',
           l.full_name, public.ghs_text(l.amount);
       end if;
       perform public.hp_lock_contract(part.contract_id);
@@ -837,7 +864,7 @@ begin
     -- A contract whose balance is larger than its unpaid instalments (0011 leaves such
     -- ones alone) would let the line through with part of it booked nowhere. Refuse it all.
     if v_booked <> l.amount then
-      raise exception '%: % came in, but only % can be put on the instalments: a contract''s balance does not match what its instalments still owe. Nothing was saved. Check the customer''s contracts first, then record this line again.',
+      raise exception '%: % came in, but only % can be put on the instalments: a contract''s balance does not match what its instalments still owe. Nothing was saved. Check the customer''s contracts first; set this line aside until the contract is corrected.',
         l.full_name, public.ghs_text(l.amount), public.ghs_text(v_booked);
     end if;
     update public.payroll_report_lines x set state = 'paid', receipt_id = p_request_id where x.line_id = l.line_id;
@@ -927,14 +954,19 @@ with (security_invoker = true) as
 select d.deduction_id, d.deduction_month, d.customer_id, c.staff_number, c.full_name, c.company,
        d.amount, o.due, d.received_amount,
        case
-         -- A line imported before the month had a row of its own has no deduction_id yet;
-         -- it still waits on that customer's month.
+         -- A line imported before the month had a row of its own, or before its customer was
+         -- known, has no deduction_id yet; it still waits on that customer's month.
          when exists (
            select 1 from public.payroll_report_lines l
              join public.payroll_reports r using (report_id)
             where l.state = 'review'
               and (l.deduction_id = d.deduction_id
-                   or (l.deduction_id is null and l.customer_id = d.customer_id and r.deduction_month = d.deduction_month))
+                   or (l.deduction_id is null and r.deduction_month = d.deduction_month
+                       and (l.customer_id = d.customer_id
+                            -- the same key as staff_key(), written out: signed-in readers can't run it
+                            or (l.customer_id is null
+                                and nullif(ltrim(upper(regexp_replace(l.staff_number, '\s', '', 'g')), '0'), '')
+                                  = nullif(ltrim(upper(regexp_replace(c.staff_number, '\s', '', 'g')), '0'), '')))))
          ) then 'review'
          when d.status in ('part_paid', 'paid') then d.status
          when d.status = 'processed' then 'matched'

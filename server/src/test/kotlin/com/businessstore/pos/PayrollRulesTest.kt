@@ -572,7 +572,7 @@ class PayrollRulesTest {
     fun `more than the customer owes in all is refused, not kept`() {
         val contract = contract(esi, 6_000, months = 2)
         report("S-1" to 6_001L)
-        refusedDecision("this customer owes only GHS 60.00 in all", line("S-1", 6_001), count = true)
+        refusedDecision("Esi Customer owes only GHS 60.00 in all", line("S-1", 6_001), count = true)
 
         // It fitted when it was counted, but the customer paid by hand before the money came.
         report("S-1" to 5_000L)
@@ -626,7 +626,7 @@ class PayrollRulesTest {
             admin, "Esi Customer: GHS 200.00 came in, but only GHS 0.00 can be put on the instalments",
             paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 20_000L,
         )
-        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertTrue("Nothing was saved. Check the customer's contracts first; set this line aside until the contract is corrected." in refused.message.orEmpty())
         assertEquals(before, everything(), "no receipt, no paid line, no received amount")
         assertEquals("0", office.value("SELECT count(*) FROM payroll_receipts"))
         assertEquals("matched", state(line))
@@ -665,7 +665,7 @@ class PayrollRulesTest {
             admin, "Esi Customer: GHS 200.00 came in, but a contract's balance does not match what its instalments still owe",
             paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 20_000L,
         )
-        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertTrue("Nothing was saved. Check the customer's contracts first; set this line aside until the contract is corrected." in refused.message.orEmpty())
         assertEquals(before, everything(), "no receipt, no paid line, no received amount, no share")
         assertEquals("0", office.value("SELECT count(*) FROM payroll_receipts"))
         assertEquals("matched", state(line))
@@ -683,7 +683,7 @@ class PayrollRulesTest {
             admin, "Esi Customer: GHS 60.00 came in, but a contract's balance does not match what its instalments still owe",
             paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 6_000L,
         )
-        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertTrue("Nothing was saved. Check the customer's contracts first; set this line aside until the contract is corrected." in refused.message.orEmpty())
         assertEquals(before, everything(), "no receipt, no paid line, no received amount")
         assertEquals("0", received(esi))
     }
@@ -699,19 +699,20 @@ class PayrollRulesTest {
             admin, "Esi Customer: GHS 60.00 came in, but a contract has lost its sale",
             paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 6_000L,
         )
-        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertTrue("Nothing was saved. Check the customer's contracts first; set this line aside until the contract is corrected." in refused.message.orEmpty())
         assertEquals(before, everything(), "no receipt, no paid line, no received amount")
         assertEquals("0", received(esi))
     }
 
     @Test
     fun `money is refused with the customer's name when a contract has lost its sale and the line is more than is owed`() {
-        val stale = contract(esi, 6_000, months = 1)
+        val stale = contract(esi, 6_000, months = 2) // two instalments of GHS 30
         office.run("UPDATE hire_purchase_contracts SET sale_id = NULL WHERE contract_id = ?", stale)
         report("S-1" to 6_000L)
         val line = line("S-1", 6_000)
-        office.rows(admin, WAIVE, UUID.randomUUID(), stale, "Not worth a letter")
-        assertEquals("0", office.value("SELECT remaining_balance FROM hire_purchase_contracts WHERE contract_id = ?", stale))
+        decide(line, count = true, note = "The employer deducted GHS 60")
+        office.rows(admin, WAIVE, UUID.randomUUID(), stale, "Not worth a letter") // one instalment, GHS 30
+        assertEquals("3000", office.value("SELECT remaining_balance FROM hire_purchase_contracts WHERE contract_id = ?", stale))
         val before = everything()
         val refused = office.refused(
             admin, "Esi Customer: GHS 60.00 came in, but a contract has lost its sale",
