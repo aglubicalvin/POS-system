@@ -1328,7 +1328,7 @@
 /* Phones: the scan box gets a row of its own. Beside the buttons only a few
    pixels would be left for it. */
 @media (max-width: 640px) {
-  [data-ui='new'] body {
+  :root[data-ui='new'] {
     --brand-bar-height: 116px;
   }
 
@@ -1704,9 +1704,9 @@
   }
 }
 
-/* The till scrolls to what was wrong with a scan: below the banner, not behind it. */
-[data-ui='new'] #scan-message {
-  scroll-margin-top: calc(var(--brand-bar-height) + var(--brand-line) + var(--ui-space-2));
+/* The banner stays at the top: what the till scrolls to, or a key reaches, stops below it. */
+:root[data-ui='new'] {
+  scroll-padding-top: calc(var(--brand-bar-height) + var(--brand-line) + var(--ui-space-2));
 }
 
 /* ----------------------------------------- status: never colour alone */

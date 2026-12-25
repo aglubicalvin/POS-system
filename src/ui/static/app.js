@@ -639,6 +639,16 @@ async function sendCheckout(body) {
   }
 }
 
+/**
+ * Say why a sale was refused. On a narrow screen only the first lines of the cart
+ * may show, and the reason would lie over Sell: then scroll until it stands above.
+ */
+function showRefused(text) {
+  $('checkout-error').textContent = text;
+  const [why, sell] = [$('checkout-error'), $('checkout')].map((element) => element.getBoundingClientRect());
+  if (why.bottom > sell.top && why.top < sell.bottom) window.scrollBy(0, why.bottom - sell.top + 8);
+}
+
 async function checkout(approval) {
   if (state.checkoutInFlight) return;
   $('checkout-error').textContent = '';
@@ -673,9 +683,11 @@ async function checkout(approval) {
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
     // The key is kept (same cart, same fingerprint), so Sell again cannot sell twice.
-    $('checkout-error').textContent = error.body?.retryable
-      ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
-      : error.message;
+    showRefused(
+      error.body?.retryable
+        ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
+        : error.message,
+    );
   } finally {
     state.checkoutInFlight = false;
     updateRemaining();
