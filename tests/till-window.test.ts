@@ -65,13 +65,20 @@ describe('scripts/windows/till-window.ps1', () => {
   });
 
   it.skipIf(!shell)('-Look puts the old or the new look in the address, and takes nothing else', () => {
-    expect(callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' 'C:\\till' 'old'`)).toContain(`--app="${SERVER}/?ui=old" --start-fullscreen`);
     // PowerShell takes OLD for old, the till's page does not.
-    expect(callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' 'C:\\till' 'OLD'`)).toContain(`--app="${SERVER}/?ui=old" --start-fullscreen`);
-    const planned = run(['-Server', SERVER, '-Look', 'new', '-WhatIf']);
+    for (const [look, address] of [['old', '?ui=old'], ['new', '?ui=new'], ['OLD', '?ui=old']]) {
+      const line = callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' 'C:\\till' '${look}'`);
+      expect(line).toContain(`--app="${SERVER}/${address}" --start-fullscreen`);
+    }
+    const refused = run(['-Server', SERVER, '-Look', 'red', '-WhatIf']);
+    expect(refused.output).toContain("'Look'");
+    expect(refused.status).not.toBe(0);
+  }, 60_000);
+
+  it.skipIf(!onWindows)('-Look reaches the shortcuts', () => {
+    const planned = run(['-Server', SERVER, '-Look', 'old', '-WhatIf']);
     expect(planned.status).toBe(0);
-    expect(planned.output).toContain(`--app="${SERVER}/?ui=new" --start-fullscreen`);
-    expect(run(['-Server', SERVER, '-Look', 'red', '-WhatIf']).status).not.toBe(0);
+    expect(planned.output).toContain(`--app="${SERVER}/?ui=old" --start-fullscreen`);
   }, 60_000);
 
   it.skipIf(!shell)('its profile never saves a PIN or a form entry, and never signs in to a Microsoft account', () => {
