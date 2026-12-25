@@ -700,6 +700,8 @@ declare
   v_contracts  uuid[];
   v_owed       bigint;
   v_booked     bigint;
+  v_no_sale    boolean;
+  v_mismatch   boolean;
   l            record;
   part         record;
 begin
@@ -773,6 +775,19 @@ begin
       from public.hire_purchase_contracts c
      where c.customer_id = l.customer_id and c.contract_id = any (v_contracts) and c.status in ('active', 'defaulted');
     if l.amount > v_owed then
+      -- A contract whose balance and instalments disagree is left alone by 0011, so
+      -- recording what is owed by hand would be refused too. Say what to do instead.
+      if exists (
+        select 1 from public.hire_purchase_contracts c
+         where c.customer_id = l.customer_id and c.contract_id = any (v_contracts)
+           and c.status in ('active', 'defaulted')
+           and c.remaining_balance <> (
+             select coalesce(sum(i.amount - i.paid_amount - i.waived_amount), 0)
+               from public.hire_purchase_payments i where i.contract_id = c.contract_id)
+      ) then
+        raise exception '%: % came in, but a contract''s balance does not match what its instalments still owe, so nothing was put on it. Nothing was saved. Check the customer''s contracts first, then record this line again.',
+          l.full_name, public.ghs_text(l.amount);
+      end if;
       raise exception '%: % came in but only % is still owed. Set that line aside, and record what is owed by hand',
         l.full_name, public.ghs_text(l.amount), public.ghs_text(v_owed);
     end if;
@@ -797,15 +812,20 @@ begin
       having sum(least(s.owed, greatest(l.amount - s.before, 0))) > 0
        order by s.contract_id
     loop
-      -- A contract whose balance and instalments disagree is left alone by 0011. Say whose
-      -- money it is and what to do next, instead of 0011's bare message.
-      if exists (
-        select 1 from public.hire_purchase_contracts c
-         where c.contract_id = part.contract_id
-           and c.remaining_balance <> (
-             select coalesce(sum(i.amount - i.paid_amount - i.waived_amount), 0)
-               from public.hire_purchase_payments i where i.contract_id = c.contract_id)
-      ) then
+      -- A contract whose balance and instalments disagree, or that has lost its sale, is
+      -- left alone by 0011. Say whose money it is and what to do next, instead of 0011's
+      -- bare message.
+      select c.sale_id is null,
+             c.remaining_balance <> (
+               select coalesce(sum(i.amount - i.paid_amount - i.waived_amount), 0)
+                 from public.hire_purchase_payments i where i.contract_id = c.contract_id)
+        into v_no_sale, v_mismatch
+        from public.hire_purchase_contracts c where c.contract_id = part.contract_id;
+      if v_no_sale then
+        raise exception '%: % came in, but a contract has lost its sale, so nothing was put on it. Nothing was saved. Check the customer''s contracts first, then record this line again.',
+          l.full_name, public.ghs_text(l.amount);
+      end if;
+      if v_mismatch then
         raise exception '%: % came in, but a contract''s balance does not match what its instalments still owe, so nothing was put on it. Nothing was saved. Check the customer''s contracts first, then record this line again.',
           l.full_name, public.ghs_text(l.amount);
       end if;
@@ -907,7 +927,15 @@ with (security_invoker = true) as
 select d.deduction_id, d.deduction_month, d.customer_id, c.staff_number, c.full_name, c.company,
        d.amount, o.due, d.received_amount,
        case
-         when exists (select 1 from public.payroll_report_lines l where l.deduction_id = d.deduction_id and l.state = 'review') then 'review'
+         -- A line imported before the month had a row of its own has no deduction_id yet;
+         -- it still waits on that customer's month.
+         when exists (
+           select 1 from public.payroll_report_lines l
+             join public.payroll_reports r using (report_id)
+            where l.state = 'review'
+              and (l.deduction_id = d.deduction_id
+                   or (l.deduction_id is null and l.customer_id = d.customer_id and r.deduction_month = d.deduction_month))
+         ) then 'review'
          when d.status in ('part_paid', 'paid') then d.status
          when d.status = 'processed' then 'matched'
          when o.due = 0 then 'nothing_due'
