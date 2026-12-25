@@ -485,6 +485,8 @@ export function refundSale(
     approverId?: string;
     reason: string;
     lines: RefundLine[];
+    /** The refund's own id (a UUID), when the till chose it to find the refund again. */
+    refundId?: string;
     /** The refunding till's open shift. Defaults to the original sale's shift (older callers). */
     shiftId?: string | null;
     refundMethod?: RefundMethodInput;
@@ -519,7 +521,7 @@ export function refundSale(
     const payouts = checkPayouts(db, original.sale_id, refundedTotal, parts);
 
     const at = input.at ?? nowIso();
-    const refundId = newUuid();
+    const refundId = input.refundId ?? newUuid();
     const receiptNumber = nextReceiptNumber(db, input.deviceId, at);
     const shiftId = input.shiftId === undefined ? original.shift_id : input.shiftId;
 

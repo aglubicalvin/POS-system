@@ -139,7 +139,9 @@ jobs:
   # The till's browser tests (tests/browser/*.e2e.ts): each test starts its own
   # till over a throwaway in-memory SQLite store and drives headless Chromium.
   # No secrets, no network services, no payment providers.
-  # The whole suite runs once per till look. Each entry's "check" is its name on
+  # The whole suite runs once per till look, and once more
+  # with the made-up sample-co brand pack, to prove nothing depends on one company.
+  # Each entry's "check" is its name on
   # the pull request, and the branch rules require checks by that name: renaming
   # one blocks merging until the rules are updated too.
   browser:
@@ -148,10 +150,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # On purpose the old look, which ?ui=old still brings back.
           - check: browser
-            ui: ''
+            ui: old
           - check: browser-new-look
             ui: new
+          - check: browser-sample-co
+            ui: new
+            brand: sample-co
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -173,6 +179,8 @@ jobs:
       - name: Till browser tests
         env:
           TILL_UI: ${{ matrix.ui }}
+          # Empty: the suite's own default pack.
+          TILL_BRAND: ${{ matrix.brand }}
         run: npm run test:browser
 
       # Traces, screenshots and each test's till-server.log, for a failure that
