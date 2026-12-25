@@ -34,7 +34,7 @@ The brief assumes React, Tailwind and shadcn. The till has none of these, so sev
 - **21st.dev components** are React, Tailwind and Radix components. They cannot be installed into this till without adding React, a bundler and Tailwind. That would be a second architecture and would break "only the look changes". The proposal is to use them **as visual references only** and rebuild each look in plain HTML and CSS. Each one will be marked "needs adapting" in Phase 1.
 - **`motion/react`** needs React. The proposal is to use CSS `transition` and `@keyframes` lasting 200 ms or less, wrapped in `@media (prefers-reduced-motion: no-preference)`. No dependency is needed.
 - **`src/components/ui-new/` and "switch screens by changing imports"** have no direct equivalent. The proposal is to add a new stylesheet, `src/ui/static/app-new.css`, built on CSS custom properties: the theme tokens first, then component rules. Any new static assets will go in `src/ui/static/ui-new/`. `app.css` is never edited or deleted.
-- **UI switch:** the new sheet will apply only when `<html data-ui="new">` is set. A few lines at the top of `index.html` will set that attribute when `?ui=new` is in the URL or `localStorage['till-ui'] === 'new'`. **It is off by default**, and `?ui=old` turns it off again. A server or env flag would need `server.ts` changes, so I would avoid it unless you prefer it.
+- **UI switch:** the new sheet will apply only when `<html data-ui="new">` is set. A few lines at the top of `index.html` will set that attribute when `?ui=new` is in the URL or `localStorage['till-ui'] === 'new'`. **It is off by default** (since the rollout it is on, see section 14), and `?ui=old` turns it off again. A server or env flag would need `server.ts` changes, so I would avoid it unless you prefer it.
 - **No dependency will be added** without asking you first. None is needed for the plan above.
 
 ## 2. The test contract (what the redesign must not break)
@@ -348,3 +348,10 @@ For STAN Prestige Plus, the shop's `till.config.json` must say `"brand": "stan-p
 - When #18 merges, add `browser-sample-co`.
 
 Not before: a required check blocks every PR into `main` whose branch doesn't have that CI job yet.
+
+## 14. The new look is the default
+
+- **A browser that never chose a look gets the new one.** Nothing is saved for that, so `localStorage['till-ui']` holds only what somebody chose.
+- **`?ui=old` is the way back:** it's kept in that browser until `?ui=new` is opened there. A browser that chose a look before keeps it. For the full-screen till window, `till-window.ps1` does it with `-Look old` and `-Look new`.
+- **The checks on a pull request keep their names.** `browser` tests the old look on purpose (`TILL_UI=old`), `browser-new-look` and `browser-sample-co` the new one. On your own PC, `npm run test:browser` tests the new look.
+- **The old look can go** once no shop needs the way back. Then `app-new.css` no longer needs its `[data-ui='new']`, and `browser` can test the new look.

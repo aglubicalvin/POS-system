@@ -1,3 +1,9 @@
+/* The page shows and hides things with the `hidden` attribute: no rule here may
+   override it. A refund form that stayed on the screen could be sent again. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   font-family: system-ui, sans-serif;
   margin: 0;
