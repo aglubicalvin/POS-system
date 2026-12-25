@@ -32,14 +32,14 @@ async function expectReadable(what: Locator): Promise<void> {
   expect(covered).toEqual([]);
 }
 
-/** Go from `first` to `last` with the Tab key: no field on the way may lie under a message or a button that stays in view. */
-async function tabThrough(page: Page, first: Locator, last: string): Promise<void> {
+/** Go from `first` to `last` with the Tab key: no field on the way may lie under a message, a button or the banner that stays in view. */
+async function tabThrough(page: Page, first: Locator, last: string, key: 'Tab' | 'Shift+Tab' = 'Tab'): Promise<void> {
   await first.focus();
   for (let steps = 0; steps < 60; steps += 1) {
     const here = page.locator(':focus');
     if (await here.evaluate((el: any, id) => el.id === id, last)) return;
     await expectReadable(here);
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(key);
   }
   throw new Error(`never reached #${last}`);
 }
@@ -63,6 +63,7 @@ for (const [screen, viewport] of [
     const [reason, sell] = [(await why.boundingBox())!, (await page.locator('#checkout').boundingBox())!];
     expect(reason.y + reason.height, 'the reason ends above Sell').toBeLessThanOrEqual(sell.y);
     await tabThrough(page, page.locator('#cart-lines button').first(), 'checkout');
+    await tabThrough(page, page.locator('#checkout'), 'product-search', 'Shift+Tab');
 
     // The longest reason the till gives itself: the server was busy three times.
     await page.route('**/api/checkout', (route) => route.fulfill({ status: 503, json: { error: 'busy', retryable: true } }));
@@ -186,6 +187,25 @@ for (const [screen, viewport] of [
     await expectReadable(page.locator('#scan-message'));
   });
 }
+
+test('on a small phone, a refused sale shows the reason above Sell, however little of the cart was in view', async ({ page, till }) => {
+  await newLook(page);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, 'TV 32 inch', 3);
+  const sell = page.locator('#checkout');
+  const [cart, height] = [(await page.locator('#cart').boundingBox())!, 640];
+  // Scroll down only until Sell shows. With the mouse, because click() would scroll further by itself.
+  await page.mouse.move(cart.x + 5, 400);
+  await page.mouse.wheel(0, cart.y + 17 - (height - 64) + 10);
+  await expectReadable(sell);
+  const at = (await sell.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  const why = page.locator('#checkout-error');
+  await expect(why).toContainText(/only 2 in stock/i);
+  await expectReadable(why);
+  await expectReadable(sell);
+});
 
 test('the amount to give back goes when another sale is opened or searched for', async ({ page, till }) => {
   await newLook(page);
