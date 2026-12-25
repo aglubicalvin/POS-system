@@ -64,6 +64,14 @@ describe('scripts/windows/till-window.ps1', () => {
     );
   });
 
+  it.skipIf(!shell)('-Look puts the old or the new look in the address, and takes nothing else', () => {
+    expect(callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' 'C:\\till' 'old'`)).toContain(`--app="${SERVER}/?ui=old" --start-fullscreen`);
+    const planned = run(['-Server', SERVER, '-Look', 'new', '-WhatIf']);
+    expect(planned.status).toBe(0);
+    expect(planned.output).toContain(`--app="${SERVER}/?ui=new" --start-fullscreen`);
+    expect(run(['-Server', SERVER, '-Look', 'red', '-WhatIf']).status).not.toBe(0);
+  }, 60_000);
+
   it.skipIf(!shell)('its profile never saves a PIN or a form entry, and never signs in to a Microsoft account', () => {
     expect(JSON.parse(callFunction('Get-ProfilePreferences', 'Get-ProfilePreferences'))).toEqual({
       credentials_enable_service: false,
@@ -105,5 +113,6 @@ describe('scripts/windows/till-window.ps1', () => {
     expect(guide).toContain('scripts\\windows\\till-window.ps1 -Server http://127.0.0.1:8787');
     expect(guide).toMatch(/till-window\.ps1 -Server http:\/\/192\.168\.1\.20:8787/);
     expect(guide).toMatch(/till-window\.ps1 -Remove/);
+    expect(guide).toContain('-Look old');
   });
 });

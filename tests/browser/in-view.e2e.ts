@@ -32,6 +32,18 @@ async function expectReadable(what: Locator): Promise<void> {
   expect(covered).toEqual([]);
 }
 
+/** Go from `first` to `last` with the Tab key: no field on the way may lie under a message or a button that stays in view. */
+async function tabThrough(page: Page, first: Locator, last: string): Promise<void> {
+  await first.focus();
+  for (let steps = 0; steps < 60; steps += 1) {
+    const here = page.locator(':focus');
+    if (await here.evaluate((el: any, id) => el.id === id, last)) return;
+    await expectReadable(here);
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`never reached #${last}`);
+}
+
 for (const [screen, viewport] of [
   ['a till screen', { width: 1366, height: 768 }],
   ['a phone-sized screen', { width: 360, height: 800 }],
@@ -50,6 +62,7 @@ for (const [screen, viewport] of [
     await expectReadable(page.locator('#checkout'));
     const [reason, sell] = [(await why.boundingBox())!, (await page.locator('#checkout').boundingBox())!];
     expect(reason.y + reason.height, 'the reason ends above Sell').toBeLessThanOrEqual(sell.y);
+    await tabThrough(page, page.locator('#cart-lines button').first(), 'checkout');
     expect(count(till.db, 'SELECT COUNT(*) AS n FROM sales')).toBe(0);
   });
 }
@@ -77,6 +90,7 @@ for (const [screen, viewport] of [
     await page.locator('#product-form button[type=submit]').click();
     await expect(wrong).toHaveText('Enter prices like 12 or 12.50');
     await expectReadable(wrong);
+    await expect(done, 'the answer to the form before').toBeEmpty();
 
     // Unseen, this one invites typing the same delivery in again, and the stock counts twice.
     await selectByText(page, '#stock-product', 'WATER-500');
@@ -123,7 +137,24 @@ for (const [screen, viewport] of [
     await page.fill('#refund-pin', PIN.manager);
     await page.click('#refund-submit');
     await expect(page.locator('#sale-message')).toContainText('give back GHS');
+    // The sale's details load again, now with the refund, and make the window longer.
+    await expect(page.locator('#sale-refunds li')).toHaveCount(1);
+    await expect(page.locator('#sale-print-status')).toHaveText('Receipt printed.');
     await expectReadable(page.locator('#sale-message'));
+  });
+
+  test(`on ${screen}, a refused count can be counted again by keyboard, with no field under the message`, async ({ page, till }) => {
+    await newLook(page);
+    await page.setViewportSize(viewport);
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    page.once('dialog', (dialog) => void dialog.accept('50.00'));
+    await page.click('#open-shift');
+    await page.click('#close-shift');
+    await page.getByLabel('How many GHS 20 note').fill('2');
+    await page.click('#cashup-submit');
+    await expect(page.locator('#cashup-error')).toContainText('The count does not match');
+    await expectReadable(page.locator('#cashup-error'));
+    await tabThrough(page, page.locator('#cashup-rows .cashup-count').first(), 'cashup-submit');
   });
 }
 
@@ -143,6 +174,17 @@ for (const [screen, viewport] of [
     await expectReadable(page.locator('#scan-message'));
   });
 }
+
+test('on a phone-sized screen, "Pick it from the list" does not cover the list', async ({ page, till }) => {
+  await newLook(page);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await page.locator('#product-search').fill('water');
+  await page.locator('#product-search').press('Enter');
+  await expect(page.locator('#scan-message')).toContainText('Pick it from the list');
+  await expectReadable(page.locator('#scan-message'));
+  await expectReadable(page.locator('#catalog .product', { hasText: 'Sachet Water 500ml' }));
+});
 
 for (const file of ['brand/brand-bar.js', 'brand/side-menu.js']) {
   test(`when ${file} can't load, the till keeps its own buttons`, async ({ page, till }) => {
