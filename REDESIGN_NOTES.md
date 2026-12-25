@@ -351,6 +351,6 @@ Not before: a required check blocks every PR into `main` whose branch doesn't ha
 ## 14. The new look is the default
 
 - **A browser that never chose a look gets the new one.** Nothing is saved for that, so `localStorage['till-ui']` holds only what somebody chose.
-- **`?ui=old` is the way back:** it's kept in that browser until `?ui=new` is opened there. A browser that chose a look before keeps it.
+- **`?ui=old` is the way back:** it's kept in that browser until `?ui=new` is opened there. A browser that chose a look before keeps it. For the full-screen till window, `till-window.ps1` does it with `-Look old` and `-Look new`.
 - **The checks on a pull request keep their names.** `browser` tests the old look on purpose (`TILL_UI=old`), `browser-new-look` and `browser-sample-co` the new one. On your own PC, `npm run test:browser` tests the new look.
 - **The old look can go** once no shop needs the way back. Then `app-new.css` no longer needs its `[data-ui='new']`, and `browser` can test the new look.

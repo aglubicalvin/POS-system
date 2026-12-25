@@ -801,16 +801,23 @@
   font-weight: 600;
 }
 
-/* A window can be longer than the screen: what went wrong, and what Manage answers, stay in view. */
+/* A window can be longer than the screen: what went wrong, what Manage answers and how much
+   a refund gives back stay in view. By keyboard, no field stops under such a message. */
+[data-ui='new'] dialog {
+  scroll-padding-bottom: 120px;
+}
+
 [data-ui='new'] dialog [role='alert']:not(:empty),
-[data-ui='new'] #manage-message:not(:empty) {
+[data-ui='new'] #manage-message:not(:empty),
+[data-ui='new'] #sale-message:not(:empty) {
   position: sticky;
   top: 0;
   bottom: 0;
   z-index: 2;
 }
 
-[data-ui='new'] #manage-message:not(:empty) {
+[data-ui='new'] #manage-message:not(:empty),
+[data-ui='new'] #sale-message:not(:empty) {
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-success);
   border-left-width: 4px;
@@ -1676,15 +1683,14 @@
   z-index: 2;
 }
 
-/* On a narrow screen the page can be scrolled past the scan message: pin it under the banner. */
-@media (max-width: 860px) {
-  [data-ui='new'] #scan-message:not(:empty) {
-    position: fixed;
-    top: calc(var(--brand-bar-height) + var(--brand-line) + var(--ui-space-2));
-    left: calc(var(--menu-now) + var(--ui-space-4));
-    right: var(--ui-space-4);
-    z-index: 2;
-  }
+/* Moving through the cart by keyboard, no field stops under Sell or that reason. */
+[data-ui='new'] #cart {
+  scroll-padding-bottom: 180px;
+}
+
+/* The till scrolls to what was wrong with a scan: below the banner, not behind it. */
+[data-ui='new'] #scan-message {
+  scroll-margin-top: calc(var(--brand-bar-height) + var(--brand-line) + var(--ui-space-2));
 }
 
 /* ----------------------------------------- status: never colour alone */

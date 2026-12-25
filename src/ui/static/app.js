@@ -330,6 +330,7 @@ async function printZReport() {
 
 async function saveCashLimit(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const limit = parseGhs($('cash-limit').value);
   if (limit === null) {
     $('manage-error').textContent = 'Enter the limit like 5 or 5.00';
@@ -398,22 +399,25 @@ function scanSubmit(event) {
     state.products.find((p) => p.barcode && p.barcode === code) ??
     state.products.find((p) => p.sku.toLowerCase() === code.toLowerCase());
   if (!product) {
-    $('scan-message').textContent = /^\d+$/.test(code)
-      ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
-      : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`;
-    $('product-search').select();
-    return;
+    return scanProblem(
+      /^\d+$/.test(code)
+        ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
+        : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`,
+    );
   }
-  if (product.onHand <= 0) {
-    $('scan-message').textContent = `${product.name} is out of stock.`;
-    $('product-search').select();
-    return;
-  }
+  if (product.onHand <= 0) return scanProblem(`${product.name} is out of stock.`);
   $('scan-message').textContent = '';
   addToCart(product.productId);
   $('product-search').value = '';
   filterCatalog();
   focusScan();
+}
+
+/** Say what was wrong with a scan where it can be seen: a phone may be scrolled down to the cart. */
+function scanProblem(text) {
+  $('scan-message').textContent = text;
+  $('product-search').select();
+  $('scan-message').scrollIntoView({ block: 'nearest' });
 }
 
 /**
@@ -815,6 +819,7 @@ function addStaff(event) {
 
 function addProduct(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const unitPrice = parseGhs($('product-price').value);
   const costPrice = $('product-cost').value.trim() === '' ? 0 : parseGhs($('product-cost').value);
   const taxRateBp = parsePercentBp($('product-vat').value);
@@ -839,6 +844,7 @@ function addProduct(event) {
 
 function receiveStock(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const quantity = wholeNumber($('stock-qty').value, null);
   const unitCost = parseGhs($('stock-cost').value);
   if (!quantity) return ($('manage-error').textContent = 'Quantity must be a whole number above 0');
