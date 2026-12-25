@@ -44,7 +44,7 @@ describe('catalog and user event producers', () => {
     expect(event.aggregate_id).toBe(row.product_id);
     expect(event.status).toBe('pending');
     const payload = JSON.parse(event.payload as string);
-    expect(payload).toEqual(row);
+    expect(payload).toEqual({ ...row, price_after: null });
     // the payload is the same shape the pull relay sends: full row
     expect(Object.keys(payload)).toContain('unit_price');
   });
@@ -68,8 +68,8 @@ describe('catalog and user event producers', () => {
     const second = JSON.parse(rows[1]!.payload as string);
     expect(second).toMatchObject({ unit_price: 350, name: 'MTN SIM Card XL' });
 
-    // And the seqs stay ordered oldest-first for the drain.
-    expect(rows.map((r) => Number(r.seq))).toEqual([1, 2]);
+    // The newer one has the whole row, so the older one isn't sent any more.
+    expect(rows.map((r) => [Number(r.seq), r.status])).toEqual([[1, 'acked'], [2, 'pending']]);
   });
 
   it('a failed edit writes no row and no event', () => {
@@ -88,7 +88,7 @@ describe('catalog and user event producers', () => {
     ).toMatchObject({ unit_price: 900 });
   });
 
-  it('createUser emits user.upserted with hashes and no device binding', () => {
+  it('createUser emits user.upserted without secrets and without a device binding', () => {
     const user = createUser(db, {
       deviceId: store.deviceId,
       fullName: 'Ama Serwaa',
@@ -102,8 +102,8 @@ describe('catalog and user event producers', () => {
     const payload = JSON.parse(rows[0]!.payload as string);
     // Store-global on the wire: the receiving till must not learn this device.
     expect(payload.device_id).toBeNull();
-    // Secrets travel only as hashes.
-    expect(payload.pin_hash).toMatch(/^(scrypt\$|\$argon2)/);
+    // Neither the PIN nor its hash is in there.
+    expect(Object.keys(payload).sort()).toEqual(['created_at', 'device_id', 'full_name', 'is_active', 'role', 'updated_at', 'user_id']);
     expect(JSON.stringify(payload)).not.toContain('9876');
     // The enrolling device keeps the binding locally.
     expect(user.device_id).toBe(store.deviceId);

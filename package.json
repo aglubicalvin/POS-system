@@ -11,10 +11,13 @@
     "demo": "node scripts/demo.ts",
     "till": "node scripts/till.ts",
     "till:setup": "node scripts/till-setup.ts",
+    "till:connect": "node scripts/till-connect.ts",
+    "contract:emit-shop": "node scripts/emit-shop-records.ts",
     "till:restore": "node scripts/till-restore.ts",
     "till:backup": "node scripts/till-backup.ts",
     "contract:emit": "node scripts/emit-contract.ts",
     "e2e:supabase": "node scripts/e2e-supabase.ts",
+    "supabase:new-project": "node scripts/new-project-sql.ts",
     "test:browser": "playwright test"
   },
   "devDependencies": {

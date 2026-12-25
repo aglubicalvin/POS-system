@@ -177,7 +177,11 @@ async function start() {
   mountBrand(document, readBrand(raw), readShopDetails(raw));
 }
 
-if (typeof document !== 'undefined' && document.documentElement.dataset.ui === 'new') {
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
-  else start();
+async function startWhenReady() {
+  if (typeof document === 'undefined' || document.documentElement.dataset.ui !== 'new') return;
+  if (document.readyState === 'loading') await new Promise((ready) => document.addEventListener('DOMContentLoaded', ready, { once: true }));
+  await start();
 }
+
+/** Done once the banner is on the page. A page without the new look never gets one. */
+export const mounted = startWhenReady();

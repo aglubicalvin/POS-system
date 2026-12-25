@@ -1056,7 +1056,7 @@ class CleanReplayMigrationTest {
     }
 
     /** Starts a rollback while somebody's change isn't saved yet. It has to wait for the change, see it and refuse. */
-    private fun assertRollbackWaitsFor(db: Database, file: String, who: UUID, change: String) {
+    private fun assertRollbackWaitsFor(db: Database, file: String, who: UUID, change: String, meanwhile: String? = null) {
         val thread = Executors.newSingleThreadExecutor()
         try {
             val rollback = asRole(db, "authenticated", who) { conn ->
@@ -1064,6 +1064,7 @@ class CleanReplayMigrationTest {
                 conn.createStatement().use { it.execute(change) }
                 val running = thread.submit<String> { runCatching { apply(db, file) }.exceptionOrNull()?.message.orEmpty() }
                 waitUntilSomeoneWaits(conn)
+                meanwhile?.let { sql -> conn.createStatement().use { it.execute(sql) } }
                 conn.commit()
                 conn.autoCommit = true
                 running
@@ -1309,13 +1310,103 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0015 rolls back to the exact earlier schema, and never loses what was taken back`() = onCleanDatabase(upTo = "0014") { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val before = schemaOf(db)
+        apply(db, "0015_payroll_take_back.sql")
+        val after = schemaOf(db)
+        apply(db, "0015_payroll_take_back.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0015_payroll_take_back.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+
+        db.read { conn ->
+            conn.createStatement().use {
+                it.execute(
+                    """
+                    WITH report AS (
+                      INSERT INTO payroll_reports (request_id, request_hash, answer, deduction_month, imported_by)
+                      VALUES (gen_random_uuid(), 'x', '{}', '2026-12', '$admin') RETURNING report_id
+                    ), line AS (
+                      INSERT INTO payroll_report_lines (report_id, staff_number, amount, state)
+                      SELECT report_id, 'S-1', 100, 'review' FROM report RETURNING line_id
+                    ), receipt AS (
+                      INSERT INTO payroll_receipts (request_id, received_on, reference, total, transfer_total, recorded_by)
+                      VALUES (gen_random_uuid(), '2026-12-31', 'B-1', 100, 100, '$admin') RETURNING request_id
+                    )
+                    INSERT INTO payroll_take_backs (request_id, line_id, receipt_id, amount, reason, taken_back_by)
+                    SELECT gen_random_uuid(), line_id, request_id, 100, 'Wrong month', '$admin' FROM line, receipt
+                    """.trimIndent(),
+                )
+            }
+        }
+        val refused = assertFailsWith<SQLException> { apply(db, "0015_payroll_take_back.rollback.sql") }
+        assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
+        assertEquals("Wrong month", scalarString(db, "SELECT reason FROM payroll_take_backs"))
+    }
+
+    @Test
+    fun `the 0015 rollback waits for a take-back that has only just begun, and then refuses`() =
+        onCleanDatabase(upTo = "0015") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            seedSaleAndPayment(db) // brings the cashier that the next line needs
+            seedStockMovement(db) // brings the product
+            fun asAdmin(sql: String) = callAs(db, admin, sql)
+            db.read { conn ->
+                conn.createStatement().use {
+                    it.execute("INSERT INTO customers (customer_id, staff_number, full_name) VALUES ('$OLD_CUSTOMER', 'S-1', 'Esi')")
+                }
+            }
+            asAdmin("SELECT admin_set_hp_rate(0)")
+            asAdmin(
+                "SELECT admin_create_hire_purchase_contract(gen_random_uuid(), '$OLD_CUSTOMER', 'replay-product', 1, NULL, 0, 'cash', NULL, 2, current_date, 500)",
+            )
+            asAdmin("SELECT admin_import_payroll_report(gen_random_uuid(), to_char(shop_today(), 'YYYY-MM'), 'x', '[{\"staff_number\":\"S-1\",\"amount\":100}]')")
+            val line = scalarString(db, "SELECT line_id::text FROM payroll_report_lines")
+            asAdmin("SELECT admin_resolve_payroll_line('$line', true, 'It is hers', '$OLD_CUSTOMER')")
+            asAdmin("SELECT admin_mark_payroll_paid(gen_random_uuid(), ARRAY['$line']::uuid[], shop_today(), 'B-1', 100)")
+
+            assertRollbackWaitsFor(
+                db, "0015_payroll_take_back.rollback.sql", admin,
+                // What it does first: the payroll lock, and a look whether the request came before.
+                "SELECT pg_advisory_xact_lock(hashtextextended('payroll', 0)), (SELECT count(*) FROM payroll_take_backs)",
+                meanwhile = "SELECT admin_take_back_payroll_line(gen_random_uuid(), line_id, receipt_id, 'Wrong month') FROM payroll_report_lines",
+            )
+            assertEquals("Wrong month", scalarString(db, "SELECT reason FROM payroll_take_backs"))
+        }
+
+    @Test
+    fun `the 0015 rollback stops at once while somebody uses payroll, and changes nothing`() = onCleanDatabase(upTo = "0015") { db ->
+        val admin = seedIdentity(db, "admin", supervisor = false)
+        val before = schemaOf(db)
+        val rollback = { runCatching { apply(db, "0015_payroll_take_back.rollback.sql") }.exceptionOrNull()?.message.orEmpty() }
+        val thread = Executors.newSingleThreadExecutor()
+        try {
+            asRole(db, "authenticated", admin) { conn ->
+                conn.autoCommit = false
+                // Every payroll function reads who is asking, and only then waits for its turn.
+                conn.createStatement().use { it.execute("SELECT is_admin()") }
+                val answer = thread.submit<String> { rollback() }.get(20, TimeUnit.SECONDS)
+                assertTrue("could not obtain lock" in answer, "the rollback answered '$answer'")
+                conn.commit()
+                conn.autoCommit = true
+            }
+        } finally {
+            thread.shutdownNow()
+        }
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        assertEquals("", rollback(), "it goes through once nobody does")
+    }
+
+    @Test
+    fun `0015, 0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0015_payroll_take_back.rollback.sql")
             apply(db, "0014_till_sync.rollback.sql")
             apply(db, "0013_private_details.rollback.sql")
             apply(db, "0012_payroll_deductions.rollback.sql")
@@ -1359,6 +1450,7 @@ class CleanReplayMigrationTest {
             apply(db, "0012_payroll_deductions.sql")
             apply(db, "0013_private_details.sql")
             apply(db, "0014_till_sync.sql")
+            apply(db, "0015_payroll_take_back.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -1379,7 +1471,7 @@ class CleanReplayMigrationTest {
             "product_categories", "product_price_audit", "customers", "payroll_deductions",
             "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
             "hp_settings", "hire_purchase_receipts", "hire_purchase_allocations", "hire_purchase_reversals",
-            "payroll_reports", "payroll_report_lines", "payroll_receipts", "payroll_transfer_corrections",
+            "payroll_reports", "payroll_report_lines", "payroll_receipts", "payroll_transfer_corrections", "payroll_take_backs",
         )
 
         val APP_VIEWS = listOf(
@@ -1414,7 +1506,7 @@ class CleanReplayMigrationTest {
             "admin_preview_payroll_report(text,jsonb)", "admin_import_payroll_report(uuid,text,text,jsonb)",
             "admin_resolve_payroll_line(uuid,boolean,text,uuid)", "admin_discard_payroll_report(uuid,text)",
             "admin_mark_payroll_paid(uuid,uuid[],date,text,bigint)", "admin_correct_payroll_transfer(uuid,text,bigint,bigint,text)",
-            "office_note_payroll_line(uuid,text)",
+            "admin_take_back_payroll_line(uuid,uuid,uuid,text)", "office_note_payroll_line(uuid,text)",
             "office_read_private_details(uuid)", "office_save_private_details(uuid,text,text)",
             "office_save_witness(uuid,uuid,uuid,text,text,text,text,date)", "office_private_details_masked(uuid)",
             "office_remove_witness(uuid)", "office_hp_list()",

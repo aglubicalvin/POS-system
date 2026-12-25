@@ -416,6 +416,7 @@ export function checkout(db: Db, input: CheckoutInput): CheckoutResult {
           tax: item.tax,
           lineTotal: item.line_total,
           priceSource: item.price_source,
+          overrideBy: item.override_by,
         })),
       },
     });

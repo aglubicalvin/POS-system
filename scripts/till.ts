@@ -13,8 +13,11 @@
 import { join } from 'node:path';
 import { configPath, loadTillConfig, TillConfigError, type TillConfig } from '../src/config/till-config.ts';
 import { openDb } from '../src/db/db.ts';
+import { Sealer } from '../src/domain/sealed-payload.ts';
 import { BackupService } from '../src/ops/backup.ts';
 import { PrintService } from '../src/print/print-service.ts';
+import { ShopClient, type ShopConnection } from '../src/sync/shop-client.ts';
+import { ShopSync } from '../src/sync/shop-sync.ts';
 import { startTillUi } from '../src/ui/server.ts';
 
 let config: TillConfig;
@@ -35,6 +38,7 @@ if (!config.db) {
 const db = openDb(config.db);
 const backups = config.backupDir ? new BackupService(db, { dir: config.backupDir, keepDays: config.backupKeepDays }) : undefined;
 const printing = new PrintService(db, { shopName: config.shopName ?? 'Shop', printers: config.printers ?? {} });
+const shop = config.sync?.shopKey ? connectShop({ ...config.sync, shopKey: config.sync.shopKey }) : undefined;
 const till = await startTillUi(db, {
   ...(backups ? { backups } : {}),
   printing,
@@ -42,6 +46,8 @@ const till = await startTillUi(db, {
   port: config.port,
   ...(config.deviceId ? { deviceId: config.deviceId } : {}),
   ...(config.brand ? { brand: config.brand } : {}),
+  ...(config.sync ? { office: { url: config.sync.url, publicKey: config.sync.publicKey } } : {}),
+  ...(shop ? { shop } : {}),
 });
 
 console.log(
@@ -62,10 +68,27 @@ if (backups) {
 } else {
   console.log('No backup folder set: add backupDir to till.config.json (see README).');
 }
-const stop = () => void till.close().then(() => {
+if (shop) {
+  console.log(`Sending the shop's records to ${config.sync!.url}`);
+  shop.sync.start();
+} else {
+  console.log(`${config.sync ? 'No shop key yet' : 'Not connected to Supabase'}: this shop's records stay on this PC (see "Connect the till" in SETUP.md).`);
+}
+const stop = () => void till.close().then(async () => {
   backups?.stop();
+  await shop?.sync.stop();
   db.close();
   process.exit(0);
 });
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
+
+function connectShop(connection: ShopConnection) {
+  const sealer = new Sealer(connection.shopKey);
+  const sync = new ShopSync(db, new ShopClient(connection), {
+    ...(config.deviceId ? { deviceId: config.deviceId } : {}),
+    sealer,
+    log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+  });
+  return { sync, sealer };
+}

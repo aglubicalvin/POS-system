@@ -93,3 +93,19 @@ test('28. the scan box has focus after login, after the receipt closes, after a 
   await expect(field).toBeFocused();
   await expect(search).not.toBeFocused();
 });
+
+test('a name picked while the staff list is still loading stays picked', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  let letGo = () => {};
+  const held = new Promise<void>((done) => { letGo = done; });
+  await page.route('**/api/users', async (route) => { await held; await route.fallback(); });
+  await page.click('#logout');
+  await selectByText(page, '#login-user', 'Kofi Manager');
+  await page.fill('#login-pin', PIN.manager);
+  // The list from before is still there. Marking it shows when the new one has come.
+  await page.locator('#login-user option').first().evaluate((option) => { option.setAttribute('data-before', ''); });
+  letGo();
+  await expect(page.locator('#login-user option[data-before]')).toHaveCount(0);
+  await page.click('#login-form button[type=submit]');
+  await expect(page.locator('#cashier-name')).toHaveText('Kofi Manager');
+});

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import type { PrinterConfig } from '../print/printers.ts';
+import type { ShopConnection } from '../sync/shop-client.ts';
 
 /**
  * Where a till finds its database and how it listens: till.config.json,
@@ -22,6 +23,11 @@ export interface TillConfig {
   backupKeepDays: number;
   /** Receipt printers, by till name ("TILL-1") or device id. See docs/printing.md. */
   printers?: Record<string, PrinterConfig>;
+  /**
+   * The shop's Supabase project. Without it, or without a shop key, nothing leaves this PC.
+   * The office pages, where an admin makes the shop key, need only the address and the public key.
+   */
+  sync?: Omit<ShopConnection, 'shopKey'> & { shopKey?: string };
   /**
    * The brand pack the till shows: a folder name in src/ui/static/brands/
    * (e.g. "kofi-hardware"). Unset: the neutral pack. TILL_BRAND overrides it.
@@ -87,6 +93,8 @@ export function loadTillConfig(env: Env = process.env, cwd = process.cwd()): Til
   const brand = set(env.TILL_BRAND) ?? (typeof file.brand === 'string' ? set(file.brand) : undefined);
   if (brand) config.brand = brand;
   config.printers = readPrinters(file.printers);
+  const sync = readSync(file.sync, env);
+  if (sync) config.sync = sync;
   if (!Number.isInteger(config.port) || config.port < 0 || config.port > 65_535) {
     throw new TillConfigError(`port must be a whole number from 0 to 65535, got '${port}'`);
   }
@@ -124,6 +132,43 @@ function readPrinters(raw: unknown): Record<string, PrinterConfig> {
     }
   }
   return printers;
+}
+
+/** All three or none. The values themselves are never part of a message: one is a secret. */
+export function readSync(raw: unknown, env: Env): TillConfig['sync'] {
+  if (raw !== undefined && raw !== null && (typeof raw !== 'object' || Array.isArray(raw))) {
+    throw new TillConfigError('sync must be an object like { "url": "https://….supabase.co", "publicKey": "sb_publishable_…", "shopKey": "shop_…" }');
+  }
+  const file = (raw ?? {}) as Record<string, unknown>;
+  const value = (name: string, variable: string) => set(env[variable]) ?? (typeof file[name] === 'string' ? set(file[name]) : undefined);
+  const url = value('url', 'TILL_SYNC_URL')?.replace(/\/+$/, '');
+  const publicKey = value('publicKey', 'TILL_SYNC_PUBLIC_KEY');
+  const shopKey = value('shopKey', 'TILL_SYNC_SHOP_KEY');
+  if (!url && !publicKey && !shopKey) return undefined;
+  if (!url || !publicKey) {
+    const missing = Object.entries({ url, publicKey }).filter(([, v]) => !v).map(([name]) => `sync.${name}`);
+    throw new TillConfigError(`to send the shop's records to Supabase, till.config.json also needs ${missing.join(' and ')}`);
+  }
+  if (!/^https:\/\/[^/?#@]+$/.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) {
+    throw new TillConfigError('sync.url must be the address of the Supabase project alone, starting with https://');
+  }
+  if (opensEverything(publicKey)) {
+    throw new TillConfigError('sync.publicKey is a secret key that opens the whole database: take it off this PC and use the publishable key');
+  }
+  if (shopKey && !/^shop_[0-9a-f]{64}$/.test(shopKey)) {
+    throw new TillConfigError('sync.shopKey is not complete: an admin can make a new one in the office pages');
+  }
+  return { url, publicKey, ...(shopKey ? { shopKey } : {}) };
+}
+
+/** The two kinds of service key: `sb_secret_…`, and a token that says service_role. */
+function opensEverything(key: string): boolean {
+  if (key.startsWith('sb_secret_')) return true;
+  try {
+    return JSON.parse(Buffer.from(key.split('.')[1] ?? '', 'base64url').toString('utf8')).role !== 'anon';
+  } catch {
+    return false; // not a token: a publishable key
+  }
 }
 
 /** Write the config file whole or not at all. */

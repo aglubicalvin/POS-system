@@ -22,7 +22,11 @@ export type EventType =
   | 'shift.opened'
   | 'shift.closed'
   | 'user.upserted'
-  | 'product.upserted';
+  | 'product.upserted'
+  /** Typed in at a till; their payloads are sealed (customer-details.ts). */
+  | 'customer.added'
+  | 'customer.private_saved'
+  | 'hp.witness_saved';
 
 export type OutboxStatus = 'pending' | 'sent' | 'acked' | 'failed';
 
@@ -166,9 +170,25 @@ export function markAcked(db: Db, eventId: string): void {
 export function markFailed(db: Db, eventId: string, error: string): void {
   run(
     db,
-    `UPDATE outbox SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE event_id = ?`,
+    `UPDATE outbox SET status = 'failed', attempts = attempts + 1, last_error = ?, sent_at = ? WHERE event_id = ? AND status <> 'acked'`,
     error.slice(0, 500),
+    nowIso(),
     eventId,
+  );
+}
+
+/**
+ * A newer record says how this row stands now, so an older one that hasn't arrived yet is not
+ * needed any more. Sent later, it would bring the old state back.
+ */
+export function dropOlder(db: Db, eventType: EventType, aggregateId: string): void {
+  run(
+    db,
+    `UPDATE outbox SET status = 'acked', acked_at = ?, last_error = 'a newer record took its place'
+      WHERE status IN ('pending', 'sent', 'failed') AND event_type = ? AND aggregate_id = ?`,
+    nowIso(),
+    eventType,
+    aggregateId,
   );
 }
 

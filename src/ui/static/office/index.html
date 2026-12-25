@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-ui="new">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Office</title>
+  <link rel="stylesheet" href="/brand/tokens.css" />
+  <link rel="stylesheet" href="/brand/brand.css" />
+  <link rel="stylesheet" href="/brand/side-menu.css" />
+  <link rel="stylesheet" href="/app-new.css" />
+  <link rel="stylesheet" href="/shared/parts.css" />
+  <link rel="stylesheet" href="/office/office.css" />
+</head>
+<body data-till-page="office">
+  <!-- An admin or a manager signs in with the e-mail and password of the phone app. -->
+  <section id="login-view" hidden>
+    <h1>Office</h1>
+    <form id="login-form" class="office-login" novalidate>
+      <label class="office-field"><span>E-mail</span><input id="login-email" type="email" autocomplete="off" /></label>
+      <label class="office-field"><span>Password</span><input id="login-password" type="password" autocomplete="off" /></label>
+      <button type="submit">Sign in</button>
+      <p id="login-error" role="alert"></p>
+      <p id="login-note" class="till-notice" hidden></p>
+      <p><a href="/">Back to the till</a></p>
+    </form>
+  </section>
+
+  <section id="office-view" hidden>
+    <nav id="till-menu" class="till-menu" aria-label="Office"></nav>
+    <main id="office-page" class="till-page office-parts">
+      <p id="office-message" role="status"></p>
+      <div id="office-content"></div>
+    </main>
+  </section>
+
+  <script type="module" src="/office/office.js"></script>
+</body>
+</html>

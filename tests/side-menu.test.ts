@@ -9,9 +9,9 @@ import { initials, menuFor, readMenuState } from '../src/ui/static/brand/side-me
 const labelsOf = (sections: ReturnType<typeof menuFor>) => sections.map((s) => [s.id, s.items.map((i) => i.label)]);
 
 describe('menuFor', () => {
-  it('gives a cashier the top section without payroll, and records without reports or the activity log', () => {
+  it('gives a cashier the top section without hire purchase and payroll, and records without reports or the activity log', () => {
     expect(labelsOf(menuFor('cashier', {}))).toEqual([
-      ['top', ['Sell', 'Find sale & refunds', 'Customers', 'Hire purchase']],
+      ['top', ['Sell', 'Find sale & refunds', 'Customers']],
       ['records', ['Sales history', 'Cash-up & Z-reports', 'Unconfirmed MoMo']],
     ]);
   });

@@ -42,6 +42,17 @@ the full-screen till window (step 5), which each till PC sets up for itself.
    the till name, **y** if other tills will connect, the backup folder (for
    example `E:\till-backups`), and the first admin's name and PIN.
 
+   For the shop's own logo, name and colours, name its brand pack in the settings, still as
+   administrator. Without it the tills show a neutral "Business Store Till":
+
+   ```powershell
+   $f = 'C:\ProgramData\BusinessStore\till.config.json'
+   $c = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
+   $c | Add-Member brand 'stan-prestige-plus' -Force
+   [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 9))
+   Restart-Service BusinessStoreTill
+   ```
+
 4. It prints the address for the other tills, for example
    `http://192.168.1.20:8787`. Keep it for the next step.
 
@@ -63,6 +74,26 @@ the full-screen till window (step 5), which each till PC sets up for itself.
 
    Then open **Business Store Till** on the desktop. On the other till PCs, an
    admin pairs the till there, once, with their PIN.
+
+6. Once the products are in and right, connect the shop to Supabase, for the office pages and to
+   send its records there:
+
+   ```powershell
+   cd C:\BusinessStore\pos
+   $env:TILL_CONFIG = 'C:\ProgramData\BusinessStore\till.config.json'
+   npm run till:connect
+   Restart-Service BusinessStoreTill
+   ```
+
+   It saves the answers only if Supabase accepts them. There is no shop key yet, so press
+   Enter there. Then open `http://127.0.0.1:8787/office` on this PC, sign in as an admin, make
+   a shop key under Settings, and run the last two commands again to give it that key. See
+   *Connect the till* in `SETUP.md`.
+
+   From then on this till database and that project belong together. The office keeps one product
+   list, and refuses a product code that it has from another till database. So put mistakes right
+   on the till, restore a backup if the database is lost, and never connect a till that was started
+   again from empty to the same project.
 
 No `npm install` is needed: the till uses only what is built into Node.js.
 
@@ -236,7 +267,38 @@ is already running, the installer restarts it so it reads the new settings
 (the tills see the server drop for a few seconds: do it outside a sale).
 
 The other till PCs keep their pairing. If one asks to pair again, an admin
-pairs it. Sales made after the backup was taken are not in it.
+pairs it. Sales made after the backup was taken are not in it. A product that was added after it
+isn't either, but the office has it: read the next part before you add it again.
+
+### When the office refuses a product code
+
+A manager sees it on the Sync page, which opens from the **Last synced** line at the foot of the
+menu: *product code WATER-500 is already on another product*. The office has that code from another
+till database: from a trial, from a till that was started again, or from the till as it was after
+the backup you restored. The sales and the stock of that product wait, and nothing of them is lost.
+
+**Until it is solved, make no hire purchase contract for that item.** The office would take it from
+its old product, and the till would go on counting one too many. If a contract was made already,
+take that piece off the stock on the till, with the contract as the reason.
+
+Give the office's old product another code, in the SQL Editor of the project that the shop is
+connected to. Its sales and contracts stay with it. Do it only for a code that the Sync page shows
+as refused:
+
+```sql
+update public.products set sku = sku || '-OLD-' || left(product_id, 8), is_active = false
+where sku = 'WATER-500';
+```
+
+Then press **Try again now** on the Sync page. What waited is sent.
+
+After a trial, a whole list of codes is in the way. Then do it for all of them, but only **before**
+the new till is connected for the first time:
+
+```sql
+update public.products set sku = sku || '-OLD-' || left(product_id, 8), is_active = false
+where sku not like '%-OLD-%';
+```
 
 ## Remove
 

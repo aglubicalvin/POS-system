@@ -3,7 +3,7 @@ import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { newUuid } from './ids.ts';
 import { sum } from './money.ts';
-import { enqueue } from './outbox.ts';
+import { queueRows } from './outbox-rows.ts';
 
 /**
  * Payment is a separate lifecycle from the sale: `pending -> confirmed|failed`.
@@ -194,13 +194,7 @@ function transition(
         ...auditExtra,
       },
     });
-    enqueue(db, {
-      deviceId,
-      eventType: 'payment.updated',
-      aggregateType: 'payment',
-      aggregateId: paymentId,
-      payload: { paymentId, saleId: updated.sale_id, status: to, providerRef: updated.provider_ref },
-    });
+    queueRows(db, 'payment', deviceId, paymentId);
     return updated;
   });
 }
