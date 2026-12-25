@@ -28,6 +28,12 @@ export interface TillConfig {
    * The office pages, where an admin makes the shop key, need only the address and the public key.
    */
   sync?: Omit<ShopConnection, 'shopKey'> & { shopKey?: string };
+  /**
+   * The brand pack the till shows: a folder name in src/ui/static/brands/
+   * (e.g. "kofi-hardware"). Unset: the neutral pack. TILL_BRAND overrides it.
+   * Read at start-up, so switching needs a restart, not a rebuild.
+   */
+  brand?: string;
 }
 
 export class TillConfigError extends Error {
@@ -84,6 +90,8 @@ export function loadTillConfig(env: Env = process.env, cwd = process.cwd()): Til
   const deviceId = set(env.TILL_DEVICE_ID) ?? file.deviceId;
   if (db) config.db = db;
   if (deviceId) config.deviceId = deviceId;
+  const brand = set(env.TILL_BRAND) ?? (typeof file.brand === 'string' ? set(file.brand) : undefined);
+  if (brand) config.brand = brand;
   config.printers = readPrinters(file.printers);
   const sync = readSync(file.sync, env);
   if (sync) config.sync = sync;

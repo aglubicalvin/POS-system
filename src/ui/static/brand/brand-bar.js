@@ -1,56 +1,65 @@
 /**
- * The shop's brand in the new till look: a banner across the top of the till
- * (menu button, logo slot, the scan box in the middle, the shift and the
- * user's initials at the right), the brand panel on the login screen, and the
- * logo on the on-screen receipt. It also starts the side menu (side-menu.js).
+ * The brand in the new till look: a banner across the top of the till (menu
+ * button, logo, the scan box in the middle, the shift and the user's initials at
+ * the right), the brand panel on the login screen, and the logo and receipt lines
+ * on the on-screen receipt. It also starts the side menu (side-menu.js).
  *
- * Reusable: any page that loads brand/tokens.css and brand/brand.css and calls
+ * White-label: nothing here names a company. The till serves the active brand
+ * pack (src/ui/static/brands/<id>/, chosen by the till's "brand" setting) as
+ * /brand/brand.json, its colours as /brand/tokens.css and its logos under
+ * /brand-pack/. A missing logo, or one that fails to load, shows a "Your logo"
+ * placeholder. Logos are shown as supplied: fixed height, own shape.
+ *
+ * Reusable: any page that loads brand/brand.css and /brand/tokens.css and calls
  * mountBrand() gets the same banner and logo slot. In the till, ui-switch.js adds
- * these files to the page only when the new look is on, so with the look off
- * nothing here runs and no brand file is fetched.
- *
- * Configuration lives in brand/brand.json, which an admin may edit:
- *   shopName, tagline, address, phone   text (each cut to a safe length)
- *   logo      the full logo, a .svg or .png inside brand/, e.g. "brand/logo-full.png"
- *   logoMark  the S+ mark alone, same rules (not shown yet; kept for small spaces)
- * Empty, invalid or missing logo: a "Your logo" placeholder shows. The logo is
- * shown as supplied: fixed height, its own shape, never recoloured.
+ * these files only when the new look is on.
  */
 import { initials, mountMenu } from './side-menu.js';
 
-export const DEFAULT_SHOP_NAME = 'Business Store';
-const MAX_NAME = 48;
-const LOGO_PATH = /^brand\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:svg|png)$/;
+export const DEFAULT_SHOP_NAME = 'Business Store Till';
+const MAX_NAME = 60;
+const MAX_SHORT = 24;
+const LOGO_URL = /^\/brand-pack\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.(?:png|jpe?g|webp)$/;
 
-/** Turn whatever brand.json holds into a safe { shopName, logo } (logo null = placeholder). */
+const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+const logoUrl = (value) => (typeof value === 'string' && LOGO_URL.test(value) ? value : null);
+
+/** Turn whatever /brand/brand.json holds into a safe name and logo addresses (null = placeholder). */
 export function readBrand(raw) {
   const config = raw && typeof raw === 'object' ? raw : {};
-  const name = typeof config.shopName === 'string' ? config.shopName.trim() : '';
-  const logo = typeof config.logo === 'string' && LOGO_PATH.test(config.logo) ? config.logo : null;
-  return { shopName: name ? name.slice(0, MAX_NAME) : DEFAULT_SHOP_NAME, logo };
+  const shopName = text(config.businessName, MAX_NAME) || DEFAULT_SHOP_NAME;
+  return { shopName, shortName: text(config.shortName, MAX_SHORT) || shopName.slice(0, MAX_SHORT), logo: logoUrl(config.logoFull), logoMark: logoUrl(config.logoMark) };
 }
 
-/** The shop's contact lines from brand.json: plain text, trimmed, at most 120 characters, '' when absent. */
+/** The shop's contact and receipt lines: plain text, trimmed, '' when absent. */
 export function readShopDetails(raw) {
   const config = raw && typeof raw === 'object' ? raw : {};
-  const text = (key) => (typeof config[key] === 'string' ? config[key].trim().slice(0, 120) : '');
-  return { tagline: text('tagline'), address: text('address'), phone: text('phone') };
+  const phones = Array.isArray(config.phones) ? config.phones.map((p) => text(p, 40)).filter(Boolean).slice(0, 3) : [];
+  return {
+    tagline: text(config.tagline, 120),
+    address: text(config.address, 160),
+    phone: phones.join(' / '),
+    email: text(config.email, 120),
+    receiptHeader: text(config.receiptHeader, 200),
+    receiptFooter: text(config.receiptFooter, 200),
+  };
+}
+
+function placeholder(doc) {
+  const box = doc.createElement('span');
+  box.className = 'brand-logo-placeholder';
+  box.textContent = 'Your logo';
+  return box;
 }
 
 /** The logo slot: the logo image, or the placeholder if there is none or it fails to load. */
 function logoSlot(doc, logo, shopName) {
-  const placeholder = () => {
-    const box = doc.createElement('span');
-    box.className = 'brand-logo-placeholder';
-    box.textContent = 'Your logo';
-    return box;
-  };
-  if (!logo) return placeholder();
+  if (!logo) return placeholder(doc);
   const img = doc.createElement('img');
   img.className = 'brand-logo';
   img.src = logo;
   img.alt = `${shopName} logo`;
-  img.addEventListener('error', () => img.replaceWith(placeholder()), { once: true });
+  img.addEventListener('error', () => img.replaceWith(placeholder(doc)), { once: true });
   return img;
 }
 
@@ -64,7 +73,7 @@ function el(doc, tag, className, text) {
 const MENU_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
 
 /** Add the banner, the login brand panel, the receipt logo and the side menu (once). */
-export function mountBrand(doc, brand, details = { tagline: '', address: '', phone: '' }) {
+export function mountBrand(doc, brand, details = readShopDetails(null)) {
   if (doc.querySelector('.brand-bar')) return;
   const bar = el(doc, 'div', 'brand-bar');
   const menuButton = el(doc, 'button', 'brand-menu-button');
@@ -74,7 +83,8 @@ export function mountBrand(doc, brand, details = { tagline: '', address: '', pho
   menuButton.setAttribute('aria-expanded', 'true');
   menuButton.innerHTML = MENU_ICON;
   const home = el(doc, 'span', 'brand-home');
-  home.append(logoSlot(doc, brand.logo, brand.shopName), el(doc, 'span', 'brand-shop-name', brand.shopName));
+  // The banner shows the full logo, or the square mark when there is no full logo.
+  home.append(logoSlot(doc, brand.logo ?? brand.logoMark, brand.shopName), el(doc, 'span', 'brand-shop-name', brand.shopName));
   const middle = el(doc, 'div', 'brand-bar-middle');
   const right = el(doc, 'div', 'brand-bar-right');
   const avatar = el(doc, 'span', 'brand-avatar');
@@ -94,7 +104,7 @@ export function mountBrand(doc, brand, details = { tagline: '', address: '', pho
   if (login) {
     const panel = el(doc, 'div', 'brand-login');
     const card = el(doc, 'div', 'brand-login-card');
-    card.append(logoSlot(doc, brand.logo, brand.shopName));
+    card.append(logoSlot(doc, brand.logoMark ?? brand.logo, brand.shopName));
     panel.append(card, el(doc, 'span', 'brand-shop-name', brand.shopName));
     if (details.tagline) panel.append(el(doc, 'p', 'brand-login-tagline', details.tagline));
     login.prepend(panel);
@@ -104,8 +114,37 @@ export function mountBrand(doc, brand, details = { tagline: '', address: '', pho
   const receipt = doc.getElementById('receipt');
   if (receipt) {
     const head = el(doc, 'div', 'brand-receipt');
-    head.append(logoSlot(doc, brand.logo, brand.shopName));
+    head.append(logoSlot(doc, brand.logo ?? brand.logoMark, brand.shopName), el(doc, 'strong', 'brand-receipt-name', brand.shopName));
+    const contact = [details.address, details.phone].filter(Boolean).join(' · ');
+    if (contact) head.append(el(doc, 'span', 'brand-receipt-contact', contact));
+    if (details.receiptHeader) head.append(el(doc, 'span', 'brand-receipt-header', details.receiptHeader));
     receipt.prepend(head);
+    if (details.receiptFooter) {
+      const foot = el(doc, 'p', 'brand-receipt-footer', details.receiptFooter);
+      const payments = doc.getElementById('receipt-payments');
+      if (payments) payments.after(foot);
+      else receipt.append(foot);
+    }
+  }
+
+  // The tab icon: the square mark.
+  if (brand.logoMark) {
+    const icon = doc.querySelector('link[rel="icon"]') ?? doc.head.appendChild(doc.createElement('link'));
+    icon.setAttribute('rel', 'icon');
+    icon.setAttribute('href', brand.logoMark);
+  }
+
+  // Folded menu: the banner shows the square mark in place of the full logo.
+  if (brand.logo && brand.logoMark) {
+    const swap = () => {
+      const img = home.querySelector('img.brand-logo');
+      if (!img) return;
+      const want = doc.body.classList.contains('till-menu-folded') ? brand.logoMark : brand.logo;
+      if (img.getAttribute('src') !== want) img.setAttribute('src', want);
+      img.classList.toggle('brand-logo-mark', want === brand.logoMark);
+    };
+    new doc.defaultView.MutationObserver(swap).observe(doc.body, { attributes: true, attributeFilter: ['class'] });
+    swap();
   }
 
   mountMenu(doc, {
@@ -123,8 +162,8 @@ const BRAND_WAIT_MS = 3000;
 
 async function start() {
   let raw = null;
-  // The original header is hidden in the new look, so the banner must mount even
-  // when the brand file never answers: give up after a short wait.
+  // The banner and the menu must be there even when the brand file never answers:
+  // give up after a short wait. Until then the till shows its original header.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), BRAND_WAIT_MS);
   try {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { appendFileSync } from 'node:fs';
 import { format } from 'node:util';
 import { test as base, expect, type Page } from '@playwright/test';
@@ -86,18 +87,33 @@ function serverLog(file: string) {
   };
 }
 
-export const test = base.extend<{ till: Till }>({
+/**
+ * The brand pack the till runs with (src/ui/static/brands/<id>/). TILL_BRAND picks
+ * it for a whole run; a test file can set its own with test.use({ tillBrand }).
+ */
+export const ACTIVE_BRAND = process.env.TILL_BRAND || 'stan-prestige-plus';
+
+/** The active pack's brand.json, so tests expect whatever company is active. */
+export function brandPack(id: string = ACTIVE_BRAND): { businessName: string; shortName: string; tagline?: string; address?: string; phones?: string[]; colours: Record<string, string>; logos?: { full?: string; mark?: string } } {
+  return JSON.parse(readFileSync(`src/ui/static/brands/${id}/brand.json`, 'utf8'));
+}
+
+export const test = base.extend<{ till: Till; tillBrand: string }>({
+  tillBrand: [ACTIVE_BRAND, { option: true }],
   /**
-   * Test-only: TILL_UI=new runs the suite with the new till look, as a cashier
-   * who chose it in this browser would see it. Unset (the default), nothing is
-   * added and the till looks as before. A choice already made in the browser
-   * (e.g. `?ui=old`) is respected.
+   * Test-only: TILL_UI=old runs the suite with the old till look, as a browser in
+   * which somebody chose it. Otherwise no look is chosen, so the suite runs in what
+   * every browser gets by itself: the new one. A choice already made in the browser
+   * (e.g. `?ui=new`) is respected.
    */
   page: async ({ page }, use) => {
-    const newUi = process.env.TILL_UI === 'new';
-    if (newUi) {
+    const newUi = process.env.TILL_UI !== 'old';
+    if (!newUi) {
       await page.addInitScript(() => {
-        if (localStorage.getItem('till-ui') === null) localStorage.setItem('till-ui', 'new');
+        if (localStorage.getItem('till-ui') === null) localStorage.setItem('till-ui', 'old');
+      });
+    } else {
+      await page.addInitScript(() => {
         // The suite clicks buttons that live in the side menu's longer sections, so it
         // runs as a till where "Show more" was opened (the till remembers that choice).
         if (localStorage.getItem('till-menu:*') === null) {
@@ -106,12 +122,12 @@ export const test = base.extend<{ till: Till }>({
       });
     }
     await use(page);
-    // A run that claims the new look must really have shown it.
+    // A run in the new look must really have shown it.
     if (newUi && page.url().startsWith('http')) {
       expect(await page.evaluate(() => (globalThis as any).document.documentElement.dataset.ui as string | undefined)).toBe('new');
     }
   },
-  till: async ({}, use, testInfo) => {
+  till: async ({ tillBrand }, use, testInfo) => {
     const log = serverLog(testInfo.outputPath('till-server.log'));
     const seeded = seed();
     const printer = await new FakePrinter().start();
@@ -119,7 +135,7 @@ export const test = base.extend<{ till: Till }>({
       shopName: 'Fake Shop',
       printers: { 'TILL-E2E': { type: 'network', host: '127.0.0.1', port: printer.port } },
     });
-    const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId, printing });
+    const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId, printing, brand: tillBrand });
     let next = 0;
     handle.server.on('request', (req, res) => {
       const id = (next += 1);

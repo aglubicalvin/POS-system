@@ -10,31 +10,32 @@
 :root[data-ui='new'] {
   color-scheme: light;
 
-  /* Surfaces and text: white, near-black and the shop's greys */
+  /* Surfaces and text: the brand pack's background and text, with neutral greys */
   --ui-bg: #f6f7f9;
-  --ui-surface: #ffffff;
+  --ui-surface: var(--brand-surface, #ffffff);
   --ui-surface-sunken: #f6f7f9;
-  --ui-text: #141414;
+  --ui-text: var(--ink);
   --ui-text-muted: #4a4f57;
   --ui-border: #d5d7db;
   /* Input and control edges need 3:1 against white; #d5d7db is for dividers only. */
   --ui-border-strong: #6b7079;
   --ui-hairline: #e6e8eb;
 
-  /* Actions: brand red, dark red when pressed; the focus ring is dark red too */
-  --ui-primary: #e01c23;
-  --ui-primary-hover: #630f0b;
-  --ui-on-primary: #ffffff;
-  --ui-focus: #630f0b;
+  /* Actions: the brand pack's colour, its dark shade when pressed and for the
+     focus ring (brand tokens from /brand/tokens.css, made from the active pack) */
+  --ui-primary: var(--brand);
+  --ui-primary-hover: var(--brand-strong);
+  --ui-on-primary: var(--brand-on);
+  --ui-focus: var(--brand-strong);
 
-  /* Status. Paid up / confirmed is the one non-brand colour (green). Errors,
-     overdue and not received are dark red on light red with an icon and words.
-     Pending and on track are grey on light grey. */
+  /* Status: fixed for every brand, so they never clash with a brand colour.
+     Paid up / confirmed is green; errors, overdue and not received are dark red
+     on light red with an icon and words; pending and on track are grey. */
   --ui-success: #166534;
   --ui-success-bg: #dcfce7;
-  --ui-danger: #630f0b;
-  --ui-danger-bg: #fde8e9;
-  --ui-danger-border: #630f0b;
+  --ui-danger: #7f1d1d;
+  --ui-danger-bg: #fee2e2;
+  --ui-danger-border: #7f1d1d;
   --ui-pending: #4a4f57;
   --ui-pending-bg: #ecedef;
   --ui-pending-border: #6b7079;
@@ -800,7 +801,32 @@
   font-weight: 600;
 }
 
-[data-ui='new'] .print-problem:not(:empty) {
+/* A window can be longer than the screen: what went wrong, what Manage answers and how much
+   a refund gives back stay in view. By keyboard, no field stops under such a message. */
+[data-ui='new'] dialog {
+  scroll-padding-bottom: 160px;
+}
+
+[data-ui='new'] dialog [role='alert']:not(:empty),
+[data-ui='new'] #manage-message:not(:empty),
+[data-ui='new'] #sale-message:not(:empty) {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+}
+
+[data-ui='new'] #manage-message:not(:empty),
+[data-ui='new'] #sale-message:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-success);
+  border-left-width: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-success-bg);
+}
+
+[data-ui='new'] dialog .print-problem:not(:empty),
+[data-ui='new'] dialog .import-problem:not(:empty) {
   padding: var(--ui-space-2) var(--ui-space-3);
   border-left: 4px solid var(--ui-danger);
   background: var(--ui-danger-bg);
@@ -1196,7 +1222,7 @@
   }
 }
 
-/* ===================================================== STAN PRESTIGE PLUS */
+/* ============================================== BRAND PACK (white-label) */
 /*
  * Red and white (brand/tokens.css). Red for the main actions, the open menu
  * tab, badges and the line under the banner; dark red for pressed states and
@@ -1217,12 +1243,12 @@
   --menu-now: var(--menu-folded);
 }
 
-[data-ui='new'] #till-view {
+[data-ui='new'] .brand-bar ~ #till-view {
   padding: calc(var(--brand-bar-height) + var(--brand-line)) 0 0 var(--menu-now);
 }
 
-/* Every header control now lives in the banner or the menu. */
-[data-ui='new'] #till-view > header {
+/* Every header control now lives in the banner or the menu. If their files can't load, the header stays. */
+[data-ui='new'] .brand-bar ~ #till-view > header {
   display: none;
 }
 
@@ -1302,7 +1328,7 @@
 /* Phones: the scan box gets a row of its own. Beside the buttons only a few
    pixels would be left for it. */
 @media (max-width: 640px) {
-  [data-ui='new'] body {
+  :root[data-ui='new'] {
     --brand-bar-height: 116px;
   }
 
@@ -1518,6 +1544,16 @@
   max-height: calc(100vh - var(--brand-bar-height) - var(--brand-line) - 2 * var(--ui-space-4));
 }
 
+/* With the cart below the products only the page scrolls. A cart scrolling inside it
+   too could leave Sell, and why a sale was refused, below the edge of the screen. */
+@media (max-width: 860px) {
+  [data-ui='new'] #cart {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
 /* Each line: the name on its own row (test 24); buttons and amount below. */
 [data-ui='new'] #cart-lines li {
   display: grid;
@@ -1553,6 +1589,23 @@
 
 [data-ui='new'] #cart-lines li .notes {
   grid-area: 3 / 1 / 4 / -1;
+}
+
+/* On a phone the amount goes below the buttons, so minus, the count and plus stay on one line. */
+@media (max-width: 640px) {
+  [data-ui='new'] #cart-lines li .controls {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  [data-ui='new'] #cart-lines li .line-total {
+    grid-area: 3 / 1 / 4 / -1;
+    justify-self: end;
+    padding-bottom: 0;
+  }
+
+  [data-ui='new'] #cart-lines li .notes {
+    grid-area: 4 / 1 / 5 / -1;
+  }
 }
 
 [data-ui='new'] #cart-lines li .controls button[data-cart='price'],
@@ -1595,7 +1648,9 @@
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background: var(--brand-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%23630f0b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='20' r='1.5'/%3E%3Ccircle cx='18' cy='20' r='1.5'/%3E%3Cpath d='M2 3h3l2.7 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.1L21 7H6'/%3E%3C/svg%3E") center / 28px no-repeat;
+  /* A neutral grey icon on the brand's light shade (an icon in a data URL cannot
+     take a CSS variable, and no brand colour may be written here). */
+  background: var(--brand-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%234a4f57' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='20' r='1.5'/%3E%3Ccircle cx='18' cy='20' r='1.5'/%3E%3Cpath d='M2 3h3l2.7 12.4a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.5-1.1L21 7H6'/%3E%3C/svg%3E") center / 28px no-repeat;
 }
 
 [data-ui='new'] #cart-empty::after {
@@ -1623,6 +1678,35 @@
   min-height: 64px;
   font-size: 1.5rem;
   box-shadow: 0 -10px 12px var(--ui-surface), 0 16px 0 var(--ui-surface);
+}
+
+/* Why a sale was refused stands right above Sell and, like Sell, is always in view. */
+[data-ui='new'] #cart #checkout,
+[data-ui='new'] #cart #void-cart,
+[data-ui='new'] #cart #payment-status {
+  order: 1;
+}
+
+[data-ui='new'] #checkout-error:not(:empty) {
+  position: sticky;
+  bottom: calc(64px + var(--ui-space-2));
+  z-index: 2;
+}
+
+/* Moving through the cart by keyboard, no field stops under Sell or that reason. */
+[data-ui='new'] #cart {
+  scroll-padding-bottom: 240px;
+}
+
+@media (max-width: 860px) {
+  :root[data-ui='new'] {
+    scroll-padding-bottom: 240px;
+  }
+}
+
+/* The banner stays at the top: what the till scrolls to, or a key reaches, stops below it. */
+:root[data-ui='new'] {
+  scroll-padding-top: calc(var(--brand-bar-height) + var(--brand-line) + var(--ui-space-2));
 }
 
 /* ----------------------------------------- status: never colour alone */

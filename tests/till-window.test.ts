@@ -59,10 +59,27 @@ describe('scripts/windows/till-window.ps1', () => {
     const profile = 'C:\\Users\\Till One\\AppData\\Local\\BusinessStore\\till-window';
     const line = callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' '${profile}'`);
     expect(line).toBe(
-      `--app="${SERVER}/?ui=new" --start-fullscreen --user-data-dir="${profile}" ` +
+      `--app="${SERVER}/" --start-fullscreen --user-data-dir="${profile}" ` +
         '--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-sync',
     );
   });
+
+  it.skipIf(!shell)('-Look puts the old or the new look in the address, and takes nothing else', () => {
+    // PowerShell takes OLD for old, the till's page does not.
+    for (const [look, address] of [['old', '?ui=old'], ['new', '?ui=new'], ['OLD', '?ui=old']]) {
+      const line = callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' 'C:\\till' '${look}'`);
+      expect(line).toContain(`--app="${SERVER}/${address}" --start-fullscreen`);
+    }
+    const refused = run(['-Server', SERVER, '-Look', 'red', '-WhatIf']);
+    expect(refused.output).toContain("'Look'");
+    expect(refused.status).not.toBe(0);
+  }, 60_000);
+
+  it.skipIf(!onWindows)('-Look reaches the shortcuts', () => {
+    const planned = run(['-Server', SERVER, '-Look', 'old', '-WhatIf']);
+    expect(planned.status).toBe(0);
+    expect(planned.output).toContain(`--app="${SERVER}/?ui=old" --start-fullscreen`);
+  }, 60_000);
 
   it.skipIf(!shell)('its profile never saves a PIN or a form entry, and never signs in to a Microsoft account', () => {
     expect(JSON.parse(callFunction('Get-ProfilePreferences', 'Get-ProfilePreferences'))).toEqual({
@@ -92,7 +109,7 @@ describe('scripts/windows/till-window.ps1', () => {
     const planned = run(['-Server', SERVER, '-WhatIf']);
     expect(planned.status).toBe(0);
     for (const path of shortcuts) expect(planned.output).toContain(path);
-    expect(planned.output).toContain(`--app="${SERVER}/?ui=new" --start-fullscreen`);
+    expect(planned.output).toContain(`--app="${SERVER}/" --start-fullscreen`);
     expect(planned.output).toContain('BusinessStore\\till-window\\Default\\Preferences');
     expect(planned.output).not.toContain('Done');
 
@@ -105,5 +122,6 @@ describe('scripts/windows/till-window.ps1', () => {
     expect(guide).toContain('scripts\\windows\\till-window.ps1 -Server http://127.0.0.1:8787');
     expect(guide).toMatch(/till-window\.ps1 -Server http:\/\/192\.168\.1\.20:8787/);
     expect(guide).toMatch(/till-window\.ps1 -Remove/);
+    expect(guide).toContain('-Look old');
   });
 });

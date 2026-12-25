@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative as relativePath, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get, run, transaction, type Db } from '../db/db.ts';
 import { createApproval } from '../domain/approvals.ts';
@@ -28,6 +28,8 @@ import { createSupplier, receiveGoods } from '../domain/inventory.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
+import { loadBrand, type LoadedBrand } from '../brand/loader.ts';
+import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
@@ -73,7 +75,8 @@ import { paymentLabel } from '../print/print-service.ts';
  *   POST /api/users            — admins: add a cashier, manager or admin with a PIN (audited)
  *   POST /api/products         — managers/admins: add a product (audited)
  *   POST /api/products/:id     — edit a product (managers/admins only; audited)
- *   POST /api/stock/receive    — managers/admins: record a delivery (audited)
+ *   POST /api/stock/receive    — managers/admins: record a delivery (audited); with a
+ *                                `deliveryId`, sending it again adds nothing
  *   GET  /api/backup           — admins: backup folder and last backup
  *   POST /api/backup           — admins: back up now (audited)
  *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
@@ -121,6 +124,13 @@ export interface TillUiOptions {
   backups?: BackupService;
   /** Receipt printers (per till) and the shop name on receipts. */
   printing?: PrintService;
+  /**
+   * The brand pack the till shows (a folder in brandsDir). Unset: the neutral
+   * pack. A missing or broken pack logs an error and falls back to the neutral one.
+   */
+  brand?: string;
+  /** Where the brand packs are. Default: src/ui/static/brands. */
+  brandsDir?: string;
 }
 
 export interface TillUiHandle {
@@ -180,6 +190,7 @@ interface RouteContext {
   momoProvider: MomoProvider | undefined;
   backups: BackupService | undefined;
   printing: PrintService | undefined;
+  brand: LoadedBrand;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -190,7 +201,10 @@ const MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
 };
+
+const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
 
 const STATIC_DIR = join(fileURLToPath(import.meta.url), '..', 'static');
 
@@ -205,6 +219,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     momoProvider: options.momoProvider,
     backups: options.backups,
     printing: options.printing,
+    brand: loadBrand({ packsDir: options.brandsDir ?? join(STATIC_DIR, 'brands'), id: options.brand }),
   };
 
   const server = createServer((req, res) => {
@@ -246,7 +261,13 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   const method = req.method ?? 'GET';
   const address = req.socket.remoteAddress ?? 'unknown';
 
+  if (method === 'GET' && (url === '/brand/brand.json' || url === '/brand/tokens.css' || url.startsWith('/brand-pack/'))) {
+    return serveBrand(context.brand, res, url);
+  }
+
   if (method === 'GET' && !url.startsWith('/api/')) {
+    // Brand packs are served only through /brand-pack/ (the active pack's logos).
+    if (/^\/brands(?:\/|%2f|$)/i.test(url)) return respondJson(res, 404, { error: 'not found' });
     return serveStatic(res, url === '/' ? 'index.html' : url.slice(1));
   }
 
@@ -523,6 +544,37 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     // Receiving changes what the shop holds and what it is worth: managers and admins.
     if (!can(session.role, 'stock.adjust')) return respondJson(res, 403, { error: 'only a manager or admin can receive stock' });
     const body = await readJson(req);
+    // The till gives each delivery an id. One that is recorded already (pressed twice,
+    // or its answer got lost) is not added again, whatever is sent with it now: the
+    // answer says what is recorded.
+    const deliveryId = body.deliveryId;
+    if (deliveryId !== undefined) {
+      if (typeof deliveryId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(deliveryId)) {
+        throw new BadRequestError('deliveryId must be a UUID');
+      }
+      const before = get<{ productId: string; onHand: number; quantity: number; productName: string; supplierName: string; reference: string | null }>(
+        db,
+        `SELECT i.product_id AS productId, COALESCE(h.quantity, 0) AS onHand, i.quantity, p.name AS productName, s.name AS supplierName, g.reference
+           FROM goods_received g
+           JOIN goods_received_items i ON i.grn_id = g.grn_id
+           JOIN products p ON p.product_id = i.product_id
+           JOIN suppliers s ON s.supplier_id = g.supplier_id
+           LEFT JOIN stock_on_hand h ON h.product_id = i.product_id
+          WHERE g.grn_id = ?`,
+        deliveryId,
+      );
+      if (before) {
+        const { productId: recordedId, onHand, ...recorded } = before;
+        return respondJson(res, 409, {
+          code: 'delivery_recorded',
+          error: 'this delivery is already recorded; nothing was added',
+          grnId: deliveryId,
+          productId: recordedId,
+          onHand,
+          recorded,
+        });
+      }
+    }
     const productId = optionalString(body, 'productId') ?? '';
     const quantity = optionalNumber(body, 'quantity');
     const unitCost = optionalNumber(body, 'unitCost');
@@ -542,6 +594,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         get<{ supplier_id: string }>(db, 'SELECT supplier_id FROM suppliers WHERE lower(name) = lower(?) AND is_active = 1', supplierName) ??
         createSupplier(db, { deviceId: session.deviceId, name: supplierName });
       return receiveGoods(db, {
+        grnId: deliveryId,
         deviceId: session.deviceId,
         supplierId: supplier.supplier_id,
         receivedBy: session.userId,
@@ -1045,6 +1098,22 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const voiding = refundMatch[2] === 'void';
     const sale = get<{ kind: string; receipt_number: string }>(db, 'SELECT kind, receipt_number FROM sales WHERE sale_id = ?', saleId);
     if (!sale || sale.kind !== 'sale') return respondJson(res, 404, { error: 'sale not found' });
+    // The till says how many refunds of this sale the cashier sees. If the sale has
+    // another number, nothing is recorded: this one was sent before, or the sale was
+    // refunded elsewhere meanwhile. Looked at before all else, because that refund
+    // changes what the other checks find (after a void nothing is left to refund).
+    if (body.refundsSeen !== undefined) {
+      const seen = body.refundsSeen;
+      if (typeof seen !== 'number' || !Number.isInteger(seen) || seen < 0) throw new BadRequestError('refundsSeen must be a whole number, 0 or more');
+      const recorded = get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM sales WHERE original_sale_id = ? AND kind = 'refund'", saleId)!.n;
+      if (recorded !== seen) {
+        return respondJson(res, 409, { code: 'sale_changed', error: `a refund of ${sale.receipt_number} was recorded meanwhile: open the sale again` });
+      }
+    }
+    const refundId = body.refundId;
+    if (refundId !== undefined && (typeof refundId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(refundId))) {
+      throw new BadRequestError('refundId must be a UUID');
+    }
     let lines: RefundLine[];
     if (voiding) {
       lines = remainingRefundLines(db, saleId);
@@ -1072,30 +1141,18 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const approved = checkManagerApproval(context, session, body, 'refund', address);
     if ('status' in approved) return respondJson(res, approved.status, approved.body);
     try {
-      const { refund, refundedTotal } = refundSale(db, {
+      const { refund } = refundSale(db, {
         deviceId: session.deviceId,
         saleId,
         userId: session.userId,
         approverId: approved.approverId,
         reason: approved.reason,
         lines,
+        refundId,
         shiftId: shift.shift_id,
         ...refundMethods.input,
       });
-      const paidBack = db
-        .prepare('SELECT method, provider, provider_ref, amount FROM payments WHERE sale_id = ? ORDER BY created_at, rowid')
-        .all(refund.sale_id) as Array<{ method: string; provider: string | null; provider_ref: string | null; amount: number }>;
-      const payouts = paidBack.map((p) => ({ refundMethod: refundMethodName(p.method, p.provider), amount: p.amount, reference: p.provider_ref }));
-      return respondJson(res, 201, {
-        refundSaleId: refund.sale_id,
-        receiptNumber: refund.receipt_number,
-        originalReceipt: sale.receipt_number,
-        refundedTotal,
-        // One method: kept for older tills. Split refunds list every part.
-        method: paidBack.length === 1 ? paidBack[0]!.method : null,
-        reference: paidBack.length === 1 ? paidBack[0]!.provider_ref : null,
-        payouts,
-      });
+      return respondJson(res, 201, refundAnswer(db, refund, sale.receipt_number));
     } catch (error) {
       if (error instanceof NothingToRefundError) return respondJson(res, 409, { error: error.message });
       return handleDomainError(res, error);
@@ -1158,7 +1215,12 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         // How to send money back this way (for the refund form).
         refundAs: refundMethodName(p.method, p.provider),
       })),
-      refunds: refunds.map((r) => ({ refundSaleId: r.sale_id, receiptNumber: r.receipt_number, total: r.total, createdAt: r.created_at, reason: r.reason })),
+      refunds: refunds.map((r) => ({
+        ...refundAnswer(db, r as { sale_id: string; receipt_number: string; total: number }, sale.receipt_number),
+        total: r.total,
+        createdAt: r.created_at,
+        reason: r.reason,
+      })),
       money: refundableMoney(db, saleId),
     });
   }
@@ -1468,6 +1530,23 @@ function parseRefundPayouts(
   return { input: { refundMethods: parts } };
 }
 
+/** A recorded refund as the till needs it: what to give back, and how. */
+function refundAnswer(db: Db, refund: { sale_id: string; receipt_number: string; total: number }, originalReceipt: string) {
+  const paidBack = db
+    .prepare('SELECT method, provider, provider_ref, amount FROM payments WHERE sale_id = ? ORDER BY created_at, rowid')
+    .all(refund.sale_id) as Array<{ method: string; provider: string | null; provider_ref: string | null; amount: number }>;
+  return {
+    refundSaleId: refund.sale_id,
+    receiptNumber: refund.receipt_number,
+    originalReceipt,
+    refundedTotal: refund.total,
+    // One method: kept for older tills. Split refunds list every part.
+    method: paidBack.length === 1 ? paidBack[0]!.method : null,
+    reference: paidBack.length === 1 ? paidBack[0]!.provider_ref : null,
+    payouts: paidBack.map((p) => ({ refundMethod: refundMethodName(p.method, p.provider), amount: p.amount, reference: p.provider_ref })),
+  };
+}
+
 function replayCheckout(
   db: Db,
   checkoutKey: string,
@@ -1745,11 +1824,66 @@ function respondJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
+/**
+ * The active brand pack: its details for the page, its colours as CSS variables,
+ * and its two logos. Nothing else of any pack is served: a logo is found by
+ * comparing the decoded name with the pack's own checked file names, so "..",
+ * slashes and backslashes (plain or %-encoded) never reach the file system.
+ */
+function serveBrand(brand: LoadedBrand, res: ServerResponse, url: string): void {
+  const { pack, logos } = brand;
+  if (url === '/brand/brand.json') {
+    const logoUrl = (file: string | null, name: string | null) => (file && name ? `/brand-pack/${name}` : null);
+    return respondJson(res, 200, {
+      brand: brand.id,
+      businessName: pack.businessName,
+      shortName: pack.shortName,
+      tagline: pack.tagline,
+      address: pack.address,
+      phones: pack.phones,
+      email: pack.email,
+      receiptHeader: pack.receiptHeader,
+      receiptFooter: pack.receiptFooter,
+      logoFull: logoUrl(logos.full, pack.logos.full),
+      logoMark: logoUrl(logos.mark, pack.logos.mark),
+    });
+  }
+  if (url === '/brand/tokens.css') {
+    const css = brandTokensCss(brand.colours);
+    res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'content-length': Buffer.byteLength(css) });
+    return void res.end(css);
+  }
+  let name: string;
+  try {
+    name = decodeURIComponent(url.slice('/brand-pack/'.length));
+  } catch {
+    return respondJson(res, 400, { error: 'bad path' });
+  }
+  const file = !isSafeAssetName(name) ? null : name === pack.logos.full ? logos.full : name === pack.logos.mark ? logos.mark : null;
+  if (!file) return respondJson(res, 404, { error: 'not found' });
+  try {
+    const content = readFileSync(file);
+    const type = IMAGE_MIME[name.slice(name.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type, 'content-length': content.length, 'x-content-type-options': 'nosniff' });
+    res.end(content);
+  } catch {
+    respondJson(res, 404, { error: 'not found' });
+  }
+}
+
 function serveStatic(res: ServerResponse, relative: string): void {
+  // No file here needs other characters, and Windows opens the same folder or file by more
+  // names with them, such as "brands::$INDEX_ALLOCATION".
+  if (!/^[\w./-]+$/.test(relative)) return respondJson(res, 404, { error: 'not found' });
   const file = resolve(STATIC_DIR, relative);
   if (!file.startsWith(resolve(STATIC_DIR))) {
     return respondJson(res, 403, { error: 'forbidden' });
   }
+  // Brand packs only through /brand-pack/ (the active pack's own logos): check the
+  // resolved path, so "..", "." and backslashes cannot reach brands/ another way.
+  // Upper and lower case are the same folder on Windows.
+  const inside = relativePath(resolve(STATIC_DIR), file).split(/[\\/]/)[0] ?? '';
+  if (inside.toLowerCase() === 'brands') return respondJson(res, 404, { error: 'not found' });
   try {
     const content = readFileSync(file);
     const ext = relative.slice(relative.lastIndexOf('.'));

@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { addToCart, expect, login, PIN, test } from './fixture.ts';
 
 /**
- * The side menu in the new look (STAN Prestige Plus): a banner on every till screen,
+ * The side menu in the new look: a banner on every till screen,
  * a menu that folds to an icon strip, foldable sections with "Show N more", tabs by
  * role, and every existing screen reachable from it. With the look off, none of it.
  */

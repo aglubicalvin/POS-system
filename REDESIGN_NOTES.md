@@ -1,11 +1,6 @@
 # Till UI redesign: Phase 0 compatibility notes
 
-Read-only survey of the till as it is on `origin/main` (`660892d`). No source file was changed.
-
-- Worktree: `C:/work/pos/redesign-ui`. This is a clean checkout, not `C:\Users\iMac\Business Store`, because that checkout has many uncommitted changes.
-- Branch: `redesign/ui`, cut from `origin/main` with no upstream set.
-- Tag: `before-redesign` at `660892d`. It is a local tag and has not been pushed.
-- `git status` before tagging: `nothing to commit, working tree clean`.
+Sections 1 to 7 are a survey of the till as it was before the redesign (`main` at `660892d`). The sections after them describe what the redesign added.
 
 ## 1. Stack and versions
 
@@ -39,7 +34,7 @@ The brief assumes React, Tailwind and shadcn. The till has none of these, so sev
 - **21st.dev components** are React, Tailwind and Radix components. They cannot be installed into this till without adding React, a bundler and Tailwind. That would be a second architecture and would break "only the look changes". The proposal is to use them **as visual references only** and rebuild each look in plain HTML and CSS. Each one will be marked "needs adapting" in Phase 1.
 - **`motion/react`** needs React. The proposal is to use CSS `transition` and `@keyframes` lasting 200 ms or less, wrapped in `@media (prefers-reduced-motion: no-preference)`. No dependency is needed.
 - **`src/components/ui-new/` and "switch screens by changing imports"** have no direct equivalent. The proposal is to add a new stylesheet, `src/ui/static/app-new.css`, built on CSS custom properties: the theme tokens first, then component rules. Any new static assets will go in `src/ui/static/ui-new/`. `app.css` is never edited or deleted.
-- **UI switch:** the new sheet will apply only when `<html data-ui="new">` is set. A few lines at the top of `index.html` will set that attribute when `?ui=new` is in the URL or `localStorage['till-ui'] === 'new'`. **It is off by default**, and `?ui=old` turns it off again. A server or env flag would need `server.ts` changes, so I would avoid it unless you prefer it.
+- **UI switch:** the new sheet will apply only when `<html data-ui="new">` is set. A few lines at the top of `index.html` will set that attribute when `?ui=new` is in the URL or `localStorage['till-ui'] === 'new'`. **It is off by default** (since the rollout it is on, see section 14), and `?ui=old` turns it off again. A server or env flag would need `server.ts` changes, so I would avoid it unless you prefer it.
 - **No dependency will be added** without asking you first. None is needed for the plan above.
 
 ## 2. The test contract (what the redesign must not break)
@@ -161,7 +156,7 @@ Replacing them with styled `<dialog>`s would change control flow in `app.js`, wh
 
 ## 5. Commands and baseline
 
-These are the results on `origin/main` `660892d`, run in the clean worktree after `npm ci` (exit 0).
+These are the results on `origin/main` `660892d`, run in a clean checkout after `npm ci` (exit 0).
 
 | Check | Command | Result |
 | --- | --- | --- |
@@ -289,3 +284,73 @@ Section 9 described the earlier white-and-red brand: an awning banner and placeh
 - **What it is:** the till's existing `#discount-limit` button, moved unchanged.
 - **Why:** managers can change the discount limit today. Without the tab the new look would have taken that away from them, because the Admin section's other tabs are for admins only.
 - **Who can see it:** the same people as before, and the server checks every change as it always has.
+
+## 12. White-label brand packs (new look only)
+
+The till shows whichever company's **brand pack** is active. No company's name, contact details or colours are in the code; a test (`tests/no-company-details.test.ts`) fails if any pack's name, phone numbers, email, address or brand colours appear in tracked source outside `src/ui/static/brands/`. Not checked, on purpose: the background and text colours (plain white and near-black appear all over the stylesheets) and `src/ui/static/vendor/`.
+
+- **Packs:** `src/ui/static/brands/<id>/`, each with `brand.json` and its logos:
+  - `stan-prestige-plus`: the first company;
+  - `default`: neutral, "Business Store Till", no logo. It's used when no brand is set or a pack is broken;
+  - `sample-co`: a made-up company (Nkoso Traders) with test logos, so the tests prove a second brand works.
+- **Choosing the pack:** `"brand"` in `till.config.json`, or `TILL_BRAND`, read at start-up. Switching it needs a restart, not a rebuild.
+- **Shared code:**
+  - `src/ui/static/brand/brand-pack.js` checks a pack and makes the colour tokens. It's plain JavaScript with types and no dependencies, so the till server, the till page, the admin app and a Capacitor app can all import it.
+  - `src/brand/loader.ts` picks and loads the pack on the server.
+- **What the till serves** (only from the active pack):
+  - `/brand/brand.json`: the details;
+  - `/brand/tokens.css`: the colours, as the `--brand*` and `--ink` variables;
+  - `/brand-pack/<file>`: only the pack's own two logos.
+
+  Anything under `/brands/` is refused, so another pack's files are never served.
+- **Safety:**
+  - `brand.json` is checked at start-up for required fields, lengths and `#rrggbb` colours. A missing, broken or unsafely named pack logs an error and the neutral pack is used.
+  - Logos must be PNG, JPG or WebP. The till checks the file's first bytes, not just its name, and refuses SVG and anything over 2 MB. A bad logo is dropped and "Your logo" shows; so does one that fails to load in the page.
+  - A logo address is matched against the pack's own checked file names after decoding, so `..`, `/` and `\` (plain or %-encoded) never reach the disk.
+- **Contrast:** if white text on the primary colour, the primary colour on the background, the open tab's dark-on-light, or body text falls below 4.5:1, the colour is darkened step by step until it passes. A background or light shade that is really a dark colour is lightened instead. Each change logs a warning.
+- **Status colours are fixed for every brand:** errors, overdue and not received are `#7f1d1d` on `#fee2e2`; paid up is green; pending is grey.
+- **Where the logo mark is used:**
+  - the banner, in place of the full logo while the menu is folded;
+  - the login panel;
+  - the browser tab icon.
+
+  The full logo is used in the banner when the menu is open and on the on-screen receipt.
+- **Not done yet:**
+  - Settings › Branding (edit and upload in the till). It needs a new admin-only endpoint and a place outside the source tree for edited packs, so it's a separate task.
+  - The printed receipt still takes the shop name from `shopName` in `till.config.json`, a second source, because printed receipts wait until after the shop rehearsal.
+
+### How to add a new company
+
+1. **Copy a pack:** copy `src/ui/static/brands/default/` to `src/ui/static/brands/<new-id>/`. The id may contain lower-case letters, digits and dashes, e.g. `kofi-hardware`.
+2. **Edit the details:** edit `<new-id>/brand.json`:
+   - `businessName` (up to 60 characters) and `shortName` (up to 24);
+   - `tagline`, `address`, `phones` (up to 3) and `email`;
+   - `receiptHeader` and `receiptFooter`, shown on the on-screen receipt;
+   - the five `colours`: `primary`, `primary-dark`, `primary-light`, `background` and `text`, each `#rrggbb`;
+   - `logos`.
+3. **Add the logos:** put them in the same folder, as PNG, JPG or WebP files of at most 2 MB, with plain file names:
+   - `logo-full.png`: wide, for the banner;
+   - `logo-mark.png`: square, for the folded menu, the login panel and the tab icon.
+
+   Name them in `"logos": { "full": "logo-full.png", "mark": "logo-mark.png" }`.
+4. **Switch to it:** set `"brand": "<new-id>"` in the till's `till.config.json`, or set `TILL_BRAND=<new-id>`, then restart the till (`npm run till`).
+5. **Check the start-up log:**
+   - "brand pack … not found" or a field error means the neutral pack was used instead;
+   - "too low in contrast; using …" means a colour was adjusted;
+   - a logo error means "Your logo" is showing.
+
+For STAN Prestige Plus, the shop's `till.config.json` must say `"brand": "stan-prestige-plus"`. Without it, the till shows the neutral "Business Store Till".
+
+## 13. Required checks on `main`: do these with the merges
+
+- When #16 merges, add `browser-new-look` to `main`'s required checks in the same step.
+- When #18 merges, add `browser-sample-co`.
+
+Not before: a required check blocks every PR into `main` whose branch doesn't have that CI job yet.
+
+## 14. The new look is the default
+
+- **A browser that never chose a look gets the new one.** Nothing is saved for that, so `localStorage['till-ui']` holds only what somebody chose.
+- **`?ui=old` is the way back:** it's kept in that browser until `?ui=new` is opened there. A browser that chose a look before keeps it. For the full-screen till window, `till-window.ps1` does it with `-Look old` and `-Look new`.
+- **The checks on a pull request keep their names.** `browser` tests the old look on purpose (`TILL_UI=old`), `browser-new-look` and `browser-sample-co` the new one. On your own PC, `npm run test:browser` tests the new look.
+- **The old look can go** once no shop needs the way back. Then `app-new.css` no longer needs its `[data-ui='new']`, and `browser` can test the new look.
