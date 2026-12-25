@@ -162,8 +162,8 @@ const BRAND_WAIT_MS = 3000;
 
 async function start() {
   let raw = null;
-  // The original header is hidden in the new look, so the banner must mount even
-  // when the brand file never answers: give up after a short wait.
+  // The banner and the menu must be there even when the brand file never answers:
+  // give up after a short wait. Until then the till shows its original header.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), BRAND_WAIT_MS);
   try {

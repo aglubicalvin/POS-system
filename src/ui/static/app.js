@@ -47,10 +47,17 @@ const state = {
   /** [{ method, amount (text), reference, tendered (text, cash only) }] */
   payments: [],
   pendingApproval: null,
+  /** The id of the delivery the till has not answered yet. */
+  deliveryId: null,
   /** One idempotency key per cart: reused when the same cart is resent, new when it changes. */
   checkoutKey: null,
   checkoutFingerprint: null,
   checkoutInFlight: false,
+  /** The refund being filled in: { sale, kind, lines, total }. Null when there is none. */
+  refund: null,
+  refundInFlight: false,
+  /** Counts the sales opened in Find sale: only the last one opened may be shown. */
+  saleTurn: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -330,6 +337,7 @@ async function printZReport() {
 
 async function saveCashLimit(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const limit = parseGhs($('cash-limit').value);
   if (limit === null) {
     $('manage-error').textContent = 'Enter the limit like 5 or 5.00';
@@ -398,22 +406,25 @@ function scanSubmit(event) {
     state.products.find((p) => p.barcode && p.barcode === code) ??
     state.products.find((p) => p.sku.toLowerCase() === code.toLowerCase());
   if (!product) {
-    $('scan-message').textContent = /^\d+$/.test(code)
-      ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
-      : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`;
-    $('product-search').select();
-    return;
+    return scanProblem(
+      /^\d+$/.test(code)
+        ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
+        : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`,
+    );
   }
-  if (product.onHand <= 0) {
-    $('scan-message').textContent = `${product.name} is out of stock.`;
-    $('product-search').select();
-    return;
-  }
+  if (product.onHand <= 0) return scanProblem(`${product.name} is out of stock.`);
   $('scan-message').textContent = '';
   addToCart(product.productId);
   $('product-search').value = '';
   filterCatalog();
   focusScan();
+}
+
+/** Say what was wrong with a scan where it can be seen: a phone may be scrolled down to the cart. */
+function scanProblem(text) {
+  $('scan-message').textContent = text;
+  $('product-search').select();
+  $('scan-message').scrollIntoView({ block: 'nearest' });
 }
 
 /**
@@ -635,6 +646,20 @@ async function sendCheckout(body) {
   }
 }
 
+/**
+ * Say why a sale was refused. On a narrow screen only the first lines of the cart
+ * may show, and the reason would lie over Sell: then scroll until it stands above.
+ * Twice, because a Sell that was cut off by the screen's edge moves up at first.
+ */
+function showRefused(text) {
+  $('checkout-error').textContent = text;
+  for (let round = 0; round < 2; round += 1) {
+    const [why, sell] = [$('checkout-error'), $('checkout')].map((element) => element.getBoundingClientRect());
+    if (why.bottom <= sell.top || why.top >= sell.bottom) return;
+    window.scrollBy(0, why.bottom - sell.top + 8);
+  }
+}
+
 async function checkout(approval) {
   if (state.checkoutInFlight) return;
   $('checkout-error').textContent = '';
@@ -669,9 +694,11 @@ async function checkout(approval) {
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
     // The key is kept (same cart, same fingerprint), so Sell again cannot sell twice.
-    $('checkout-error').textContent = error.body?.retryable
-      ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
-      : error.message;
+    showRefused(
+      error.body?.retryable
+        ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
+        : error.message,
+    );
   } finally {
     state.checkoutInFlight = false;
     updateRemaining();
@@ -781,9 +808,11 @@ async function openManage() {
 }
 
 function fillStockProducts() {
+  const chosen = $('stock-product').value;
   $('stock-product').innerHTML = state.products
     .map((p) => `<option value="${escapeHtml(p.productId)}">${escapeHtml(p.name)} (${escapeHtml(p.sku)}, ${p.onHand} in stock)</option>`)
     .join('');
+  if (state.products.some((p) => p.productId === chosen)) $('stock-product').value = chosen;
 }
 
 async function manageAction(work, done) {
@@ -815,6 +844,7 @@ function addStaff(event) {
 
 function addProduct(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const unitPrice = parseGhs($('product-price').value);
   const costPrice = $('product-cost').value.trim() === '' ? 0 : parseGhs($('product-cost').value);
   const taxRateBp = parsePercentBp($('product-vat').value);
@@ -837,32 +867,67 @@ function addProduct(event) {
   );
 }
 
+/** Where the browser keeps `state.deliveryId`, for after F5 or a new login. */
+const DELIVERY_KEY = 'till-delivery';
+
+/**
+ * Send a delivery, so that it is recorded once however often it is sent. Until the
+ * till has answered, whatever is sent goes with the same id: if the first one got
+ * through, nothing is added and the till says what it has recorded.
+ */
+async function sendDelivery(delivery) {
+  const kept = localStorage.getItem(DELIVERY_KEY);
+  const deliveryId = (state.deliveryId ??= kept ?? newId());
+  if (!kept) localStorage.setItem(DELIVERY_KEY, deliveryId);
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), 20_000);
+  let answer;
+  try {
+    answer = await api('/api/stock/receive', {
+      method: 'POST',
+      body: JSON.stringify({ deliveryId, ...delivery }),
+      signal: giveUp.signal,
+    });
+  } catch (error) {
+    if (error.status && error.body?.code !== 'delivery_recorded') throw error; // refused: nothing was added
+    answer = error.body;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!answer?.grnId) throw new Error('No answer from the till server. Press Receive again on this till: the delivery is recorded only once.');
+  state.deliveryId = null;
+  // Another window of this till may keep the id of its own delivery there.
+  if (localStorage.getItem(DELIVERY_KEY) === deliveryId) localStorage.removeItem(DELIVERY_KEY);
+  return answer;
+}
+
 function receiveStock(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const quantity = wholeNumber($('stock-qty').value, null);
   const unitCost = parseGhs($('stock-cost').value);
   if (!quantity) return ($('manage-error').textContent = 'Quantity must be a whole number above 0');
   if (unitCost === null) return ($('manage-error').textContent = 'Enter the unit cost like 12 or 12.50');
+  const button = $('stock-form').querySelector('button');
+  button.disabled = true;
   manageAction(
     () =>
-      api('/api/stock/receive', {
-        method: 'POST',
-        body: JSON.stringify({
-          productId: $('stock-product').value,
-          quantity,
-          unitCost,
-          supplierName: $('stock-supplier').value,
-          reference: $('stock-ref').value,
-        }),
+      sendDelivery({
+        productId: $('stock-product').value,
+        quantity,
+        unitCost,
+        supplierName: $('stock-supplier').value,
+        reference: $('stock-ref').value,
       }),
-    async (received) => {
+    ({ onHand, recorded }) => {
       $('stock-qty').value = '';
       $('stock-ref').value = '';
-      await refreshProducts();
-      fillStockProducts();
-      return `Received. ${received.onHand} now in stock.`;
+      // Not waited for: the delivery is recorded, and that is said even if the list never comes.
+      refreshProducts().then(fillStockProducts, () => undefined);
+      if (!recorded) return `Received. ${onHand} now in stock.`;
+      return `Already recorded: ${recorded.quantity} × ${recorded.productName} from ${recorded.supplierName} (${recorded.reference}), ${onHand} now in stock. Nothing was added now. If you meant another delivery, enter it again.`;
     },
-  );
+  ).finally(() => (button.disabled = false));
 }
 
 async function refreshBackupStatus() {
@@ -1018,6 +1083,7 @@ const importState = { csv: null, fileName: null, kind: null };
 async function previewImport() {
   const file = $('import-file').files[0];
   $('import-run').disabled = true;
+  $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   if (!file) {
     $('manage-error').textContent = 'Choose a CSV file first.';
@@ -1029,6 +1095,7 @@ async function previewImport() {
 }
 
 async function sendImport(dryRun) {
+  $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   try {
     const result = await api(`/api/import/${importState.kind}`, {
@@ -1051,6 +1118,7 @@ async function sendImport(dryRun) {
 
 function showImport(result) {
   const { rows, summary } = result;
+  $('import-summary').className = result.ok ? '' : 'import-problem';
   $('import-summary').textContent = result.ok
     ? `${summary.rows} row(s) look good.${result.dryRun ? ' Press Import to save them.' : ''}`
     : `${summary.errors} of ${summary.rows} row(s) have problems. Nothing was saved: fix the file and preview again.`;
@@ -1094,6 +1162,7 @@ async function openFindSale() {
 
 async function searchSales(event) {
   event?.preventDefault();
+  $('sale-message').textContent = '';
   $('sale-error').textContent = '';
   try {
     const q = $('sale-search').value.trim();
@@ -1115,13 +1184,37 @@ async function searchSales(event) {
   }
 }
 
+/** How long the page waits for the till: to record a refund, and to load a sale. */
+const REFUND_WAIT_MS = 20_000;
+const SALE_WAIT_MS = 10_000;
+
+/** An API call that is given up on after `ms`: a till that hangs must not hold the window. */
+async function apiWithin(ms, path, options = {}) {
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(new Error('The till does not answer.')), ms);
+  try {
+    return await api(path, { ...options, signal: giveUp.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** How a refund goes back: "Cash from the drawer", or every part with its amount. */
+const refundHow = ({ payouts }) =>
+  payouts.map((p) => `${payouts.length > 1 ? `${money(p.amount)} ` : ''}${REFUND_LABELS[p.refundMethod] ?? p.refundMethod}`).join(', ');
+
+/** Load a sale and show it. True when it is on the screen as the till has it now. */
 async function showSale(saleId) {
+  const turn = (state.saleTurn += 1);
   $('sale-error').textContent = '';
-  $('refund-form').hidden = true;
+  closeRefund();
   $('sale-print-status').textContent = '';
   $('sale-print-retry').hidden = true;
   try {
-    const sale = await api(`/api/sales/${encodeURIComponent(saleId)}`);
+    const sale = await apiWithin(SALE_WAIT_MS, `/api/sales/${encodeURIComponent(saleId)}`);
+    if (turn !== state.saleTurn) return false;
+    if (!sale.saleId) throw new Error('The till does not answer.'); // the answer broke off
+    closeRefund(); // one opened for the last sale while this one was loading
     state.foundSale = sale;
     $('sale-detail-title').textContent = `Receipt ${sale.receiptNumber}`;
     $('sale-detail-meta').textContent = `${new Date(sale.createdAt).toLocaleString()} · ${sale.tillName} · ${sale.cashierName} · total ${money(sale.total)}`;
@@ -1143,14 +1236,22 @@ async function showSale(saleId) {
       )
       .join('');
     $('sale-refunds').innerHTML = sale.refunds
-      .map((r) => `<li>Refund ${escapeHtml(r.receiptNumber)}: ${money(r.total)}${r.reason ? ` (${escapeHtml(r.reason)})` : ''}</li>`)
+      .map((r) => `<li>Refund ${escapeHtml(r.receiptNumber)}: ${money(r.total)}${r.payouts.length ? `, ${escapeHtml(refundHow(r))}` : ''}${r.reason ? ` (${escapeHtml(r.reason)})` : ''}</li>`)
       .join('');
     const left = sale.items.some((i) => i.refundable > 0);
     $('sale-refund').hidden = !left;
     $('sale-void').hidden = !left;
     $('sale-detail').hidden = false;
+    tellUntold();
+    return true;
   } catch (error) {
+    if (turn !== state.saleTurn) return false;
+    // The sale on the screen may be out of date: nothing is refunded from it.
+    closeRefund();
+    $('sale-refund').hidden = true;
+    $('sale-void').hidden = true;
     $('sale-error').textContent = error.message;
+    return false;
   }
 }
 
@@ -1166,7 +1267,7 @@ function startRefund(kind) {
     $('sale-error').textContent = 'Enter how many of each item to refund.';
     return;
   }
-  state.refund = { kind, lines, total: null };
+  state.refund = { sale, kind, lines, total: null };
   $('refund-payouts').querySelectorAll('.refund-payout').forEach((row) => row.remove());
   $('refund-payout-total').textContent = 'Working out the refund...';
   $('refund-manager').innerHTML = managerOptions();
@@ -1236,35 +1337,110 @@ function updateRefundSplitTotal() {
     given === total ? `Refund ${money(total)}.` : `Refund ${money(total)}: the amounts add up to ${money(given)}.`;
 }
 
+/**
+ * The ids of refunds sent from this window whose outcome the cashier was not told
+ * yet. A sale that is loaded with one of them says what to give back. Kept when
+ * the page is loaded again; goes with the session. The sale's own list of refunds
+ * shows how each one goes back to everybody.
+ */
+const untoldRefunds = () => JSON.parse(sessionStorage.getItem('till-refunds-untold') ?? '[]');
+const setUntoldRefunds = (ids) => sessionStorage.setItem('till-refunds-untold', JSON.stringify(ids));
+
+/** Say what to give back for a recorded refund. Said once: it is no longer untold. */
+function tellRefund(refund) {
+  setUntoldRefunds(untoldRefunds().filter((id) => id !== refund.refundSaleId));
+  $('sale-message').textContent = `Refund ${refund.receiptNumber}: give back ${money(refund.refundedTotal)} (${refundHow(refund)}).`;
+}
+
+/** Tell the refund of the sale on the screen that is untold, if there is one: only where it can be read. */
+function tellUntold() {
+  if (state.refundInFlight || !$('sale-dialog').open) return;
+  const refund = state.foundSale.refunds.find((r) => untoldRefunds().includes(r.refundSaleId));
+  if (!refund) return;
+  tellRefund(refund);
+  printRefund(refund);
+}
+
+function printRefund(refund) {
+  state.lastPrintedId = refund.refundSaleId;
+  printReceipt(refund.refundSaleId, 'sale-print-status', 'sale-print-retry');
+  refreshProducts();
+}
+
+/** Put the form away: what was typed, the manager's PIN too, was for that refund only. */
+function closeRefund() {
+  state.refund = null;
+  $('refund-pin').value = '';
+  $('refund-form').hidden = true;
+}
+
+/** While a refund is being sent or looked up, nothing in its window can be pressed. Null when that is over. */
+function waitForRefund(text) {
+  state.refundInFlight = text !== null;
+  $('sale-dialog').inert = state.refundInFlight;
+  if (!$('sale-dialog').open) $('sale-dialog').showModal(); // Escape was pressed in this very moment
+  $('sale-message').textContent = text ?? '';
+}
+
+/**
+ * Give the refund. The till records it only if the cashier has seen every refund
+ * the sale has (`refundsSeen`), so it can't be recorded twice. If the answer gets
+ * lost, the sale is loaded again: it lists the refund, by the id given here, or not.
+ */
 async function submitRefund(event) {
   event.preventDefault();
-  const sale = state.foundSale;
-  const { kind, lines } = state.refund;
+  if (state.refundInFlight || !state.refund) return;
+  const { sale, kind, lines } = state.refund;
   const parts = refundSplitParts().filter((p) => p.amount !== 0);
   if (parts.some((p) => p.amount === null)) {
     $('sale-error').textContent = 'Enter each amount in GHS, for example 2.50.';
     return;
   }
+  const refundId = newId();
   const body = {
+    refundId,
+    refundsSeen: sale.refunds.length,
     payouts: parts.map((p) => ({ refundMethod: p.refundMethod, amount: p.amount, ...(p.refundMethod === 'cash' ? {} : { reference: p.reference }) })),
     approval: { approverId: $('refund-manager').value, pin: $('refund-pin').value, reason: $('refund-reason').value },
     ...(kind === 'refund' ? { lines } : {}),
   };
+  $('sale-error').textContent = '';
+  setUntoldRefunds([...untoldRefunds(), refundId]);
+  state.saleTurn += 1; // a sale that is still loading must not take this one's place
+  waitForRefund('Recording the refund...');
+  let given = null;
+  let failure = null;
   try {
-    const result = await api(`/api/sales/${encodeURIComponent(sale.saleId)}/${kind}`, { method: 'POST', body: JSON.stringify(body) });
-    $('refund-form').hidden = true;
-    const how = result.payouts.map((p) => REFUND_LABELS[p.refundMethod] ?? p.refundMethod);
-    $('sale-message').textContent =
-      result.payouts.length === 1
-        ? `Refund ${result.receiptNumber}: give back ${money(result.refundedTotal)} (${how[0]}).`
-        : `Refund ${result.receiptNumber}: give back ${money(result.refundedTotal)} (${result.payouts.map((p, i) => `${money(p.amount)} ${how[i]}`).join(', ')}).`;
-    await showSale(sale.saleId);
-    state.lastPrintedId = result.refundSaleId;
-    printReceipt(result.refundSaleId, 'sale-print-status', 'sale-print-retry');
-    refreshProducts();
+    given = await apiWithin(REFUND_WAIT_MS, `/api/sales/${encodeURIComponent(sale.saleId)}/${kind}`, { method: 'POST', body: JSON.stringify(body) });
   } catch (error) {
-    $('sale-error').textContent = error.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : error.message;
+    failure = error;
   }
+
+  if (given?.refundSaleId) {
+    waitForRefund(null);
+    tellRefund(given);
+    await showSale(sale.saleId);
+    printRefund(given);
+    return;
+  }
+  const changed = failure?.body?.code === 'sale_changed';
+  if (failure?.status && !changed) {
+    // Refused: nothing was recorded, and the form stays to be corrected.
+    waitForRefund(null);
+    $('sale-error').textContent = failure.body?.code === 'approval_rejected' ? 'Manager PIN not accepted.' : failure.message;
+    $('refund-pin').focus();
+    return;
+  }
+  // No answer, or half of one, or another refund came first: the sale itself tells.
+  waitForRefund('Looking the sale up...');
+  const loaded = await showSale(sale.saleId);
+  waitForRefund(null);
+  if (loaded) tellUntold();
+  if (!untoldRefunds().includes(refundId)) return;
+  const noAnswer = `No answer from the till about the refund for ${sale.receiptNumber}`;
+  if (changed) $('sale-error').textContent = 'The sale has changed: a refund was recorded meanwhile, so nothing more was recorded now. Look at its refunds before you refund more.';
+  else if (loaded) $('sale-error').textContent = `${noAnswer}. It is not recorded so far: fill it in again, or open the sale once more later to be sure.`;
+  else $('sale-error').textContent = `${noAnswer}. Open that sale again when the till answers: it shows if the refund is recorded.`;
 }
 
 async function voidCart() {
@@ -1319,7 +1495,10 @@ $('import-kind').addEventListener('change', () => ($('import-run').disabled = tr
 $('sale-search-form').addEventListener('submit', searchSales);
 $('sale-results').addEventListener('click', (event) => {
   const button = event.target.closest('.sale-pick');
-  if (button) showSale(button.dataset.sale);
+  if (!button) return;
+  // What was to be given back belongs to the sale opened before, never to this one.
+  $('sale-message').textContent = '';
+  showSale(button.dataset.sale);
 });
 $('sale-reprint').addEventListener('click', () => {
   state.lastPrintedId = state.foundSale.saleId;
@@ -1330,7 +1509,12 @@ $('sale-refund').addEventListener('click', () => startRefund('refund'));
 $('sale-void').addEventListener('click', () => startRefund('void'));
 $('refund-payouts').addEventListener('input', updateRefundSplitTotal);
 $('refund-form').addEventListener('submit', submitRefund);
-$('refund-cancel').addEventListener('click', () => ($('refund-form').hidden = true));
+$('refund-cancel').addEventListener('click', closeRefund);
+$('sale-dialog').addEventListener('close', () => {
+  if (state.refundInFlight) return $('sale-dialog').showModal(); // Escape: the answer is still to come
+  closeRefund();
+  state.saleTurn += 1; // a sale that is still loading is not shown, nor its refund told, in a closed window
+});
 $('sale-close').addEventListener('click', () => $('sale-dialog').close());
 $('void-cart').addEventListener('click', voidCart);
 $('cart-lines').addEventListener('click', (event) => {

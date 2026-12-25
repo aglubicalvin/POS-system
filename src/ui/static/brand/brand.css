@@ -194,10 +194,12 @@
   font-weight: 600;
 }
 
-/* Logo at the head of the on-screen receipt. */
+/* The head of the on-screen receipt: the logo, the shop's name and its address below each other. */
 .brand-receipt {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
   margin-bottom: 8px;
 }
 
