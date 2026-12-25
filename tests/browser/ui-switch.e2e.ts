@@ -1,12 +1,12 @@
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import { createProduct } from '../../src/domain/products.ts';
 import { createUser } from '../../src/domain/users.ts';
 import { expect, login, PIN, test } from './fixture.ts';
 
 /**
- * The new till look is opt-in per browser: `?ui=new` turns it on (and keeps it
- * on in this browser), `?ui=old` turns it off again, and with neither the till
- * looks exactly as before. Whatever the look, an element the till hides stays hidden.
+ * Every browser gets the new till look. `?ui=old` turns it off and keeps it off in
+ * that browser, `?ui=new` turns it on again, and a choice saved before is kept.
+ * Whatever the look, an element the till hides stays hidden.
  */
 
 const look = (page: Page) => page.evaluate(() => ((globalThis as any).document.documentElement.dataset.ui as string | undefined) ?? 'old');
@@ -20,47 +20,67 @@ const shownWhileHidden = (page: Page) =>
       .map((el: any) => String(el.id || el.className || el.tagName));
   });
 
-test('29. the new look is off by default, turned on by ?ui=new or the browser setting, off again with ?ui=old; hidden stays hidden', async ({
-  page,
+const background = (page: Page) => page.evaluate(() => (globalThis as any).getComputedStyle((globalThis as any).document.body).backgroundColor as string);
+
+/** A page in a browser of its own: nothing saved in it, or only a look somebody chose there before. */
+async function freshPage(browser: Browser, base: string, chosen?: 'new' | 'old'): Promise<Page> {
+  const localStorage = chosen ? [{ name: 'till-ui', value: chosen }] : [];
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [{ origin: base, localStorage }] } });
+  return context.newPage();
+}
+
+test('29. a browser that never chose gets the new look; ?ui=old turns it off and is remembered, ?ui=new turns it on again; hidden stays hidden', async ({
+  browser,
   till,
 }) => {
-  // This test sets the look itself, so it starts from a clean browser setting
-  // whichever look the suite runs in (the till's logout clears sessionStorage,
-  // so the "already started" mark lives in localStorage).
-  await page.addInitScript(() => {
-    if (!localStorage.getItem('ui-switch-test')) {
-      localStorage.removeItem('till-ui');
-      localStorage.setItem('ui-switch-test', '1');
-    }
-  });
+  const page = await freshPage(browser, till.base);
+  await page.goto(till.base);
+  expect(await look(page)).toBe('new');
+  expect(await page.evaluate(() => localStorage.getItem('till-ui')), 'nobody chose, so nothing is saved').toBeNull();
+  expect(await page.evaluate(() => ((globalThis as any).getComputedStyle((globalThis as any).document.documentElement).getPropertyValue('--ui-bg') as string).trim())).not.toBe('');
+  const newBackground = await background(page);
+  expect(await shownWhileHidden(page)).toEqual([]);
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  expect(await look(page)).toBe('new');
+  await expect(page.locator('.brand-bar')).toBeVisible();
+  expect(await shownWhileHidden(page)).toEqual([]);
 
+  // The way back, for this browser: the cashier stays logged in, and a plain reload stays old.
+  await page.goto(`${till.base}/?ui=old`);
+  expect(await look(page)).toBe('old');
+  expect(await background(page)).not.toBe(newBackground);
   await page.goto(till.base);
   expect(await look(page)).toBe('old');
-  const oldBackground = await page.evaluate(() => (globalThis as any).getComputedStyle((globalThis as any).document.body).backgroundColor as string);
+  await expect(page.locator('#find-sale')).toBeVisible();
+  await expect(page.locator('.brand-bar')).toHaveCount(0);
 
   await page.goto(`${till.base}/?ui=new`);
   expect(await look(page)).toBe('new');
-  expect(await page.evaluate(() => ((globalThis as any).getComputedStyle((globalThis as any).document.documentElement).getPropertyValue('--ui-bg') as string).trim())).not.toBe('');
-  expect(await page.evaluate(() => (globalThis as any).getComputedStyle((globalThis as any).document.body).backgroundColor as string)).not.toBe(oldBackground);
-  expect(await shownWhileHidden(page)).toEqual([]);
-
-  // The choice is kept in this browser: a plain reload stays new.
   await page.goto(till.base);
   expect(await look(page)).toBe('new');
+  expect(await background(page)).toBe(newBackground);
+
+  // Anything else in the address is no choice.
+  await page.goto(`${till.base}/?ui=other`);
+  expect(await look(page)).toBe('new');
+  expect(await page.evaluate(() => localStorage.getItem('till-ui'))).toBe('new');
+  await page.context().close();
+});
+
+for (const chosen of ['old', 'new'] as const) {
+  test(`a browser that chose the ${chosen} look before keeps it`, async ({ browser, till }) => {
+    const page = await freshPage(browser, till.base, chosen);
+    await page.goto(till.base);
+    expect(await look(page)).toBe(chosen);
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    expect(await look(page)).toBe(chosen);
+    await page.context().close();
+  });
+}
+
+test('this run tests the look it says: the old one with TILL_UI=old, else the new one', async ({ page, till }) => {
   await login(page, till, 'Ama Cashier', PIN.cashier);
-  expect(await look(page)).toBe('new');
-  expect(await shownWhileHidden(page)).toEqual([]);
-
-  await page.goto(`${till.base}/?ui=old`);
-  expect(await look(page)).toBe('old');
-  await page.goto(till.base);
-  expect(await look(page)).toBe('old');
-  expect(await page.evaluate(() => (globalThis as any).getComputedStyle((globalThis as any).document.body).backgroundColor as string)).toBe(oldBackground);
-
-  // The browser setting alone turns it on.
-  await page.evaluate(() => localStorage.setItem('till-ui', 'new'));
-  await page.goto(till.base);
-  expect(await look(page)).toBe('new');
+  expect(await look(page)).toBe(process.env.TILL_UI === 'old' ? 'old' : 'new');
 });
 
 test('in the new look, every dialog fits a phone-width screen', async ({ page, till }) => {
