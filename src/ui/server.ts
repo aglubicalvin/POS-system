@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative as relativePath, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get, run, transaction, type Db } from '../db/db.ts';
 import { createApproval } from '../domain/approvals.ts';
@@ -28,6 +28,8 @@ import { createSupplier, receiveGoods } from '../domain/inventory.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
+import { loadBrand, type LoadedBrand } from '../brand/loader.ts';
+import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
@@ -121,6 +123,13 @@ export interface TillUiOptions {
   backups?: BackupService;
   /** Receipt printers (per till) and the shop name on receipts. */
   printing?: PrintService;
+  /**
+   * The brand pack the till shows (a folder in brandsDir). Unset: the neutral
+   * pack. A missing or broken pack logs an error and falls back to the neutral one.
+   */
+  brand?: string;
+  /** Where the brand packs are. Default: src/ui/static/brands. */
+  brandsDir?: string;
 }
 
 export interface TillUiHandle {
@@ -180,6 +189,7 @@ interface RouteContext {
   momoProvider: MomoProvider | undefined;
   backups: BackupService | undefined;
   printing: PrintService | undefined;
+  brand: LoadedBrand;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -190,7 +200,10 @@ const MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
 };
+
+const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
 
 const STATIC_DIR = join(fileURLToPath(import.meta.url), '..', 'static');
 
@@ -205,6 +218,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     momoProvider: options.momoProvider,
     backups: options.backups,
     printing: options.printing,
+    brand: loadBrand({ packsDir: options.brandsDir ?? join(STATIC_DIR, 'brands'), id: options.brand }),
   };
 
   const server = createServer((req, res) => {
@@ -246,7 +260,13 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   const method = req.method ?? 'GET';
   const address = req.socket.remoteAddress ?? 'unknown';
 
+  if (method === 'GET' && (url === '/brand/brand.json' || url === '/brand/tokens.css' || url.startsWith('/brand-pack/'))) {
+    return serveBrand(context.brand, res, url);
+  }
+
   if (method === 'GET' && !url.startsWith('/api/')) {
+    // Brand packs are served only through /brand-pack/ (the active pack's logos).
+    if (/^\/brands(?:\/|%2f|$)/i.test(url)) return respondJson(res, 404, { error: 'not found' });
     return serveStatic(res, url === '/' ? 'index.html' : url.slice(1));
   }
 
@@ -1745,11 +1765,66 @@ function respondJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
+/**
+ * The active brand pack: its details for the page, its colours as CSS variables,
+ * and its two logos. Nothing else of any pack is served: a logo is found by
+ * comparing the decoded name with the pack's own checked file names, so "..",
+ * slashes and backslashes (plain or %-encoded) never reach the file system.
+ */
+function serveBrand(brand: LoadedBrand, res: ServerResponse, url: string): void {
+  const { pack, logos } = brand;
+  if (url === '/brand/brand.json') {
+    const logoUrl = (file: string | null, name: string | null) => (file && name ? `/brand-pack/${name}` : null);
+    return respondJson(res, 200, {
+      brand: brand.id,
+      businessName: pack.businessName,
+      shortName: pack.shortName,
+      tagline: pack.tagline,
+      address: pack.address,
+      phones: pack.phones,
+      email: pack.email,
+      receiptHeader: pack.receiptHeader,
+      receiptFooter: pack.receiptFooter,
+      logoFull: logoUrl(logos.full, pack.logos.full),
+      logoMark: logoUrl(logos.mark, pack.logos.mark),
+    });
+  }
+  if (url === '/brand/tokens.css') {
+    const css = brandTokensCss(brand.colours);
+    res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'content-length': Buffer.byteLength(css) });
+    return void res.end(css);
+  }
+  let name: string;
+  try {
+    name = decodeURIComponent(url.slice('/brand-pack/'.length));
+  } catch {
+    return respondJson(res, 400, { error: 'bad path' });
+  }
+  const file = !isSafeAssetName(name) ? null : name === pack.logos.full ? logos.full : name === pack.logos.mark ? logos.mark : null;
+  if (!file) return respondJson(res, 404, { error: 'not found' });
+  try {
+    const content = readFileSync(file);
+    const type = IMAGE_MIME[name.slice(name.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type, 'content-length': content.length, 'x-content-type-options': 'nosniff' });
+    res.end(content);
+  } catch {
+    respondJson(res, 404, { error: 'not found' });
+  }
+}
+
 function serveStatic(res: ServerResponse, relative: string): void {
+  // No file here needs other characters, and Windows opens the same folder or file by more
+  // names with them, such as "brands::$INDEX_ALLOCATION".
+  if (!/^[\w./-]+$/.test(relative)) return respondJson(res, 404, { error: 'not found' });
   const file = resolve(STATIC_DIR, relative);
   if (!file.startsWith(resolve(STATIC_DIR))) {
     return respondJson(res, 403, { error: 'forbidden' });
   }
+  // Brand packs only through /brand-pack/ (the active pack's own logos): check the
+  // resolved path, so "..", "." and backslashes cannot reach brands/ another way.
+  // Upper and lower case are the same folder on Windows.
+  const inside = relativePath(resolve(STATIC_DIR), file).split(/[\\/]/)[0] ?? '';
+  if (inside.toLowerCase() === 'brands') return respondJson(res, 404, { error: 'not found' });
   try {
     const content = readFileSync(file);
     const ext = relative.slice(relative.lastIndexOf('.'));
