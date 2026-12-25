@@ -47,6 +47,8 @@ const state = {
   /** [{ method, amount (text), reference, tendered (text, cash only) }] */
   payments: [],
   pendingApproval: null,
+  /** The id of the delivery the till has not answered yet. */
+  deliveryId: null,
   /** One idempotency key per cart: reused when the same cart is resent, new when it changes. */
   checkoutKey: null,
   checkoutFingerprint: null,
@@ -786,9 +788,11 @@ async function openManage() {
 }
 
 function fillStockProducts() {
+  const chosen = $('stock-product').value;
   $('stock-product').innerHTML = state.products
     .map((p) => `<option value="${escapeHtml(p.productId)}">${escapeHtml(p.name)} (${escapeHtml(p.sku)}, ${p.onHand} in stock)</option>`)
     .join('');
+  if (state.products.some((p) => p.productId === chosen)) $('stock-product').value = chosen;
 }
 
 async function manageAction(work, done) {
@@ -842,32 +846,66 @@ function addProduct(event) {
   );
 }
 
+/** Where the browser keeps `state.deliveryId`, for after F5 or a new login. */
+const DELIVERY_KEY = 'till-delivery';
+
+/**
+ * Send a delivery, so that it is recorded once however often it is sent. Until the
+ * till has answered, whatever is sent goes with the same id: if the first one got
+ * through, nothing is added and the till says what it has recorded.
+ */
+async function sendDelivery(delivery) {
+  const kept = localStorage.getItem(DELIVERY_KEY);
+  const deliveryId = (state.deliveryId ??= kept ?? newId());
+  if (!kept) localStorage.setItem(DELIVERY_KEY, deliveryId);
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), 20_000);
+  let answer;
+  try {
+    answer = await api('/api/stock/receive', {
+      method: 'POST',
+      body: JSON.stringify({ deliveryId, ...delivery }),
+      signal: giveUp.signal,
+    });
+  } catch (error) {
+    if (error.status && error.body?.code !== 'delivery_recorded') throw error; // refused: nothing was added
+    answer = error.body;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!answer?.grnId) throw new Error('No answer from the till server. Press Receive again on this till: the delivery is recorded only once.');
+  state.deliveryId = null;
+  // Another window of this till may keep the id of its own delivery there.
+  if (localStorage.getItem(DELIVERY_KEY) === deliveryId) localStorage.removeItem(DELIVERY_KEY);
+  return answer;
+}
+
 function receiveStock(event) {
   event.preventDefault();
   const quantity = wholeNumber($('stock-qty').value, null);
   const unitCost = parseGhs($('stock-cost').value);
   if (!quantity) return ($('manage-error').textContent = 'Quantity must be a whole number above 0');
   if (unitCost === null) return ($('manage-error').textContent = 'Enter the unit cost like 12 or 12.50');
+  const button = $('stock-form').querySelector('button');
+  button.disabled = true;
   manageAction(
     () =>
-      api('/api/stock/receive', {
-        method: 'POST',
-        body: JSON.stringify({
-          productId: $('stock-product').value,
-          quantity,
-          unitCost,
-          supplierName: $('stock-supplier').value,
-          reference: $('stock-ref').value,
-        }),
+      sendDelivery({
+        productId: $('stock-product').value,
+        quantity,
+        unitCost,
+        supplierName: $('stock-supplier').value,
+        reference: $('stock-ref').value,
       }),
-    async (received) => {
+    ({ onHand, recorded }) => {
       $('stock-qty').value = '';
       $('stock-ref').value = '';
-      await refreshProducts();
-      fillStockProducts();
-      return `Received. ${received.onHand} now in stock.`;
+      // Not waited for: the delivery is recorded, and that is said even if the list never comes.
+      refreshProducts().then(fillStockProducts, () => undefined);
+      if (!recorded) return `Received. ${onHand} now in stock.`;
+      return `Already recorded: ${recorded.quantity} × ${recorded.productName} from ${recorded.supplierName} (${recorded.reference}), ${onHand} now in stock. Nothing was added now. If you meant another delivery, enter it again.`;
     },
-  );
+  ).finally(() => (button.disabled = false));
 }
 
 async function refreshBackupStatus() {
