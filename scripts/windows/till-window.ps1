@@ -21,6 +21,8 @@
 
   Use -WhatIf to see what it would do without changing anything.
   Use -Remove to take both shortcuts away. The pairing is kept.
+  Use -Look old to go back to the till's old look on this PC, and -Look new to
+  return to the new one. Without it, the till keeps the look this PC has.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File till-window.ps1 -Server http://192.168.1.20:8787
@@ -30,6 +32,7 @@
 [CmdletBinding(SupportsShouldProcess = $true, DefaultParameterSetName = 'Make')]
 param(
   [Parameter(Mandatory = $true, ParameterSetName = 'Make')][string]$Server,
+  [Parameter(ParameterSetName = 'Make')][ValidateSet('old', 'new')][string]$Look,
   [Parameter(Mandatory = $true, ParameterSetName = 'Remove')][switch]$Remove
 )
 
@@ -37,9 +40,11 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
 # Edge's command line. Never --kiosk or --inprivate: both forget the pairing.
-# ?ui=new asks for the till's new look; a till without it ignores that.
-function Get-EdgeArguments([string]$Server, [string]$ProfileDir) {
-  $address = $Server.TrimEnd('/') + '/?ui=new'
+# A look goes in the address only when asked for: without one, the PC keeps the look it has.
+# In small letters: PowerShell takes OLD for old, the till's page does not.
+function Get-EdgeArguments([string]$Server, [string]$ProfileDir, [string]$Look) {
+  $address = $Server.TrimEnd('/') + '/'
+  if ($Look) { $address += '?ui=' + $Look.ToLowerInvariant() }
   return "--app=`"$address`" --start-fullscreen --user-data-dir=`"$ProfileDir`" " +
     '--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-sync'
 }
@@ -79,7 +84,7 @@ if (-not (Test-Path $preferences) -and $PSCmdlet.ShouldProcess($preferences, 'Ne
   [IO.File]::WriteAllText($preferences, (Get-ProfilePreferences))
 }
 
-$arguments = Get-EdgeArguments $Server $profileDir
+$arguments = Get-EdgeArguments $Server $profileDir $Look
 foreach ($path in $shortcuts) {
   if ($PSCmdlet.ShouldProcess($path, "Make a shortcut to `"$edge`" $arguments")) {
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)

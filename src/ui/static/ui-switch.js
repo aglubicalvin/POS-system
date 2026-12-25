@@ -1,7 +1,8 @@
 /**
- * Chooses the till's look before the page paints. Off by default.
- *   ?ui=new  turns the new look on, and keeps it on in this browser.
- *   ?ui=old  turns it off again, and keeps it off.
+ * Chooses the till's look before the page paints: the new one, unless this browser
+ * chose the old one.
+ *   ?ui=old  goes back to the old look, and keeps it in this browser.
+ *   ?ui=new  turns the new look on again, and keeps it on.
  * The choice is the browser setting localStorage['till-ui'] ('new' or 'old').
  * The new look is app-new.css, whose rules all apply only under
  * <html data-ui="new">; with it on, the brand files in brand/, shared/parts.css and
@@ -12,7 +13,7 @@
   try {
     var asked = new URLSearchParams(location.search).get('ui');
     if (asked === 'new' || asked === 'old') localStorage.setItem('till-ui', asked);
-    if (localStorage.getItem('till-ui') === 'new') {
+    if (localStorage.getItem('till-ui') !== 'old') {
       document.documentElement.setAttribute('data-ui', 'new');
       // The shop's brand (banner, logo slot, colours) belongs to the new look only.
       var head = document.head;

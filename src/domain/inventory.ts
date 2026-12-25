@@ -63,6 +63,8 @@ export interface GoodsReceivedLine {
 }
 
 export interface GoodsReceivedInput {
+  /** The delivery's own id (a UUID), when the till chose it so that sending it again adds nothing. */
+  grnId?: string;
   deviceId: string;
   supplierId: string;
   receivedBy: string;
@@ -85,7 +87,7 @@ export function receiveGoods(db: Db, input: GoodsReceivedInput): GoodsReceivedRe
     if (!supplier) throw new InventoryError(`supplier ${input.supplierId} not found`);
 
     const at = input.receivedAt ?? nowIso();
-    const grnId = newUuid();
+    const grnId = input.grnId ?? newUuid();
 
     const lines = input.lines.map((line) => {
       const product = requireActiveProduct(db, line.productId);
