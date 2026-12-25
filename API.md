@@ -112,7 +112,11 @@ check the change and keep the balances in step.
 `payroll_month_overview` has one line per customer per month. Its `state` is `expected`, `review`,
 `matched`, `part_paid`, `paid`, `nothing_due` or `missing`. `part_paid` means that money came off
 the salary for that month and something is still due; `paid`, that nothing is due any more.
-`received_amount` is the money: a paid month can also have been paid partly by hand, or waived.
+`review` comes first: a line waiting for a decision shows as `review` even when the month is
+already `part_paid` or `paid`. `received_amount` is the money: a paid month can also have been
+paid partly by hand, or waived. In `customer_purchase_summary`, a row recorded by hand before
+`0012` is counted only until that month's monthly row has money, so the same month is not
+counted twice.
 
 Example:
 
@@ -147,7 +151,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_preview_payroll_report` | `(text, jsonb) → jsonb` | What each line of the employer's report would be; saves nothing |
 | `admin_import_payroll_report` | `(uuid, text, text, jsonb) → jsonb` | Save a month's report: exact lines match, the rest go to the review list. Moves no money |
 | `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; each decision needs its own reason. What it replaces comes back to the review list once it no longer counts |
-| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left, or if its whole amount is not the one from before |
+| `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left, if its whole amount is not the one from before, or if the instalments cannot take the whole line (a contract whose balance and instalments disagree). A refusal saves nothing |
 | `admin_correct_payroll_transfer` | `(uuid, text, bigint, bigint, text)` | The whole amount of a bank transfer was typed wrong: correct it from that amount to the right one, with a reason. Never below what is recorded, and refused if somebody corrected it meanwhile |
 | `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
 | `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |

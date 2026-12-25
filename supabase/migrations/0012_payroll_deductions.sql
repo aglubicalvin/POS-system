@@ -699,6 +699,7 @@ declare
   v_month      text;
   v_contracts  uuid[];
   v_owed       bigint;
+  v_booked     bigint;
   l            record;
   part         record;
 begin
@@ -777,6 +778,7 @@ begin
     end if;
     -- That month's instalments, then older ones, then the next ones. Someone with two
     -- contracts gets one payment on each.
+    v_booked := 0;
     for part in
       select s.contract_id, sum(least(s.owed, greatest(l.amount - s.before, 0)))::bigint as amount
         from (
@@ -798,7 +800,14 @@ begin
       perform public.hp_lock_contract(part.contract_id);
       perform public.hp_receive(part.contract_id, public.payroll_booking_id(l.line_id, part.contract_id),
         part.amount, 'payroll_deduction', v_reference, p_received_on, l.line_id);
+      v_booked := v_booked + part.amount;
     end loop;
+    -- A contract whose balance is larger than its unpaid instalments (0011 leaves such
+    -- ones alone) would let the line through with part of it booked nowhere. Refuse it all.
+    if v_booked <> l.amount then
+      raise exception '%: % came in, but only % can be put on the instalments: the contract''s balance does not match what its instalments still owe. Nothing was saved. Check that contract first, then record this line again.',
+        l.full_name, public.ghs_text(l.amount), public.ghs_text(v_booked);
+    end if;
     update public.payroll_report_lines x set state = 'paid', receipt_id = p_request_id where x.line_id = l.line_id;
     perform public.payroll_refresh_deduction(l.deduction_id);
   end loop;
@@ -880,14 +889,15 @@ $$;
 -- One line per customer per month. `due` is what its instalments still owe, however they
 -- were paid. `received_amount` is what came off the salary for this month, also when some
 -- of it paid other months. 'missing' means that a report came and nothing in it counts here.
+-- A line waiting for a decision shows as 'review' first, even when the month already has money.
 create view public.payroll_month_overview
 with (security_invoker = true) as
 select d.deduction_id, d.deduction_month, d.customer_id, c.staff_number, c.full_name, c.company,
        d.amount, o.due, d.received_amount,
        case
+         when exists (select 1 from public.payroll_report_lines l where l.deduction_id = d.deduction_id and l.state = 'review') then 'review'
          when d.status in ('part_paid', 'paid') then d.status
          when d.status = 'processed' then 'matched'
-         when exists (select 1 from public.payroll_report_lines l where l.deduction_id = d.deduction_id and l.state = 'review') then 'review'
          when o.due = 0 then 'nothing_due'
          when exists (select 1 from public.payroll_reports r
                        where r.deduction_month = d.deduction_month and r.discarded_at is null) then 'missing'
@@ -902,6 +912,8 @@ select d.deduction_id, d.deduction_month, d.customer_id, c.staff_number, c.full_
  where d.from_schedule;
 
 -- The customer list used to add up what was still owed. It now shows what came in.
+-- A row recorded by hand before 0012 stays history once that month's monthly row has money:
+-- it was the same deduction, so it is not counted a second time.
 create or replace view public.customer_purchase_summary
 with (security_invoker = true) as
 with sales_by_customer as (
@@ -911,8 +923,13 @@ with sales_by_customer as (
     max(created_at) as last_purchase_date
   from public.sales where customer_id is not null group by customer_id
 ), deductions_by_customer as (
-  select customer_id, coalesce(sum(received_amount), 0) as total_payroll_deductions
-  from public.payroll_deductions group by customer_id
+  select d.customer_id,
+    coalesce(sum(case when d.from_schedule or not exists (
+      select 1 from public.payroll_deductions m
+       where m.customer_id = d.customer_id and m.deduction_month = d.deduction_month
+         and m.from_schedule and m.received_amount > 0
+    ) then d.received_amount else 0 end), 0) as total_payroll_deductions
+  from public.payroll_deductions d group by d.customer_id
 )
 select c.customer_id, c.staff_number, c.full_name, c.company,
   c.payment_method_preference,
