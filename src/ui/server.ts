@@ -75,7 +75,8 @@ import { paymentLabel } from '../print/print-service.ts';
  *   POST /api/users            — admins: add a cashier, manager or admin with a PIN (audited)
  *   POST /api/products         — managers/admins: add a product (audited)
  *   POST /api/products/:id     — edit a product (managers/admins only; audited)
- *   POST /api/stock/receive    — managers/admins: record a delivery (audited)
+ *   POST /api/stock/receive    — managers/admins: record a delivery (audited); with a
+ *                                `deliveryId`, sending it again adds nothing
  *   GET  /api/backup           — admins: backup folder and last backup
  *   POST /api/backup           — admins: back up now (audited)
  *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
@@ -543,6 +544,37 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     // Receiving changes what the shop holds and what it is worth: managers and admins.
     if (!can(session.role, 'stock.adjust')) return respondJson(res, 403, { error: 'only a manager or admin can receive stock' });
     const body = await readJson(req);
+    // The till gives each delivery an id. One that is recorded already (pressed twice,
+    // or its answer got lost) is not added again, whatever is sent with it now: the
+    // answer says what is recorded.
+    const deliveryId = body.deliveryId;
+    if (deliveryId !== undefined) {
+      if (typeof deliveryId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(deliveryId)) {
+        throw new BadRequestError('deliveryId must be a UUID');
+      }
+      const before = get<{ productId: string; onHand: number; quantity: number; productName: string; supplierName: string; reference: string | null }>(
+        db,
+        `SELECT i.product_id AS productId, COALESCE(h.quantity, 0) AS onHand, i.quantity, p.name AS productName, s.name AS supplierName, g.reference
+           FROM goods_received g
+           JOIN goods_received_items i ON i.grn_id = g.grn_id
+           JOIN products p ON p.product_id = i.product_id
+           JOIN suppliers s ON s.supplier_id = g.supplier_id
+           LEFT JOIN stock_on_hand h ON h.product_id = i.product_id
+          WHERE g.grn_id = ?`,
+        deliveryId,
+      );
+      if (before) {
+        const { productId: recordedId, onHand, ...recorded } = before;
+        return respondJson(res, 409, {
+          code: 'delivery_recorded',
+          error: 'this delivery is already recorded; nothing was added',
+          grnId: deliveryId,
+          productId: recordedId,
+          onHand,
+          recorded,
+        });
+      }
+    }
     const productId = optionalString(body, 'productId') ?? '';
     const quantity = optionalNumber(body, 'quantity');
     const unitCost = optionalNumber(body, 'unitCost');
@@ -562,6 +594,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         get<{ supplier_id: string }>(db, 'SELECT supplier_id FROM suppliers WHERE lower(name) = lower(?) AND is_active = 1', supplierName) ??
         createSupplier(db, { deviceId: session.deviceId, name: supplierName });
       return receiveGoods(db, {
+        grnId: deliveryId,
         deviceId: session.deviceId,
         supplierId: supplier.supplier_id,
         receivedBy: session.userId,
