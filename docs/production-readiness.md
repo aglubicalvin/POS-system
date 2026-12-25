@@ -52,6 +52,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Changed by `0013` | 40 tables, all with RLS; 70 functions; 11 triggers |
 | Changed by `0014` | 41 tables, all with RLS; 89 functions, 2 of them for the public key; 11 triggers |
 | Changed by `0015` | 42 tables, all with RLS; 38 policies (37 `TO authenticated`); 90 functions; 11 triggers |
+| Changed by `0016` | 43 tables, all with RLS; 95 functions; 12 triggers |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -203,7 +204,8 @@ Access: admin-only through RLS (`customers_admin_all`), never reachable by anon
 Retention and masking (e.g. last 4 digits for display) are **undecided**, which
 is why this blocks GO rather than being accepted silently.
 
-Ghana card numbers, districts or stations and witness details (`0013`) are kept apart:
+Ghana card numbers, districts or stations, witness details (`0013`) and photos of signed
+forms (`0016`) are kept apart:
 no role can open their tables, lists show them masked, and every opening is logged. How
 long to keep them is **undecided** too.
 

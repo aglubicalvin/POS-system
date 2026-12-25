@@ -72,7 +72,7 @@ and correspond to `docs/roadmap.md`.
 | --- | --- |
 | F6 | `profiles`, `is_admin()`, 0008 policy retarget |
 | F7 | `customers`, `customer_private_details`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections`, `payroll_take_backs`, `payroll_month_overview`, `customer_purchase_summary` |
-| F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hire_purchase_witnesses`, `hp_settings`, `hire_purchase_overview` |
+| F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hire_purchase_witnesses`, `hire_purchase_form_photos`, `hp_settings`, `hire_purchase_overview` |
 | F9 | reconcile RPC (0007) |
 | F10 | `faults`, `approval_queues`, `is_supervisor()`, `payments.blocked` (0009) |
 | F11 | `dashboard_sales_daily`, `low_stock_overview`, `admin_product_catalog`, `admin_inventory_overview` |

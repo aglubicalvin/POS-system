@@ -213,9 +213,10 @@ export function howItCame(amount) {
  *   save: (requestId: string, details: Details) => Promise<Result>,
  *   saved: (result: Result, details: Details) => unknown,
  *   refused?: () => unknown,
+ *   watched?: boolean,                                         false: harmless to do twice, so nobody who goes on waits for its answer
  * }} options
  */
-export function saveForm({ fields, button, read, check, save, saved, refused }) {
+export function saveForm({ fields, button, read, check, save, saved, refused, watched = true }) {
   const request = createRequest(save);
   const problem = el('p', { role: 'alert' });
   const press = el('button', { type: 'submit' }, button);
@@ -237,9 +238,9 @@ export function saveForm({ fields, button, read, check, save, saved, refused }) 
       box.disabled = true;
       press.textContent = 'Saving…';
       press.disabled = true;
-      form.toggleAttribute('data-unsure', true); // whoever leaves now doesn't know how it ends
+      form.toggleAttribute('data-unsure', watched); // whoever leaves now doesn't know how it ends
       const asked = request.run(details);
-      onItsWay = Promise.allSettled([onItsWay, asked]);
+      if (watched) onItsWay = Promise.allSettled([onItsWay, asked]);
       const answer = await asked;
       form.removeAttribute('data-unsure'); // before the next page asks
       saved(answer, details);
@@ -250,7 +251,7 @@ export function saveForm({ fields, button, read, check, save, saved, refused }) 
       if (!request.unsure) refused?.();
     } finally {
       busy = false;
-      form.toggleAttribute('data-unsure', request.unsure);
+      form.toggleAttribute('data-unsure', watched && request.unsure);
       box.disabled = request.unsure;
       press.disabled = false;
       press.textContent = request.unsure ? 'Ask again' : button;

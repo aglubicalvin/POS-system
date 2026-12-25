@@ -55,7 +55,7 @@ export function createConnection({
     else storage.removeItem(SAVED);
   }
 
-  async function send(path, { method = 'POST', token, body, prefer } = {}) {
+  async function send(path, { method = 'POST', token, body, prefer, waitMs = timeoutMs } = {}) {
     try {
       const response = await ask(`${url}${path}`, {
         method,
@@ -68,7 +68,7 @@ export function createConnection({
           ...(prefer ? { prefer } : {}),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(waitMs),
       });
       const text = await response.text();
       if (response.status < 500) return { status: response.status, body: text ? JSON.parse(text) : null };
@@ -184,8 +184,11 @@ export function createConnection({
 
     signOut,
 
-    /** Calls a database function. Everything goes in the body, so no name or number ends up in an address. */
-    call: (name, args = {}) => authorised(`/rest/v1/rpc/${name}`, { body: args }),
+    /**
+     * Calls a database function. Everything goes in the body, so no name or number ends up in an address.
+     * `waitMs`: how long the answer may take, for something big.
+     */
+    call: (name, args = {}, { waitMs } = {}) => authorised(`/rest/v1/rpc/${name}`, { body: args, waitMs }),
 
     /**
      * Adds a row, or changes the one that has its ID already. The page makes the ID, so

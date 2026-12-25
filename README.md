@@ -38,7 +38,7 @@ Supabase with database-enforced authorization.
 ```
 src/                till domain, SQLite, sync, UI
 server/             Kotlin/Ktor server + canonical schema.sql + tools
-supabase/migrations migrations 0001–0015 and rollbacks
+supabase/migrations migrations 0001–0016 and rollbacks
 admin-mobile/       Expo admin app
 scripts/            demo, till, contract emit, Supabase E2E
 tests/              Vitest suites
@@ -355,14 +355,14 @@ select version, name from supabase_migrations.schema_migrations order by version
 Then start the server normally with `POS_DATABASE_URL` / `POS_DATABASE_USER` /
 `POS_DATABASE_PASSWORD`.
 
-### Applying migrations 0001–0015
+### Applying migrations 0001–0016
 
-The admin surface is migrations `0001`–`0015` and is a **separate, deliberate
+The admin surface is migrations `0001`–`0016` and is a **separate, deliberate
 step**. `provisionDatabase` never applies them:
 
 ```bash
 supabase db query --linked --file supabase/migrations/0001_admin_foundation.sql
-# … in filename order through 0015
+# … in filename order through 0016
 ```
 
 Verify with `server/tools/ProbeState.java` (read-only) and

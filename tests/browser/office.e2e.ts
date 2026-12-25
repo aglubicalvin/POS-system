@@ -349,6 +349,26 @@ test('an admin sets the rate, and sees a new shop key once', async ({ page, till
   expect(await page.content()).not.toContain('shop_only-for-tests');
 });
 
+test('a new shop key stays on the screen when an earlier answer comes late', async ({ page, till, office }) => {
+  shop(office);
+  office.functions.admin_shop_keys = () => [
+    { key_id: 'old', shop_name: 'Old shop', created_at: '2026-12-01T08:00:00Z', created_by: 'Ama', last_used_at: null, cancelled_at: null, cancelled_by: null },
+  ];
+  office.functions.admin_create_shop_key = () => 'shop_only-for-tests';
+  await open(page, till, office, 'admin', '#settings');
+  const dialog = page.getByRole('dialog');
+  office.holdAnswerOf = 'admin_cancel_shop_key';
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await dialog.getByRole('button', { name: 'Disconnect' }).click();
+  await expect.poll(() => office.callsOf('admin_cancel_shop_key').length).toBe(1);
+  await page.getByLabel('Name of the shop').fill('Main shop');
+  await page.getByRole('button', { name: 'Make a key' }).click();
+  await expect(dialog).toContainText('shop_only-for-tests');
+  office.letGo();
+  await expect(page.locator('#office-message')).toHaveText('Old shop is disconnected.');
+  await expect(dialog).toContainText('shop_only-for-tests');
+});
+
 base('a till without a database says how to connect it', async ({ page, till }) => {
   await page.goto(`${till.base}/office`);
   await expect(page.locator('#login-error')).toContainText('npm run till:connect');

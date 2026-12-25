@@ -1,6 +1,7 @@
 import { el, fill, timeText, today } from '../shared/dom.js';
 import { newId } from '../shared/ids.js';
 import { ask, facts, field, input, saveForm } from '../shared/parts.js';
+import { formPhoto } from './form-photo.js';
 
 const CARD = { maxlength: 20, placeholder: 'GHA-123456789-0' };
 
@@ -25,17 +26,22 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
       el('button', { type: 'button', onclick: show }, 'Show private details'));
   }
 
+  const read = () => connection.call('office_read_private_details', { p_customer_id: customerId });
+  const failed = (error) => {
+    hide();
+    problem.textContent = error.message;
+  };
+
   async function show(event) {
     event?.target.setAttribute('disabled', '');
     try {
-      const details = await connection.call('office_read_private_details', { p_customer_id: customerId });
+      const details = await read();
       fill(box,
         el('div', { class: 'office-head' }, el('h2', null, 'Private details'), el('button', { type: 'button', onclick: hide }, 'Hide')),
         customerForm(details),
         contractId && witnessForm(details.witnesses));
     } catch (error) {
-      hide();
-      problem.textContent = error.message;
+      failed(error);
     }
   }
 
@@ -86,7 +92,7 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
           el('div', { class: 'office-fields' },
             field('Name', name), field('Telephone', phone), field('Ghana card no.', card),
             field('Digital address / house no.', address),
-            field('Signed form checked: date on it', signed, 'The signed paper stays in your file.')),
+            field('Signed form checked: date on it', signed, 'The signed paper stays in your file. A photo of it can be added below.')),
           mine?.form_checked_by && facts([['Form checked by', `${mine.form_checked_by}, ${timeText(mine.form_checked_at)}`]]),
         ],
         read() {
@@ -99,18 +105,38 @@ export function privateDetails({ connection }, { customer_id: customerId, contra
         save: (_, fields) => save(id, fields),
         saved: () => show(),
       }),
+      mine && photoOf(mine),
       mine && el('button', { type: 'button', class: 'is-danger', onclick: () => remove(mine) }, 'Remove this witness'),
     ];
   }
 
+  /** The photo's part is drawn anew by itself, so what somebody typed above it stays. */
+  function photoOf(witness) {
+    const part = formPhoto(connection, witness, async () => {
+      if (!part.isConnected) return;
+      try {
+        const now = (await read()).witnesses.find((w) => w.witness_id === witness.witness_id);
+        if (!now) throw new Error('Somebody removed this witness meanwhile.');
+        part.replaceWith(photoOf(now));
+      } catch (error) {
+        fill(part, el('p', { role: 'alert' }, `This is done, but it can't be shown now. ${error.message}`));
+      }
+    });
+    return part;
+  }
+
   async function remove(witness) {
-    if (!(await ask({ title: `Remove ${witness.full_name} as a witness?`, lines: ['The activity log keeps who removed it.'], button: 'Remove' }))) return;
+    const sure = await ask({
+      title: `Remove ${witness.full_name} as a witness?`,
+      lines: ['If there is a photo of the signed form, it is removed too, for good.', 'The activity log keeps who removed it.'],
+      button: 'Remove',
+    });
+    if (!sure) return;
     try {
       await connection.call('office_remove_witness', { p_witness_id: witness.witness_id });
       await show();
     } catch (error) {
-      hide();
-      problem.textContent = error.message;
+      failed(error);
     }
   }
 
