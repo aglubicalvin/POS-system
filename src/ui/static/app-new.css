@@ -801,7 +801,7 @@
   font-weight: 600;
 }
 
-[data-ui='new'] .print-problem:not(:empty) {
+[data-ui='new'] dialog .print-problem:not(:empty) {
   padding: var(--ui-space-2) var(--ui-space-3);
   border-left: 4px solid var(--ui-danger);
   background: var(--ui-danger-bg);
@@ -1554,6 +1554,23 @@
 
 [data-ui='new'] #cart-lines li .notes {
   grid-area: 3 / 1 / 4 / -1;
+}
+
+/* On a phone the amount goes below the buttons, so minus, the count and plus stay on one line. */
+@media (max-width: 640px) {
+  [data-ui='new'] #cart-lines li .controls {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  [data-ui='new'] #cart-lines li .line-total {
+    grid-area: 3 / 1 / 4 / -1;
+    justify-self: end;
+    padding-bottom: 0;
+  }
+
+  [data-ui='new'] #cart-lines li .notes {
+    grid-area: 4 / 1 / 5 / -1;
+  }
 }
 
 [data-ui='new'] #cart-lines li .controls button[data-cart='price'],
