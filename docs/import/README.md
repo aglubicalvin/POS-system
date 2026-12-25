@@ -4,8 +4,9 @@ An admin imports two CSV files from **Manage > Import products or opening
 stock**: first the products, then how many of each are on the shelf. Both are
 previewed before anything is saved.
 
-Customers, credit and hire-purchase balances are **not** imported by the till.
-They come with the server work planned for January.
+Customers and hire purchase contracts are **not** imported. Customers are typed in under
+**Customers**, on the till or in the office pages, and an admin makes each contract in the
+office pages. A form for paper agreements that already run comes in January.
 
 ## The files
 
