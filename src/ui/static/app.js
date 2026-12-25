@@ -337,6 +337,7 @@ async function printZReport() {
 
 async function saveCashLimit(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const limit = parseGhs($('cash-limit').value);
   if (limit === null) {
     $('manage-error').textContent = 'Enter the limit like 5 or 5.00';
@@ -405,22 +406,25 @@ function scanSubmit(event) {
     state.products.find((p) => p.barcode && p.barcode === code) ??
     state.products.find((p) => p.sku.toLowerCase() === code.toLowerCase());
   if (!product) {
-    $('scan-message').textContent = /^\d+$/.test(code)
-      ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
-      : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`;
-    $('product-search').select();
-    return;
+    return scanProblem(
+      /^\d+$/.test(code)
+        ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
+        : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`,
+    );
   }
-  if (product.onHand <= 0) {
-    $('scan-message').textContent = `${product.name} is out of stock.`;
-    $('product-search').select();
-    return;
-  }
+  if (product.onHand <= 0) return scanProblem(`${product.name} is out of stock.`);
   $('scan-message').textContent = '';
   addToCart(product.productId);
   $('product-search').value = '';
   filterCatalog();
   focusScan();
+}
+
+/** Say what was wrong with a scan where it can be seen: a phone may be scrolled down to the cart. */
+function scanProblem(text) {
+  $('scan-message').textContent = text;
+  $('product-search').select();
+  $('scan-message').scrollIntoView({ block: 'nearest' });
 }
 
 /**
@@ -642,6 +646,20 @@ async function sendCheckout(body) {
   }
 }
 
+/**
+ * Say why a sale was refused. On a narrow screen only the first lines of the cart
+ * may show, and the reason would lie over Sell: then scroll until it stands above.
+ * Twice, because a Sell that was cut off by the screen's edge moves up at first.
+ */
+function showRefused(text) {
+  $('checkout-error').textContent = text;
+  for (let round = 0; round < 2; round += 1) {
+    const [why, sell] = [$('checkout-error'), $('checkout')].map((element) => element.getBoundingClientRect());
+    if (why.bottom <= sell.top || why.top >= sell.bottom) return;
+    window.scrollBy(0, why.bottom - sell.top + 8);
+  }
+}
+
 async function checkout(approval) {
   if (state.checkoutInFlight) return;
   $('checkout-error').textContent = '';
@@ -676,9 +694,11 @@ async function checkout(approval) {
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
     // The key is kept (same cart, same fingerprint), so Sell again cannot sell twice.
-    $('checkout-error').textContent = error.body?.retryable
-      ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
-      : error.message;
+    showRefused(
+      error.body?.retryable
+        ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
+        : error.message,
+    );
   } finally {
     state.checkoutInFlight = false;
     updateRemaining();
@@ -824,6 +844,7 @@ function addStaff(event) {
 
 function addProduct(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const unitPrice = parseGhs($('product-price').value);
   const costPrice = $('product-cost').value.trim() === '' ? 0 : parseGhs($('product-cost').value);
   const taxRateBp = parsePercentBp($('product-vat').value);
@@ -882,6 +903,7 @@ async function sendDelivery(delivery) {
 
 function receiveStock(event) {
   event.preventDefault();
+  $('manage-message').textContent = '';
   const quantity = wholeNumber($('stock-qty').value, null);
   const unitCost = parseGhs($('stock-cost').value);
   if (!quantity) return ($('manage-error').textContent = 'Quantity must be a whole number above 0');
@@ -1061,6 +1083,7 @@ const importState = { csv: null, fileName: null, kind: null };
 async function previewImport() {
   const file = $('import-file').files[0];
   $('import-run').disabled = true;
+  $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   if (!file) {
     $('manage-error').textContent = 'Choose a CSV file first.';
@@ -1072,6 +1095,7 @@ async function previewImport() {
 }
 
 async function sendImport(dryRun) {
+  $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   try {
     const result = await api(`/api/import/${importState.kind}`, {
@@ -1094,6 +1118,7 @@ async function sendImport(dryRun) {
 
 function showImport(result) {
   const { rows, summary } = result;
+  $('import-summary').className = result.ok ? '' : 'import-problem';
   $('import-summary').textContent = result.ok
     ? `${summary.rows} row(s) look good.${result.dryRun ? ' Press Import to save them.' : ''}`
     : `${summary.errors} of ${summary.rows} row(s) have problems. Nothing was saved: fix the file and preview again.`;
@@ -1137,6 +1162,7 @@ async function openFindSale() {
 
 async function searchSales(event) {
   event?.preventDefault();
+  $('sale-message').textContent = '';
   $('sale-error').textContent = '';
   try {
     const q = $('sale-search').value.trim();
@@ -1469,7 +1495,10 @@ $('import-kind').addEventListener('change', () => ($('import-run').disabled = tr
 $('sale-search-form').addEventListener('submit', searchSales);
 $('sale-results').addEventListener('click', (event) => {
   const button = event.target.closest('.sale-pick');
-  if (button) showSale(button.dataset.sale);
+  if (!button) return;
+  // What was to be given back belongs to the sale opened before, never to this one.
+  $('sale-message').textContent = '';
+  showSale(button.dataset.sale);
 });
 $('sale-reprint').addEventListener('click', () => {
   state.lastPrintedId = state.foundSale.saleId;

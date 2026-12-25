@@ -4,10 +4,10 @@ import { addToCart, expect, login, PIN, selectByText, setPayment, test } from '.
 /**
  * Review screenshots of the redesign, in the look the run uses:
  *   npx playwright test --config playwright.screenshots.config.ts tests/browser/redesign.shots.ts
- *   TILL_UI=new npx playwright test --config playwright.screenshots.config.ts tests/browser/redesign.shots.ts
+ *   TILL_UI=old npx playwright test --config playwright.screenshots.config.ts tests/browser/redesign.shots.ts
  * Fake data only. Saved to artifacts/redesign-shots/{old,new}/ (untracked).
  */
-const look = process.env.TILL_UI === 'new' ? 'new' : 'old';
+const look = process.env.TILL_UI === 'old' ? 'old' : 'new';
 const shot = (page: Page, name: string) => page.screenshot({ path: `artifacts/redesign-shots/${look}/${name}.png`, fullPage: true, animations: 'disabled' });
 
 async function openShift(page: Page, float: string) {
