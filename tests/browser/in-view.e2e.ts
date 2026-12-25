@@ -188,24 +188,33 @@ for (const [screen, viewport] of [
   });
 }
 
-test('on a small phone, a refused sale shows the reason above Sell, however little of the cart was in view', async ({ page, till }) => {
-  await newLook(page);
-  await page.setViewportSize({ width: 360, height: 640 });
-  await login(page, till, 'Ama Cashier', PIN.cashier);
-  await addToCart(page, 'TV 32 inch', 3);
-  const sell = page.locator('#checkout');
-  const [cart, height] = [(await page.locator('#cart').boundingBox())!, 640];
-  // Scroll down only until Sell shows. With the mouse, because click() would scroll further by itself.
-  await page.mouse.move(cart.x + 5, 400);
-  await page.mouse.wheel(0, cart.y + 17 - (height - 64) + 10);
-  await expectReadable(sell);
-  const at = (await sell.boundingBox())!;
-  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-  const why = page.locator('#checkout-error');
-  await expect(why).toContainText(/only 2 in stock/i);
-  await expectReadable(why);
-  await expectReadable(sell);
-});
+for (const [showing, pixels] of [
+  ['just all of Sell', 64],
+  ['a strip of Sell', 40],
+] as const) {
+  test(`on a small phone with ${showing} in view, a refused sale shows the reason above it`, async ({ page, till }) => {
+    await newLook(page);
+    await page.setViewportSize({ width: 360, height: 640 });
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    await addToCart(page, 'TV 32 inch', 3);
+    const sell = page.locator('#checkout');
+    // Scroll down until that much of Sell shows, and tap it there: click() would scroll further by itself.
+    const top = await sell.evaluate((el: any, wanted) => {
+      const view = el.ownerDocument.defaultView;
+      const top = () => el.getBoundingClientRect().top;
+      let y = 0;
+      do view.scrollTo(0, y++);
+      while (y < 400 && view.innerHeight - top() < wanted);
+      return top();
+    }, pixels);
+    expect(Math.round(640 - top), 'pixels of Sell in view').toBe(pixels);
+    await page.mouse.click(180, top + 12);
+    const why = page.locator('#checkout-error');
+    await expect(why).toContainText(/only 2 in stock/i);
+    await expectReadable(why);
+    await expectReadable(sell);
+  });
+}
 
 test('the amount to give back goes when another sale is opened or searched for', async ({ page, till }) => {
   await newLook(page);
