@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { addToCart, count, expect, login, PIN, test } from './fixture.ts';
+import { addToCart, count, expect, login, PIN, selectByText, test } from './fixture.ts';
 
 /**
  * The new look gives the cart a box of its own, with Sell always in view, and moves the
@@ -8,6 +8,14 @@ import { addToCart, count, expect, login, PIN, test } from './fixture.ts';
  */
 const newLook = (page: Page) => page.addInitScript(() => localStorage.setItem('till-ui', 'new'));
 const DANGER = 'rgb(127, 29, 29)';
+
+/** The Manage window, by its tab in the menu (which a phone shows folded at first). */
+async function openManage(page: Page): Promise<void> {
+  const menuButton = page.locator('.brand-bar .brand-menu-button');
+  if ((await menuButton.getAttribute('aria-expanded')) === 'false') await menuButton.click();
+  await page.locator('nav.till-menu').getByRole('button', { name: 'Products', exact: true }).click();
+  await expect(page.locator('#manage-dialog')).toHaveJSProperty('open', true);
+}
 
 /** All of it is on the screen, with nothing lying over it. */
 async function expectReadable(what: Locator): Promise<void> {
@@ -47,6 +55,79 @@ for (const [screen, viewport] of [
 }
 
 for (const [screen, viewport] of [
+  ['a till screen', { width: 1366, height: 768 }],
+  ['a phone-sized screen', { width: 360, height: 800 }],
+] as const) {
+  test(`on ${screen}, the Manage window answers each form in view`, async ({ page, till }) => {
+    await newLook(page);
+    await page.setViewportSize(viewport);
+    await login(page, till, 'Esi Admin', PIN.admin);
+    await openManage(page);
+    const [done, wrong] = [page.locator('#manage-message'), page.locator('#manage-error')];
+
+    await page.fill('#staff-name', 'Yaa New');
+    await page.fill('#staff-pin', '6150');
+    await page.locator('#staff-form button[type=submit]').click();
+    await expect(done).toHaveText('Yaa New added as cashier.');
+    await expectReadable(done);
+
+    await page.fill('#product-sku', 'MILK-1L');
+    await page.fill('#product-name', 'Fresh Milk 1L');
+    await page.fill('#product-price', 'eighteen');
+    await page.locator('#product-form button[type=submit]').click();
+    await expect(wrong).toHaveText('Enter prices like 12 or 12.50');
+    await expectReadable(wrong);
+
+    // Unseen, this one invites typing the same delivery in again, and the stock counts twice.
+    await selectByText(page, '#stock-product', 'WATER-500');
+    await page.fill('#stock-qty', '5');
+    await page.fill('#stock-cost', '0.90');
+    await page.fill('#stock-supplier', 'Fake Wholesale Ltd');
+    await page.fill('#stock-ref', 'GRN-2');
+    await page.locator('#stock-form button[type=submit]').click();
+    await expect(done).toHaveText('Received. 55 now in stock.');
+    await expectReadable(done);
+
+    await page.fill('#cash-limit', '5.00');
+    await page.locator('#cash-limit-form button[type=submit]').click();
+    await expect(done).toHaveText('Cash-up limit is now GHS 5.00.');
+    await expectReadable(done);
+  });
+
+  test(`on ${screen}, a refund says in view why it is refused, and then how much to give back`, async ({ page, till }) => {
+    await newLook(page);
+    await page.setViewportSize(viewport);
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    page.once('dialog', (dialog) => void dialog.accept('100.00'));
+    await page.click('#open-shift');
+    await expect(page.locator('#close-shift')).toBeVisible();
+    for (const product of ['Sachet Water 500ml', 'Key Soap Bar', 'TV 32 inch']) await addToCart(page, product);
+    await page.click('#checkout');
+    await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
+    const receipt = (await page.locator('#receipt-number').textContent())!.replace('Receipt ', '');
+    await page.click('#receipt-close');
+
+    await page.click('#find-sale');
+    await page.fill('#sale-search', receipt.slice(-4));
+    await page.click('#sale-search-form button[type=submit]');
+    await page.locator('#sale-results .sale-pick', { hasText: receipt }).click();
+    await page.locator('#sale-items .refund-qty').first().fill('1');
+    await page.click('#sale-refund');
+    await expect(page.locator('#refund-payouts .refund-payout')).toHaveCount(1);
+    await selectByText(page, '#refund-manager', 'Kofi Manager');
+    await page.fill('#refund-pin', '0000');
+    await page.fill('#refund-reason', 'leaking sachet');
+    await page.click('#refund-submit');
+    await expect(page.locator('#sale-error')).toHaveText('Manager PIN not accepted.');
+    await expectReadable(page.locator('#sale-error'));
+    await page.fill('#refund-pin', PIN.manager);
+    await page.click('#refund-submit');
+    await expect(page.locator('#sale-message')).toContainText('give back GHS');
+    await expectReadable(page.locator('#sale-message'));
+  });
+}
+
+for (const [screen, viewport] of [
   ['a phone-sized screen', { width: 360, height: 800 }],
   ['a small tablet with the menu open', { width: 800, height: 700 }],
 ] as const) {
@@ -78,7 +159,7 @@ for (const file of ['brand/brand-bar.js', 'brand/side-menu.js']) {
 test('a file with problems is not announced in green', async ({ page, till }) => {
   await newLook(page);
   await login(page, till, 'Esi Admin', PIN.admin);
-  await page.locator('nav.till-menu').getByRole('button', { name: 'Products', exact: true }).click();
+  await openManage(page);
   const summary = page.locator('#import-summary');
   const preview = async (csv: string) => {
     await page.setInputFiles('#import-file', { name: 'products.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
