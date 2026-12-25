@@ -1,6 +1,6 @@
 import { el, timeText } from '../shared/dom.js';
 import { moneyLong } from '../shared/money.js';
-import { ask, field, input, openDialog, saveForm, table } from './parts.js';
+import { ask, field, input, openDialog, saveForm, table } from '../shared/parts.js';
 import { parsePercent, percent } from './rate.js';
 
 /** For admins: the interest rate of new contracts, and which till servers are connected. */

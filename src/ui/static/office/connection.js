@@ -55,7 +55,7 @@ export function createConnection({
     else storage.removeItem(SAVED);
   }
 
-  async function send(path, { method = 'POST', token, body } = {}) {
+  async function send(path, { method = 'POST', token, body, prefer } = {}) {
     try {
       const response = await ask(`${url}${path}`, {
         method,
@@ -65,6 +65,7 @@ export function createConnection({
           apikey: publicKey,
           ...(token ? { authorization: `Bearer ${token}` } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(prefer ? { prefer } : {}),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(timeoutMs),
@@ -185,6 +186,12 @@ export function createConnection({
 
     /** Calls a database function. Everything goes in the body, so no name or number ends up in an address. */
     call: (name, args = {}) => authorised(`/rest/v1/rpc/${name}`, { body: args }),
+
+    /**
+     * Adds a row, or changes the one that has its ID already. The page makes the ID, so
+     * saving again after a lost answer adds nothing.
+     */
+    save: (name, row) => authorised(`/rest/v1/${name}`, { body: row, prefer: 'resolution=merge-duplicates,return=minimal' }),
 
     /** Every row of a view or table that this person may read, 1,000 at a time. `order` must name a unique column last. */
     async read(name, { select = '*', order, where = {} }) {

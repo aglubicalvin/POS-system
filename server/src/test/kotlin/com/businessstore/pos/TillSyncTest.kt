@@ -545,6 +545,8 @@ class TillSyncTest {
         same("payments", """SELECT method, status, count(*), sum(amount)
                               FROM payments GROUP BY method, status ORDER BY method COLLATE "C", status COLLATE "C" """)
         same("stock", """SELECT product_id, quantity FROM stock_on_hand ORDER BY product_id COLLATE "C" """)
+        same("people", """SELECT c.full_name, c.staff_number, p.ghana_card, p.district_station, w.full_name, w.address, w.form_signed_on, w.form_checked_by
+                            FROM customers c JOIN customer_private_details p USING (customer_id) JOIN hire_purchase_witnesses w USING (customer_id)""")
     }
 
     // ------------------------------------------------------------------

@@ -22,7 +22,11 @@ export type EventType =
   | 'shift.opened'
   | 'shift.closed'
   | 'user.upserted'
-  | 'product.upserted';
+  | 'product.upserted'
+  /** Typed in at a till; their payloads are sealed (customer-details.ts). */
+  | 'customer.added'
+  | 'customer.private_saved'
+  | 'hp.witness_saved';
 
 export type OutboxStatus = 'pending' | 'sent' | 'acked' | 'failed';
 

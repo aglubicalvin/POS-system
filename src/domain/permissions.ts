@@ -28,7 +28,11 @@ export type Capability =
   | 'user.manage'
   | 'device.register'
   /** Change the cashier discount limit (a till setting). */
-  | 'settings.discount';
+  | 'settings.discount'
+  /** Look at the office's hire purchase and payroll lists, and at what it didn't accept. */
+  | 'office.view'
+  /** Approve a customer's private details that are typed in at a till. */
+  | 'customer.details';
 
 const MATRIX: Record<Role, readonly Capability[]> = {
   cashier: ['sale.create', 'sale.discount', 'shift.open', 'shift.close', 'grn.receive', 'report.view'],
@@ -37,12 +41,14 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     'price.override', 'stock.adjust', 'stock.disburse', 'grn.receive',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
     'report.view', 'report.sales', 'device.register', 'settings.discount',
+    'office.view', 'customer.details',
   ],
   admin: [
     'sale.create', 'sale.void', 'sale.refund', 'sale.discount', 'sale.discount.any',
     'price.override', 'stock.adjust', 'stock.adjust.large', 'stock.disburse', 'grn.receive',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
     'report.view', 'report.sales', 'user.manage', 'device.register', 'settings.discount',
+    'office.view', 'customer.details',
   ],
 };
 

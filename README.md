@@ -38,7 +38,7 @@ Supabase with database-enforced authorization.
 ```
 src/                till domain, SQLite, sync, UI
 server/             Kotlin/Ktor server + canonical schema.sql + tools
-supabase/migrations migrations 0001–0014 and rollbacks
+supabase/migrations migrations 0001–0015 and rollbacks
 admin-mobile/       Expo admin app
 scripts/            demo, till, contract emit, Supabase E2E
 tests/              Vitest suites
@@ -215,8 +215,34 @@ npm run till:restore
 **In the office** (managers and admins, needs internet): open `http://127.0.0.1:8787/office`
 on the server PC and sign in with the e-mail and password of the phone app. Hire purchase:
 the list in the paper form's columns, new contracts, payments, waiving, the customer's and
-witness's private details; for admins also the interest rate and the shop keys. The sign-in
-belongs to that browser tab and ends after 15 minutes without use. Setup: `SETUP.md` §7.
+witness's private details; for admins also the interest rate and the shop keys. Customers:
+find, add and change them. The sign-in belongs to that browser tab and ends after 15 minutes
+without use. Setup: `SETUP.md` §7.
+
+**Payroll deductions**, once a month, in the same office pages:
+
+1. Save the employer's report as CSV (Excel: *File*, *Save as*, type CSV) and choose it under
+   the right month. The page shows what each line would be, who is missing, and which rows of
+   the file it leaves out. Nothing is saved before **Import this report**.
+2. Decide the lines that don't match: **Count it** for a customer, or **Set aside**, each with
+   a reason. A manager can add a note; only an admin decides.
+3. Once the employer's transfer is in the bank, tick the lines it paid and record it with its
+   transaction number and whole amount. Only then does it count as money received.
+
+The same report again changes nothing. A wrong file can be discarded as long as none of its
+money is recorded.
+
+**The office's data on the till** (new look, once the shop is connected, `SETUP.md` §7):
+
+- **Hire purchase** and **Payroll deductions:** managers and admins read the contracts and each
+  month as the office last had them, with the time of that copy. A cashier doesn't have these
+  tabs. Nothing can be changed here: that is for the office pages.
+- **Customers:** a cashier types in a new customer, or a customer's Ghana card, district or
+  station and witness, after a manager's PIN. Afterwards everybody at the till sees only masks,
+  such as `GHA-*******89-0`. The full details open in the office pages.
+- **Last synced**, at the foot of the menu: when the shop's records last reached the office. It
+  stands out after an hour, or when the office refused something. Managers press it to see what
+  the office hasn't got yet and why, and can try again.
 
 ## Running in development and production
 
@@ -329,14 +355,14 @@ select version, name from supabase_migrations.schema_migrations order by version
 Then start the server normally with `POS_DATABASE_URL` / `POS_DATABASE_USER` /
 `POS_DATABASE_PASSWORD`.
 
-### Applying migrations 0001–0014
+### Applying migrations 0001–0015
 
-The admin surface is migrations `0001`–`0014` and is a **separate, deliberate
+The admin surface is migrations `0001`–`0015` and is a **separate, deliberate
 step**. `provisionDatabase` never applies them:
 
 ```bash
 supabase db query --linked --file supabase/migrations/0001_admin_foundation.sql
-# … in filename order through 0014
+# … in filename order through 0015
 ```
 
 Verify with `server/tools/ProbeState.java` (read-only) and

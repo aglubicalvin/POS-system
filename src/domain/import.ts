@@ -5,6 +5,7 @@ import { DomainError } from './errors.ts';
 import { newUuid } from './ids.ts';
 import { recordManualMovement } from './inventory.ts';
 import { createProduct } from './products.ts';
+import { normaliseCsv, parseCsv as readRows } from '../ui/static/shared/csv.js';
 
 /**
  * Importing the shop's products and opening stock from CSV files (exported
@@ -57,59 +58,13 @@ const COLUMNS: Record<ImportKind, { required: string[]; optional: string[]; temp
   'opening-stock': { required: ['sku', 'quantity'], optional: [], template: 'docs/import/opening-stock-template.csv' },
 };
 
-/** The text a spreadsheet saved, the same whatever line endings or BOM it used. */
-export function normaliseCsv(text: string): string {
-  return text
-    .replace(/^﻿/, '')
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => line.replace(/\s+$/, ''))
-    .join('\n')
-    .replace(/\n+$/, '');
-}
-
-/** RFC 4180 CSV: quoted fields, "" for a quote, commas (or semicolons, as some Excel setups write) between fields. */
+/** Rows of cells. What is wrong with the file is something to tell the person who chose it. */
 export function parseCsv(text: string): Array<{ line: number; cells: string[] }> {
-  const source = normaliseCsv(text);
-  const firstLine = source.slice(0, source.indexOf('\n') === -1 ? undefined : source.indexOf('\n'));
-  const separator = firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',';
-  const rows: Array<{ line: number; cells: string[] }> = [];
-  let cells: string[] = [];
-  let cell = '';
-  let quoted = false;
-  let line = 1;
-  let rowLine = 1;
-  for (let i = 0; i < source.length; i += 1) {
-    const ch = source[i]!;
-    if (quoted) {
-      if (ch === '"' && source[i + 1] === '"') {
-        cell += '"';
-        i += 1;
-      } else if (ch === '"') {
-        quoted = false;
-      } else {
-        if (ch === '\n') line += 1;
-        cell += ch;
-      }
-      continue;
-    }
-    if (ch === '"' && cell === '') quoted = true;
-    else if (ch === separator) {
-      cells.push(cell);
-      cell = '';
-    } else if (ch === '\n') {
-      cells.push(cell);
-      rows.push({ line: rowLine, cells });
-      cells = [];
-      cell = '';
-      line += 1;
-      rowLine = line;
-    } else cell += ch;
+  try {
+    return readRows(text);
+  } catch (error) {
+    throw new ImportError((error as Error).message);
   }
-  if (quoted) throw new ImportError(`a quote opened on line ${rowLine} is never closed`);
-  cells.push(cell);
-  rows.push({ line: rowLine, cells });
-  return rows.filter((row) => row.cells.some((c) => c.trim() !== ''));
 }
 
 /** "12", "12.5", "12.50", "1,250.00", "GHS 12.50" -> pesewas; anything else -> null. */

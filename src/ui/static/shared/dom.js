@@ -28,6 +28,9 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 /** '2026-01-31' -> '31 Jan 2026'. The day itself: no time zone comes into it. */
 export const dayText = (iso) => (iso ? `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : '');
 
+/** '2026-01' -> 'Jan 2026' */
+export const monthText = (month) => dayText(`${month}-01`).slice(2);
+
 /** Today in the shop. Ghana's clock is UTC all year. */
 export const today = () => new Date().toISOString().slice(0, 10);
 

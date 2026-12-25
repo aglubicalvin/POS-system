@@ -1,13 +1,13 @@
 import { dayText, el, fill, today } from '../shared/dom.js';
 import { moneyLong } from '../shared/money.js';
-import { ask, facts, field, howItCame, input, moneyInput, readMoney, saveForm } from './parts.js';
+import { ask, customerText, facts, field, howItCame, input, moneyInput, picker, readMoney, saveForm } from '../shared/parts.js';
 import { percent } from './rate.js';
 
 /**
  * A new hire purchase contract. The database works out every figure; this page shows them
  * while the form is filled in, and saves only what was shown.
  */
-export async function newContractPage(app) {
+export async function newContractPage(app, customerId) {
   const { connection } = app;
   const isActive = { is_active: 'is.true' };
   const [customers, products] = await Promise.all([
@@ -15,7 +15,7 @@ export async function newContractPage(app) {
     connection.read('products', { select: 'product_id,sku,name,unit_price', where: isActive, order: 'name,product_id' }),
   ]);
 
-  const customer = picker(customers, (c) => [c.full_name, c.staff_number ?? 'no staff number', c.company, c.phone]);
+  const customer = picker(customers, customerText, customers.find((c) => c.customer_id === customerId));
   const item = picker(products, (p) => [p.name, p.sku, moneyLong(p.unit_price)]);
   const noStaffNumber = el('small', { class: 'is-late', hidden: true },
     'No staff number: their payroll deductions can\'t be matched with the employer\'s report. Add it first if they pay through payroll.');
@@ -113,39 +113,13 @@ export async function newContractPage(app) {
   });
   form.addEventListener('input', changed);
   last = typed();
+  changed();
   void work();
 
   return [el('h1', null, 'New contract'),
-    customers.length === 0 && el('p', { class: 'till-notice' }, 'There are no customers yet. Add them in the phone app first.'),
+    customers.length === 0 && el('p', { class: 'till-notice' }, 'There are no customers yet. ', el('a', { href: '#customer/new' }, 'Add the first one.')),
     form];
 }
-
-/**
- * A field to type part of a name into and choose from what matches. Two rows never look
- * the same, so what is chosen is always clear.
- */
-function picker(rows, describe) {
-  const byText = new Map();
-  for (const row of rows) {
-    const text = describe(row).filter(Boolean).join(' · ');
-    let unique = text;
-    for (let n = 2; byText.has(unique); n += 1) unique = `${text} (${n})`;
-    byText.set(unique, row);
-  }
-  const list = el('datalist', { id: `list-${(lists += 1)}` }, [...byText.keys()].map((value) => el('option', { value })));
-  const box = input('text', { list: list.id, placeholder: 'Type a name or number' });
-  const current = () => byText.get(box.value.trim()) ?? null;
-  return {
-    input: el('span', { class: 'office-picker' }, box, list),
-    current,
-    chosen(otherwise) {
-      const row = current();
-      if (!row) throw new Error(otherwise);
-      return row;
-    },
-  };
-}
-let lists = 0;
 
 function whole(from, what) {
   const number = /^\s*\d{1,6}\s*$/.test(from.value) ? Number(from.value) : 0;
