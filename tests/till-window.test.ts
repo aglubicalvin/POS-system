@@ -59,7 +59,7 @@ describe('scripts/windows/till-window.ps1', () => {
     const profile = 'C:\\Users\\Till One\\AppData\\Local\\BusinessStore\\till-window';
     const line = callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' '${profile}'`);
     expect(line).toBe(
-      `--app="${SERVER}/?ui=new" --start-fullscreen --user-data-dir="${profile}" ` +
+      `--app="${SERVER}/" --start-fullscreen --user-data-dir="${profile}" ` +
         '--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-sync',
     );
   });
@@ -92,7 +92,7 @@ describe('scripts/windows/till-window.ps1', () => {
     const planned = run(['-Server', SERVER, '-WhatIf']);
     expect(planned.status).toBe(0);
     for (const path of shortcuts) expect(planned.output).toContain(path);
-    expect(planned.output).toContain(`--app="${SERVER}/?ui=new" --start-fullscreen`);
+    expect(planned.output).toContain(`--app="${SERVER}/" --start-fullscreen`);
     expect(planned.output).toContain('BusinessStore\\till-window\\Default\\Preferences');
     expect(planned.output).not.toContain('Done');
 
