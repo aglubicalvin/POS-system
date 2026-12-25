@@ -48,7 +48,7 @@ allow-list, so it can read the `auth` schema. That breaks §5 (read-only role ke
 allow-listed tables, `auth` denied). Use the Supabase CLI and `server/tools/*`
 (AGENTS.md §3) until the owner decides otherwise.
 
-## 4. Why none is present
+## 4. Why no MCP server runs in the product
 
 1. **Security surface.** The production path holds service-role credentials; an
    MCP server exposed to a model would be a new privileged path to the database.
