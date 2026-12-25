@@ -804,7 +804,7 @@
 /* A window can be longer than the screen: what went wrong, what Manage answers and how much
    a refund gives back stay in view. By keyboard, no field stops under such a message. */
 [data-ui='new'] dialog {
-  scroll-padding-bottom: 120px;
+  scroll-padding-bottom: 160px;
 }
 
 [data-ui='new'] dialog [role='alert']:not(:empty),
@@ -1544,6 +1544,16 @@
   max-height: calc(100vh - var(--brand-bar-height) - var(--brand-line) - 2 * var(--ui-space-4));
 }
 
+/* With the cart below the products only the page scrolls. A cart scrolling inside it
+   too could leave Sell, and why a sale was refused, below the edge of the screen. */
+@media (max-width: 860px) {
+  [data-ui='new'] #cart {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
 /* Each line: the name on its own row (test 24); buttons and amount below. */
 [data-ui='new'] #cart-lines li {
   display: grid;
@@ -1685,7 +1695,13 @@
 
 /* Moving through the cart by keyboard, no field stops under Sell or that reason. */
 [data-ui='new'] #cart {
-  scroll-padding-bottom: 180px;
+  scroll-padding-bottom: 240px;
+}
+
+@media (max-width: 860px) {
+  :root[data-ui='new'] {
+    scroll-padding-bottom: 240px;
+  }
 }
 
 /* The till scrolls to what was wrong with a scan: below the banner, not behind it. */

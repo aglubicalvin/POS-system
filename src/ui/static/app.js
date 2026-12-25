@@ -1024,6 +1024,7 @@ const importState = { csv: null, fileName: null, kind: null };
 async function previewImport() {
   const file = $('import-file').files[0];
   $('import-run').disabled = true;
+  $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   if (!file) {
     $('manage-error').textContent = 'Choose a CSV file first.';
@@ -1035,6 +1036,7 @@ async function previewImport() {
 }
 
 async function sendImport(dryRun) {
+  $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   try {
     const result = await api(`/api/import/${importState.kind}`, {
@@ -1101,6 +1103,7 @@ async function openFindSale() {
 
 async function searchSales(event) {
   event?.preventDefault();
+  $('sale-message').textContent = '';
   $('sale-error').textContent = '';
   try {
     const q = $('sale-search').value.trim();
@@ -1326,7 +1329,10 @@ $('import-kind').addEventListener('change', () => ($('import-run').disabled = tr
 $('sale-search-form').addEventListener('submit', searchSales);
 $('sale-results').addEventListener('click', (event) => {
   const button = event.target.closest('.sale-pick');
-  if (button) showSale(button.dataset.sale);
+  if (!button) return;
+  // What was to be given back belongs to the sale opened before, never to this one.
+  $('sale-message').textContent = '';
+  showSale(button.dataset.sale);
 });
 $('sale-reprint').addEventListener('click', () => {
   state.lastPrintedId = state.foundSale.saleId;

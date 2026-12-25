@@ -41,9 +41,10 @@ $ErrorActionPreference = 'Stop'
 
 # Edge's command line. Never --kiosk or --inprivate: both forget the pairing.
 # A look goes in the address only when asked for: without one, the PC keeps the look it has.
+# In small letters: PowerShell takes OLD for old, the till's page does not.
 function Get-EdgeArguments([string]$Server, [string]$ProfileDir, [string]$Look) {
   $address = $Server.TrimEnd('/') + '/'
-  if ($Look) { $address += "?ui=$Look" }
+  if ($Look) { $address += '?ui=' + $Look.ToLowerInvariant() }
   return "--app=`"$address`" --start-fullscreen --user-data-dir=`"$ProfileDir`" " +
     '--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-sync'
 }
