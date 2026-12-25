@@ -10,7 +10,7 @@ import { ACTIVE_BRAND, count, expect, selectByText, test } from './fixture.ts';
  */
 const PHONE = { width: 360, height: 800 };
 
-/** Nothing on the screen (or in the open dialog) may be cut off at a side, and the page may not scroll sideways. */
+/** Nothing on the screen (or in the open dialog) may be cut off at a side or squeezed into a narrow column, and the page may not scroll sideways. */
 async function fits(page: Page, screen: string): Promise<void> {
   const seen = await page.evaluate(() => {
     const { document: doc, innerWidth: width, getComputedStyle: styleOf } = globalThis as any;
@@ -19,11 +19,19 @@ async function fits(page: Page, screen: string): Promise<void> {
       for (let up = el.parentElement; up; up = up.parentElement) if (/auto|scroll/.test(styleOf(up).overflowX) && up.scrollWidth > up.clientWidth + 1) return true;
       return false;
     };
-    const parts = [...(doc.querySelector('dialog[open]') ?? doc.body).querySelectorAll('button, input, select, a, h1, h2, h3, h4, p, li, td, th')]
+    const parts = [...(doc.querySelector('dialog[open]') ?? doc.body).querySelectorAll('button, input, select, a, h1, h2, h3, h4, p, li, td, th, span, strong')]
       .filter((el: any) => el.getClientRects().length > 0 && styleOf(el).visibility !== 'hidden')
       .map((el: any) => ({ el, name: String(el.id || el.textContent).trim().slice(0, 40), box: el.getBoundingClientRect() }));
+    const lines = (el: any) => {
+      const text = doc.createRange();
+      text.selectNodeContents(el);
+      return new Set([...text.getClientRects()].map((r: any) => Math.round(r.top))).size;
+    };
     return {
       looked: parts.length,
+      squeezed: parts
+        .filter(({ el, box }: any) => el.children.length === 0 && box.width > 2 && box.width < 110 && lines(el) > 4)
+        .map(({ el, name, box }: any) => `${name}: ${lines(el)} lines in ${Math.round(box.width)} px`),
       cutOff: parts
         .filter(({ el, box }: any) => (box.left < -1 || box.right > width + 1) && !inScroller(el))
         .map(({ name, box }: any) => `${name}: ${Math.round(box.left)} to ${Math.round(box.right)} of ${width}`),
@@ -32,6 +40,7 @@ async function fits(page: Page, screen: string): Promise<void> {
   });
   expect(seen.looked, `${screen}: nothing to look at`).toBeGreaterThan(3);
   expect(seen.cutOff, `${screen}: cut off`).toEqual([]);
+  expect(seen.squeezed, `${screen}: squeezed`).toEqual([]);
   expect(seen.sideways, `${screen}: scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
@@ -73,11 +82,16 @@ test('a new till on a phone-sized screen: pairing, login, open shift, sale, rece
     await water.tap();
     await expect(page.locator('#cart-total')).toContainText('GHS 3.00');
     await fits(page, 'a sale');
+    const top = async (button: string) => Math.round((await page.locator(`#cart-lines [data-cart=${button}]`).boundingBox())!.y);
+    expect(await top('inc'), 'minus, the count and plus stand on one line').toBe(await top('dec'));
     await page.locator('#checkout').tap();
 
     await expect(page.locator('#receipt')).toBeVisible();
     await expect(page.locator('#receipt-totals')).toContainText('Total GHS 3.00');
     await fits(page, 'the receipt');
+    // This till has no printer. That is a warning, so it isn't in the green of a receipt that printed.
+    await expect(page.locator('#receipt-print-status')).toHaveText('No receipt printer is set up for this till. The sale is saved.');
+    await expect(page.locator('#receipt-print-status')).toHaveCSS('color', 'rgb(127, 29, 29)');
     await page.locator('#receipt-close').tap();
 
     // The drawer holds the GHS 50.00 it started with and GHS 3.00 from the sale.
