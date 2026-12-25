@@ -21,6 +21,12 @@
 domain calls only — it never computes totals, discounts or tax. Sessions live in
 memory for the shift; the device token is stored by the device layer.
 
+**The office's data on the till.** `src/ui/shop-desk.ts` answers `/api/shop/…`: it checks the
+role, logs each opening, and shows the copy that the sync keeps in memory. The pages are small
+modules in `static/tabs`, loaded when somebody opens one. What they share with the office pages
+is in `static/shared`. Customer details typed here go into the outbox locked
+(`src/domain/sealed-payload.ts`), and the sync opens them only to send them.
+
 **Office pages.** `office.js` shows one page at a time, by the address after `#`; every page
 is a module that reads what it shows and returns elements. `connection.js` is the only one
 that talks to Supabase: signing in, reading views, calling functions, saving a customer. The till server gives

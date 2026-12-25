@@ -1,0 +1,292 @@
+/*
+ * What the pages with the office's data are made of, in the office and at the till: forms,
+ * tables, facts and badges (parts.js). It holds inside .office-parts, so the till's other
+ * pages keep their look. Colours and sizes are the new look's own; no brand is named here.
+ */
+
+/* -------------------------------------------------------------------- pages */
+
+[data-ui='new'] .till-page.office-parts {
+  max-width: none;
+}
+
+@media (max-width: 640px) {
+  [data-ui='new'] .till-page.office-parts {
+    padding: var(--ui-space-4);
+  }
+}
+
+.office-head,
+.office-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+
+.office-head {
+  justify-content: space-between;
+  margin-bottom: var(--ui-space-4);
+}
+
+[data-ui='new'] .office-parts .office-head :is(h1, h2) {
+  margin: 0;
+}
+
+.office-parts h1:focus {
+  outline: none;
+}
+
+.office-parts h2 {
+  margin: var(--ui-space-6) 0 var(--ui-space-3);
+  font-size: var(--ui-text-xl);
+}
+
+.office-card {
+  margin: var(--ui-space-6) 0;
+  padding: var(--ui-space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+.office-card > :first-child,
+.office-card h2:first-child {
+  margin-top: 0;
+}
+
+.office-parts p[role='alert']:not(:empty) {
+  max-width: 60ch;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-danger-border);
+  border-left-width: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
+  font-weight: 600;
+}
+
+.office-parts p[role='status']:not(:empty) {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-left: 4px solid var(--ui-success);
+  background: var(--ui-success-bg);
+  color: var(--ui-success);
+  font-weight: 600;
+}
+
+/* -------------------------------------------------------------------- forms */
+
+.office-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.office-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: var(--ui-space-4);
+  align-items: start;
+  margin-bottom: var(--ui-space-4);
+}
+
+.office-fields > .office-fields {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
+.office-field {
+  display: grid;
+  gap: var(--ui-space-1);
+  font-weight: 600;
+}
+
+.office-field small {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.office-field small.is-late {
+  color: var(--ui-danger);
+}
+
+.office-picker {
+  display: block;
+}
+
+.office-parts :is(input:not([type='checkbox']), select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--ui-tap);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+}
+
+.office-parts fieldset:disabled :is(input, select) {
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-muted);
+}
+
+.office-tick {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: var(--ui-tap);
+}
+
+.office-tick input,
+.till-table input[type='checkbox'] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.office-parts button,
+.office-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ui-tap);
+  padding: 0 var(--ui-space-4);
+  border: 1px solid var(--brand);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--brand);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.office-parts button[type='submit'],
+.office-button {
+  background: var(--ui-primary);
+  color: var(--ui-on-primary);
+}
+
+.office-parts button[type='submit']:hover:not(:disabled),
+.office-button:hover {
+  background: var(--ui-primary-hover);
+}
+
+.office-parts button:disabled {
+  border-color: var(--ui-border);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-muted);
+  cursor: not-allowed;
+}
+
+[data-ui='new'] .office-dialog button.is-danger,
+.office-parts button.is-danger {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger);
+}
+
+.office-parts button.is-small {
+  padding: 0 var(--ui-space-3);
+  font-size: var(--ui-text-sm);
+}
+
+.office-dialog .office-buttons {
+  margin-top: var(--ui-space-4);
+}
+
+.office-key {
+  display: block;
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* -------------------------------------------------------- facts and tables */
+
+.office-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+  gap: var(--ui-space-3) var(--ui-space-6);
+  margin: 0 0 var(--ui-space-4);
+}
+
+.office-facts dt {
+  font-size: var(--ui-text-sm);
+  color: var(--ink-2);
+}
+
+.office-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-figures {
+  padding: var(--ui-space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius);
+  background: var(--soft);
+}
+
+.office-figures > :last-child {
+  margin-bottom: 0;
+}
+
+.office-figures + p[role='alert']:empty {
+  margin: var(--ui-space-2) 0;
+}
+
+.till-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ui-hairline);
+  white-space: nowrap;
+}
+
+.till-table td.is-long {
+  min-width: 24ch;
+  white-space: normal;
+}
+
+.till-table .office-buttons {
+  flex-wrap: nowrap;
+}
+
+[data-ui='new'] .till-table .is-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--ui-pending-bg);
+  color: var(--ui-pending);
+  font-size: var(--ui-text-sm);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.office-badge.is-good {
+  background: var(--ui-success-bg);
+  color: var(--ui-success);
+}
+
+.office-badge.is-late {
+  border: 1px solid var(--ui-danger-border);
+  background: var(--ui-surface);
+  color: var(--ui-danger);
+}
+
+.office-badge.is-bad {
+  background: var(--ui-danger);
+  color: var(--ui-surface);
+}
+
+td .is-late {
+  color: var(--ui-danger);
+  font-weight: 700;
+}

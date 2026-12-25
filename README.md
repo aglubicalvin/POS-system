@@ -232,6 +232,18 @@ without use. Setup: `SETUP.md` §7.
 The same report again changes nothing. A wrong file can be discarded as long as none of its
 money is recorded.
 
+**The office's data on the till** (new look, once the shop is connected, `SETUP.md` §7):
+
+- **Hire purchase** and **Payroll deductions:** managers and admins read the contracts and each
+  month as the office last had them, with the time of that copy. A cashier doesn't have these
+  tabs. Nothing can be changed here: that is for the office pages.
+- **Customers:** a cashier types in a new customer, or a customer's Ghana card, district or
+  station and witness, after a manager's PIN. Afterwards everybody at the till sees only masks,
+  such as `GHA-*******89-0`. The full details open in the office pages.
+- **Last synced**, at the foot of the menu: when the shop's records last reached the office. It
+  stands out after an hour, or when the office refused something. Managers press it to see what
+  the office hasn't got yet and why, and can try again.
+
 ## Running in development and production
 
 - **Development:** local PostgreSQL or a Supabase dev project; server via

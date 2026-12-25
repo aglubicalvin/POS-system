@@ -9,7 +9,7 @@ import { createSupplier, receiveGoods } from '../../src/domain/inventory.ts';
 import { createProduct, type ProductRow } from '../../src/domain/products.ts';
 import { createUser, type UserRow } from '../../src/domain/users.ts';
 import type { OfficeDatabase } from '../../src/ui/office-page.ts';
-import { startTillUi, type TillUiHandle } from '../../src/ui/server.ts';
+import { startTillUi, type TillUiHandle, type TillUiOptions } from '../../src/ui/server.ts';
 import { PrintService } from '../../src/print/print-service.ts';
 import { FakePrinter } from '../helpers/fake-printer.ts';
 
@@ -61,7 +61,8 @@ function seed(): Omit<Till, 'base' | 'printer'> {
       { productId: products['TV-32'].product_id, quantity: 2, unitCost: 150_000 },
     ],
   });
-  db.exec('DELETE FROM outbox');
+  // As if nothing was queued yet: `sync_rows` says of each row what was, and such a row isn't sent again.
+  db.exec('DELETE FROM outbox; DELETE FROM sync_rows');
   return { db, deviceId, cashier, manager, admin, products };
 }
 
@@ -99,10 +100,15 @@ export function brandPack(id: string = ACTIVE_BRAND): { businessName: string; sh
   return JSON.parse(readFileSync(`src/ui/static/brands/${id}/brand.json`, 'utf8'));
 }
 
-export const test = base.extend<{ till: Till; tillBrand: string; officeDatabase: OfficeDatabase | undefined }>({
+/** Connects a test's till to the office: the sync on this till's own database. */
+export type ConnectShop = (db: Db, deviceId: string) => NonNullable<TillUiOptions['shop']>;
+
+export const test = base.extend<{ till: Till; tillBrand: string; officeDatabase: OfficeDatabase | undefined; connectShop: ConnectShop | undefined }>({
   tillBrand: [ACTIVE_BRAND, { option: true }],
   /** The database behind /office. The office tests put a stand-in here. */
   officeDatabase: [undefined, { option: true }],
+  /** Unset: a till that isn't connected to the office. */
+  connectShop: [undefined, { option: true }],
   /**
    * Test-only: TILL_UI=old runs the suite with the old till look, as a browser in
    * which somebody chose it. Otherwise no look is chosen, so the suite runs in what
@@ -130,7 +136,7 @@ export const test = base.extend<{ till: Till; tillBrand: string; officeDatabase:
       expect(await page.evaluate(() => (globalThis as any).document.documentElement.dataset.ui as string | undefined)).toBe('new');
     }
   },
-  till: async ({ tillBrand, officeDatabase }, use, testInfo) => {
+  till: async ({ tillBrand, officeDatabase, connectShop }, use, testInfo) => {
     const log = serverLog(testInfo.outputPath('till-server.log'));
     const seeded = seed();
     const printer = await new FakePrinter().start();
@@ -138,7 +144,9 @@ export const test = base.extend<{ till: Till; tillBrand: string; officeDatabase:
       shopName: 'Fake Shop',
       printers: { 'TILL-E2E': { type: 'network', host: '127.0.0.1', port: printer.port } },
     });
-    const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId, printing, brand: tillBrand, office: officeDatabase });
+    const shop = connectShop?.(seeded.db, seeded.deviceId);
+    await shop?.sync.syncNow();
+    const handle: TillUiHandle = await startTillUi(seeded.db, { port: 0, deviceId: seeded.deviceId, printing, brand: tillBrand, office: officeDatabase, ...(shop ? { shop } : {}) });
     let next = 0;
     handle.server.on('request', (req, res) => {
       const id = (next += 1);
@@ -227,7 +235,12 @@ export function onHand(till: Till, sku: keyof Till['products']): number {
 
 /** Add a product to the cart by clicking its catalog card. */
 export async function addToCart(page: Page, name: string, times = 1): Promise<void> {
-  for (let i = 0; i < times; i += 1) await page.locator('#catalog .product', { hasText: name }).click();
+  for (let i = 0; i < times; i += 1) {
+    // A single payment follows the total: what a test types next has to come after this answer.
+    const quoted = page.waitForResponse('**/api/quote');
+    await page.locator('#catalog .product', { hasText: name }).click();
+    await (await quoted).finished();
+  }
 }
 
 /** Fill payment line `index` (0-based): method value, amount in GHS text, reference. */
