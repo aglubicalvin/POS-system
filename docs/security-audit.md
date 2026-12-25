@@ -7,7 +7,9 @@ automated check named in Evidence, not by code reading alone.
 **Correction (2026-12-22).** This audit covers the tables Phase 4.3 and 4.7 added. It did
 not look at 14 older tables that had no row level security. Migration `0010` closes
 them; see `docs/production-readiness.md` §4, "Found later". Where the tables below say
-`anon` "reads zero rows", it is refused outright once `0010` is applied.
+`anon` "reads zero rows", it is refused outright once `0010` is applied. Migration `0011`
+replaced the hire-purchase functions: `HirePurchaseRulesTest` now holds the evidence for
+"Hire-purchase integrity".
 
 **Correction (2026-12-24).** "Payment protection" and finding 4 under Phase 4.7 missed two
 gaps: a fault could name a payment of another sale and block it, and a second fault on a

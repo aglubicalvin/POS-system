@@ -31,9 +31,11 @@ the E2E script).
 
 ## 4. Unit tests (till + admin app)
 
-- Root: **15 files, 109 passed, 1 skipped** — money, checkout, inventory, stock,
+Counts change with every pull request, so they are in its description, not here.
+
+- Root: money, checkout, inventory, stock,
   sync, ordering, catalog producer, receipts, UI, schema parity, MoMo till flow.
-- `admin-mobile`: **29 passed** — summary formatting, product management, auth gate
+- `admin-mobile`: summary formatting, product management, auth gate
   (pure modules; screens are not rendered in tests).
 
 ## 5. API and integration tests (Kotlin, embedded PostgreSQL)
@@ -45,13 +47,14 @@ the E2E script).
 | `EventApplierTest` | event application, rollback, repricing |
 | `WireContractTest` | cross-language event fixture |
 | `MoneyTest` | integer arithmetic, rounding |
-| `Phase43WorkflowTest` (17) | customers, payroll, hire purchase, reconciliation |
+| `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
+| `HirePurchaseRulesTest` (36) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (21) | 0001–0010 replay, rollbacks, who can reach what, faults, staff numbers |
+| `CleanReplayMigrationTest` (28) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
 | `ToolchainSmokeTest` | build sanity |
 
-Run: `cd server && ./gradlew test` (11 classes, 0 failures on the last full run).
+Run: `cd server && ./gradlew test`.
 
 ## 6. End-to-end tests
 
@@ -138,7 +141,8 @@ public table and 0 auth users after the run).
 | Faults | a second fault on a blocked payment | stays blocked until no fault on it is a posted defect |
 | Customers | staff number changed | the old and the new one are in the activity log |
 | Customers | two IDs swapped, both numbers kept | refused, so no debt moves unseen |
-| Hire purchase | pay installment | balance reduced by exactly the installment |
+| Hire purchase | part payment | oldest installment first; balance down by exactly that amount |
+| Hire purchase | same request sent twice | one contract, one payment |
 | Payroll | deduction for a month | summary totals include it |
 
 ## 15. Bug reporting and severity

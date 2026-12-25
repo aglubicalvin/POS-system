@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   contractCountdown,
+  depositLine,
+  installmentLine,
   recordPayrollDeduction,
   updatePaymentReconciliation,
 } from '../src/lib/phase43';
@@ -20,6 +22,35 @@ describe('contractCountdown', () => {
 
   it('handles a missing end date on an active contract', () => {
     expect(contractCountdown(null, 'active', new Date(2026, 2, 22))).toEqual({ label: 'No end date', overdue: false });
+  });
+});
+
+describe('installmentLine', () => {
+  const row = { installment_no: 1, due_date: '2027-01-29', amount: 107_500, paid_amount: 0, waived_amount: 0, status: 'pending' };
+
+  it('shows an untouched or fully paid installment with its status', () => {
+    expect(installmentLine(row)).toBe('2027-01-29 · GHS 1,075.00 · pending');
+    expect(installmentLine({ ...row, paid_amount: 107_500, status: 'paid' })).toBe('2027-01-29 · GHS 1,075.00 · paid');
+  });
+
+  it('shows what a part payment leaves, to the pesewa', () => {
+    expect(installmentLine({ ...row, paid_amount: 107_499 })).toBe('2027-01-29 · GHS 1,075.00 · GHS 1,074.99 paid, GHS 0.01 to go');
+  });
+
+  it('keeps what was waived apart from what was paid', () => {
+    expect(installmentLine({ ...row, paid_amount: 500, waived_amount: 107_000, status: 'waived' }))
+      .toBe('2027-01-29 · GHS 1,075.00 · GHS 5.00 paid, GHS 1,070.00 waived');
+  });
+
+  it('says when a reversed deposit is what is owed', () => {
+    expect(installmentLine({ ...row, installment_no: 0 })).toBe('2027-01-29 · deposit GHS 1,075.00 · pending');
+  });
+});
+
+describe('depositLine', () => {
+  it('never shows a reversed deposit as money that came in', () => {
+    expect(depositLine({ deposit: 50_000, deposit_reversed: false })).toBe('Deposit GHS 500.00');
+    expect(depositLine({ deposit: 50_000, deposit_reversed: true })).toBe('Deposit GHS 500.00 reversed, owed again');
   });
 });
 

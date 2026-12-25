@@ -2,7 +2,7 @@
 
 PostgreSQL 18 (Supabase). Canonical DDL: `server/src/main/resources/db/schema.sql`
 (recorded as migration `0000 baseline_schema`). Admin extensions live in
-`supabase/migrations/0001`–`0010`. The till uses a parallel SQLite dialect in
+`supabase/migrations/0001`–`0011`. The till uses a parallel SQLite dialect in
 `src/db/schema.ts`; the two are kept field-identical by `tests/schema.test.ts`.
 
 Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views,
@@ -12,6 +12,7 @@ Verified fingerprint after 0009 (measured on two projects): **30 tables, 6 views
 security for the 14 tables that had none, so all 30 have it (checked by
 `CleanReplayMigrationTest`; not yet measured on a project). `ProbeState` counts each
 trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events.
+`0011` adds 4 tables, 4 policies, 22 functions and a trigger.
 
 ## 1. Table structures
 
@@ -40,7 +41,7 @@ trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events
 | `pending_events` | (`device_id`,`seq`) | Buffered gap events |
 | `rejected_events` | (`device_id`,`seq`) | Permanently invalid payloads |
 
-### Admin extensions (9)
+### Admin extensions (13)
 
 | Table | Key | Purpose |
 | --- | --- | --- |
@@ -49,8 +50,12 @@ trigger once now: 3 after 0009, 6 after `0010`. The 5 above counted their events
 | `product_price_audit` | `audit_id` | Old/new price, changed_by, reason |
 | `customers` | `customer_id` uuid | Staff number, company, phone, payment preference |
 | `payroll_deductions` | `deduction_id` | Amount, month (`YYYY-MM`), status |
-| `hire_purchase_contracts` | `contract_id` | Product, duration, deposit, installment, balance |
-| `hire_purchase_payments` | `hp_payment_id` | Installment schedule (due/paid/overdue/waived) |
+| `hire_purchase_contracts` | `contract_id` | Product and its name when sold, rate, tax, interest, total, deposit, duration, balance, status |
+| `hire_purchase_payments` | `hp_payment_id` | Installment schedule: due, paid and waived amounts of each |
+| `hire_purchase_receipts` | `payment_id` → `payments` | Money received on a contract: which day, who recorded it, request ID |
+| `hire_purchase_allocations` | (`payment_id`,`hp_payment_id`) | Which installments a payment paid, and how much of each |
+| `hire_purchase_reversals` | `payment_id` → `hire_purchase_receipts` | A payment or deposit that was taken back: how much, why, by whom, when |
+| `hp_settings` | one row | The monthly rate for new contracts |
 | `approval_queues` | `queue_id` | Supervisor queue for escalated faults |
 | `faults` | `fault_id` text | Sale/payment fault with lifecycle + `payment_blocked` |
 
@@ -75,6 +80,10 @@ erDiagram
   customers ||--o{ payroll_deductions : owes
   customers ||--o{ hire_purchase_contracts : signs
   hire_purchase_contracts ||--o{ hire_purchase_payments : schedules
+  hire_purchase_contracts ||--o{ hire_purchase_receipts : receives
+  payments ||--o| hire_purchase_receipts : is
+  hire_purchase_receipts ||--o{ hire_purchase_allocations : splits_into
+  hire_purchase_payments ||--o{ hire_purchase_allocations : paid_by
   products ||--o{ hire_purchase_contracts : financed
   sales ||--o{ faults : reported_on
   payments ||--o{ faults : blocks
@@ -85,6 +94,12 @@ erDiagram
 
 - Money and quantities: `BIGINT` (pesewas / units). No `NUMERIC`, no floats.
 - Tax: `tax_rate_bp` basis points (1250 = 12.5%).
+- Hire purchase: the rules for interest, rounding, the schedule and late payment are
+  at the top of `0011_hire_purchase_rules.sql`. Only the database works them out;
+  pages ask `admin_quote_hire_purchase`.
+- Money received on a contract: its confirmed `payments` without the ones in
+  `hire_purchase_reversals`. A reversed payment is never changed or deleted, so
+  whatever adds up `payments` has to leave those out.
 - Time: `TIMESTAMPTZ` (the dashboard groups by UTC date).
 - Identity: canonical tables use text ids supplied by the device (UUID strings);
   admin tables use `uuid` with `gen_random_uuid()`.
@@ -119,6 +134,7 @@ erDiagram
 | `0008_authorize_admin_policies` | retargets 15 admin policies to `authenticated` | yes |
 | `0009_phase47_faults` | faults, approval_queues, supervisor role, block triggers | yes |
 | `0010_lock_open_tables` | row level security on the last 14 tables, no table for the public key, direct writes only to `customers`, `payroll_deductions`, `faults` and `approval_queues`, new tables start closed; a fault blocks only a payment of its own sale; a changed staff number is logged | yes (the public key stays out) |
+| `0011_hire_purchase_rules` | hire-purchase interest, part payments, receipts, reversals, late status, waiving, activity log, stock; open payroll deductions of older contracts are closed; the phone app's two old functions refuse | yes, until the first contract, payment, reversal or waiver made under it |
 
 Rules: apply in filename order, one transaction per file, record history after
 each. `supabase db query --file` is the sanctioned path; the JDBC tools in

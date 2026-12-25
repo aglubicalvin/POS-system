@@ -168,125 +168,6 @@ class Phase43WorkflowTest {
     }
 
     // ------------------------------------------------------------------
-    // Hire purchase: schedule, balance, tax, sale totals
-    // ------------------------------------------------------------------
-
-    @Test
-    fun `hire purchase writes one consistent sale, contract and installment plan`() {
-        val productId = insertProduct(
-            sku = "MILO-400",
-            name = "Milo Refill 400g",
-            unitPrice = 5000,
-            costPrice = 3000,
-            taxBp = 1250,
-        )
-        insertUser("Ama", "cashier")
-        val customerId = insertCustomer("EMP-0042", "Akosua Mensah")
-
-        val contractId = createHirePurchase(
-            customerId = customerId,
-            productId = productId,
-            quantity = 2,
-            retailPrice = 5000,
-            deposit = 2000,
-            months = 6,
-            startDate = "2026-11-01",
-        )
-
-        // 2 x GHS 50.00 = 10000 net, 12.5% tax = 1250, total 11250.
-        val sale = rowStrings(
-            """
-            SELECT s.subtotal, s.tax_total, s.total, s.kind, s.status,
-                   s.payment_channel, s.staff_number
-            FROM sales s
-            JOIN hire_purchase_contracts hpc ON hpc.sale_id = s.sale_id
-            WHERE hpc.contract_id = ?::uuid
-            """.trimIndent(),
-            contractId,
-        )
-        assertEquals(listOf("10000", "1250", "11250", "sale", "completed", "payroll_deduction", "EMP-0042"), sale)
-
-        assertEquals(
-            listOf("2", "5000", "1250", "11250"),
-            rowStrings(
-                """
-                SELECT i.quantity, i.unit_price, i.tax, i.line_total
-                FROM sale_items i
-                JOIN hire_purchase_contracts hpc ON hpc.sale_id = i.sale_id
-                WHERE hpc.contract_id = ?::uuid
-                """.trimIndent(),
-                contractId,
-            ),
-        )
-
-        // Deposit 2000 of a 11250 contract leaves 9250 to finance over six months.
-        val contract = rowStrings(
-            """
-            SELECT total_amount, remaining_balance, installment_amount, deposit,
-                   duration_months, status, start_date, end_date
-            FROM hire_purchase_contracts WHERE contract_id = ?::uuid
-            """.trimIndent(),
-            contractId,
-        )
-        assertEquals(listOf("11250", "9250", "1541", "2000", "6", "active", "2026-11-01", "2027-05-01"), contract)
-
-        // Integer division leaves a 4-pesewa remainder that the last installment absorbs,
-        // so the schedule sums to exactly the financed balance.
-        val installments = queryLongs(
-            "SELECT amount FROM hire_purchase_payments WHERE contract_id = ?::uuid ORDER BY due_date",
-            contractId,
-        )
-        assertEquals(listOf(1541L, 1541L, 1541L, 1541L, 1541L, 1545L), installments)
-        assertEquals(9250L, installments.sum())
-
-        assertEquals(
-            listOf("2026-12-01", "2027-05-01"),
-            rowStrings(
-                """
-                SELECT min(due_date)::text, max(due_date)::text
-                FROM hire_purchase_payments WHERE contract_id = ?::uuid
-                """.trimIndent(),
-                contractId,
-            ),
-        )
-
-        // The deposit is a real confirmed payment, keyed so a retry cannot duplicate it.
-        assertEquals(
-            listOf("cash", "2000", "confirmed", "hp-deposit:$contractId"),
-            rowStrings(
-                """
-                SELECT p.method, p.amount, p.status, p.idempotency_key
-                FROM payments p
-                JOIN hire_purchase_contracts hpc ON hpc.sale_id = p.sale_id
-                WHERE hpc.contract_id = ?::uuid
-                """.trimIndent(),
-                contractId,
-            ),
-        )
-
-        assertEquals(
-            listOf("9250", "2026-11", "pending"),
-            rowStrings(
-                """
-                SELECT pd.amount, pd.deduction_month, pd.status
-                FROM payroll_deductions pd
-                JOIN hire_purchase_contracts hpc ON hpc.sale_id = pd.sale_id
-                WHERE hpc.contract_id = ?::uuid
-                """.trimIndent(),
-                contractId,
-            ),
-        )
-
-        // Known gap, pinned so a change is deliberate: a hire-purchase sale is
-        // recorded server-side without a stock movement, so inventory totals do not
-        // reflect goods sold on contract yet. Tracked in docs/roadmap.md.
-        assertEquals(
-            listOf("0"),
-            queryStrings("SELECT count(*) FROM stock_movements WHERE product_id = ?", productId),
-        )
-    }
-
-    // ------------------------------------------------------------------
     // Authorization: RLS, grants and financial guards
     // ------------------------------------------------------------------
 
@@ -428,207 +309,6 @@ class Phase43WorkflowTest {
         assertTrue(failure.message.orEmpty().contains("permission denied"), failure.message)
     }
 
-    @Test
-    fun `an installment larger than the remaining balance is refused`() {
-        val productId = insertProduct("GUARD-1", "Guarded Item", 1000, 500, taxBp = 0)
-        insertUser("Ama", "cashier")
-        val customerId = insertCustomer("EMP-9200", "Yaa Asantewaa")
-        // 1000 over 2 months, no deposit: 500 + 500.
-        val contractId = createHirePurchase(customerId, productId, 1, 1000, 0, 2, "2026-11-01")
-
-        val first = queryValues(
-            "SELECT hp_payment_id FROM hire_purchase_payments WHERE contract_id = ?::uuid ORDER BY due_date LIMIT 1",
-            contractId,
-        ).single()
-        // Corrupt one installment so it exceeds the outstanding balance.
-        db.transaction { conn ->
-            conn.prepareStatement("UPDATE hire_purchase_payments SET amount = 1500 WHERE hp_payment_id = ?::uuid").use { st ->
-                st.setString(1, first)
-                st.executeUpdate()
-            }
-        }
-
-        val refused = assertFailsWith<SQLException> { payInstallment(first) }
-        assertTrue(
-            refused.message.orEmpty().contains("exceeds remaining contract balance"),
-            refused.message,
-        )
-        assertEquals(
-            listOf("1000", "active"),
-            rowStrings(
-                "SELECT remaining_balance, status FROM hire_purchase_contracts WHERE contract_id = ?::uuid",
-                contractId,
-            ),
-        )
-        assertEquals(
-            listOf("0"),
-            queryStrings(
-                "SELECT count(*) FROM payments p JOIN hire_purchase_contracts c ON c.sale_id = p.sale_id " +
-                    "WHERE c.contract_id = ?::uuid AND p.method = 'credit'",
-                contractId,
-            ),
-        )
-    }
-
-    @Test
-    fun `hire-purchase money stays internally consistent`() {
-        val productId = insertProduct("INV-1", "Invariant Item", 3333, 2000, taxBp = 750)
-        insertUser("Ama", "cashier")
-        val customerId = insertCustomer("EMP-9300", "Akua Badu")
-        val contractId = createHirePurchase(customerId, productId, 3, 3333, 1500, 7, "2026-11-01")
-
-        val sale = rowStrings(
-            """
-            SELECT subtotal, discount_total, tax_total, total
-            FROM sales WHERE sale_id = (SELECT sale_id FROM hire_purchase_contracts WHERE contract_id = ?::uuid)
-            """.trimIndent(),
-            contractId,
-        ).map { it!!.toLong() }
-        assertEquals(sale[0] - sale[1] + sale[2], sale[3], "subtotal - discount + tax must equal the total")
-
-        val contract = rowStrings(
-            "SELECT total_amount, deposit, remaining_balance FROM hire_purchase_contracts WHERE contract_id = ?::uuid",
-            contractId,
-        ).map { it!!.toLong() }
-        assertEquals(contract[0], sale[3], "the contract total must equal the sale total")
-        assertEquals(contract[0], contract[1] + contract[2], "deposit + financed must equal the total")
-        assertTrue(contract[2] >= 0, "remaining balance must never be negative")
-
-        assertEquals(
-            contract[2],
-            queryLongs("SELECT amount FROM hire_purchase_payments WHERE contract_id = ?::uuid", contractId).sum(),
-            "the installment schedule must sum to the financed balance",
-        )
-        assertEquals(
-            contract[2],
-            queryLongs(
-                "SELECT amount FROM payroll_deductions WHERE sale_id = (SELECT sale_id FROM hire_purchase_contracts WHERE contract_id = ?::uuid)",
-                contractId,
-            ).single(),
-            "the payroll deduction must equal the financed balance",
-        )
-    }
-
-    @Test
-    fun `paying installments reduces the balance once and never twice`() {
-        val productId = insertProduct("KETTLE", "Electric Kettle", 5000, 3000, taxBp = 1250)
-        insertUser("Ama", "cashier")
-        val customerId = insertCustomer("EMP-0042", "Akosua Mensah")
-        val contractId = createHirePurchase(customerId, productId, 2, 5000, 2000, 6, "2026-11-01")
-
-        val first = queryValues(
-            "SELECT hp_payment_id FROM hire_purchase_payments WHERE contract_id = ?::uuid ORDER BY due_date LIMIT 1",
-            contractId,
-        ).single()
-        payInstallment(first)
-
-        assertEquals(
-            listOf("7709"),
-            queryStrings(
-                "SELECT remaining_balance FROM hire_purchase_contracts WHERE contract_id = ?::uuid",
-                contractId,
-            ),
-        )
-        assertEquals(7709L, queryLongs(
-            "SELECT amount FROM payroll_deductions WHERE sale_id = (SELECT sale_id FROM hire_purchase_contracts WHERE contract_id = ?::uuid)",
-            contractId,
-        ).single())
-
-        assertEquals(
-            listOf("confirmed", "1541", "credit", "hp-installment:$first"),
-            rowStrings(
-                """
-                SELECT p.status, p.amount, p.method, p.idempotency_key
-                FROM payments p
-                JOIN hire_purchase_contracts hpc ON hpc.sale_id = p.sale_id
-                WHERE hpc.contract_id = ?::uuid AND p.method = 'credit'
-                """.trimIndent(),
-                contractId,
-            ),
-        )
-
-        // A retry of the same installment is a no-op: no second payment row, no second debit.
-        payInstallment(first)
-        assertEquals(
-            listOf("2"),
-            queryStrings(
-                """
-                SELECT count(*) FROM payments p
-                JOIN hire_purchase_contracts hpc ON hpc.sale_id = p.sale_id
-                WHERE hpc.contract_id = ?::uuid
-                """.trimIndent(),
-                contractId,
-            ),
-        )
-        assertEquals(
-            listOf("7709"),
-            queryStrings(
-                "SELECT remaining_balance FROM hire_purchase_contracts WHERE contract_id = ?::uuid",
-                contractId,
-            ),
-        )
-
-        // Pay everything off: the contract completes and the financed deduction is settled.
-        queryValues(
-            "SELECT hp_payment_id FROM hire_purchase_payments WHERE contract_id = ?::uuid AND status <> 'paid' ORDER BY due_date",
-            contractId,
-        ).forEach { payInstallment(it) }
-
-        assertEquals(
-            listOf("0", "completed", "0", "paid"),
-            rowStrings(
-                """
-                SELECT c.remaining_balance, c.status,
-                       (SELECT amount FROM payroll_deductions pd WHERE pd.sale_id = c.sale_id),
-                       (SELECT status FROM payroll_deductions pd WHERE pd.sale_id = c.sale_id)
-                FROM hire_purchase_contracts c WHERE c.contract_id = ?::uuid
-                """.trimIndent(),
-                contractId,
-            ),
-        )
-        assertEquals(
-            listOf("0"),
-            queryStrings(
-                "SELECT count(*) FROM hire_purchase_payments WHERE contract_id = ?::uuid AND status <> 'paid'",
-                contractId,
-            ),
-        )
-    }
-
-    @Test
-    fun `a refused contract leaves no partial records`() {
-        val productId = insertProduct("TV-001", "Television 43in", 100_000, 80_000, taxBp = 0)
-        insertUser("Ama", "cashier")
-        val customerId = insertCustomer("EMP-0007", "Yaw Boateng")
-
-        // Deposit above the contract total is rejected by the function itself.
-        val failure = assertFailsWith<SQLException> {
-            createHirePurchase(customerId, productId, 1, 100_000, 200_000, 6, "2026-11-01")
-        }
-        assertTrue(
-            failure.message.orEmpty().contains("deposit cannot exceed"),
-            "expected the deposit guard, got: ${failure.message}",
-        )
-
-        // Duration zero is rejected before any row is written.
-        val badDuration = assertFailsWith<SQLException> {
-            createHirePurchase(customerId, productId, 1, 100_000, 0, 0, "2026-11-01")
-        }
-        assertTrue(badDuration.message.orEmpty().contains("must be positive"))
-
-        assertEquals(
-            listOf("0", "0", "0", "0"),
-            rowStrings(
-                """
-                SELECT (SELECT count(*) FROM hire_purchase_contracts),
-                       (SELECT count(*) FROM hire_purchase_payments),
-                       (SELECT count(*) FROM sales),
-                       (SELECT count(*) FROM payments)
-                """.trimIndent(),
-            ),
-        )
-    }
-
     // ------------------------------------------------------------------
     // Payroll and customer records
     // ------------------------------------------------------------------
@@ -692,8 +372,19 @@ class Phase43WorkflowTest {
             }
         }
         val productId = insertProduct("FAN-1", "Standing Fan", 20_000, 15_000, taxBp = 0)
-        insertUser("Ama", "cashier")
-        createHirePurchase(customerId, productId, 1, 20_000, 0, 3, "2026-11-01")
+        db.transaction { conn ->
+            conn.prepareStatement(
+                """
+                INSERT INTO hire_purchase_contracts (customer_id, product_id, quantity, retail_price, duration_months,
+                                                     installment_amount, total_amount, remaining_balance)
+                VALUES (?::uuid, ?, 1, 20000, 3, 6666, 20000, 20000)
+                """.trimIndent(),
+            ).use { st ->
+                st.setString(1, customerId)
+                st.setString(2, productId)
+                st.executeUpdate()
+            }
+        }
         val restricted = assertFailsWith<SQLException> {
             db.transaction { conn ->
                 conn.prepareStatement("DELETE FROM customers WHERE customer_id = ?::uuid").use { st ->
@@ -702,7 +393,7 @@ class Phase43WorkflowTest {
                 }
             }
         }
-        assertTrue(restricted.message.orEmpty().contains("violates foreign key"), restricted.message)
+        assertTrue("hire_purchase_contracts_customer_id_fkey" in restricted.message.orEmpty(), restricted.message)
     }
 
     // ------------------------------------------------------------------
@@ -867,41 +558,6 @@ class Phase43WorkflowTest {
         }
     }
 
-    private fun createHirePurchase(
-        customerId: String,
-        productId: String,
-        quantity: Long,
-        retailPrice: Long,
-        deposit: Long,
-        months: Int,
-        startDate: String,
-    ): String = asAdmin { conn ->
-        conn.prepareStatement(
-            "SELECT public.admin_create_hire_purchase_contract(?, ?, ?, ?, ?, ?, ?::date)",
-        ).use { st ->
-            st.setObject(1, UUID.fromString(customerId))
-            st.setString(2, productId)
-            st.setLong(3, quantity)
-            st.setLong(4, retailPrice)
-            st.setLong(5, deposit)
-            st.setInt(6, months)
-            st.setString(7, startDate)
-            st.executeQuery().use { rs ->
-                rs.next()
-                rs.getString(1)
-            }
-        }
-    }
-
-    private fun payInstallment(paymentId: String) {
-        asAdmin { conn ->
-            conn.prepareStatement("SELECT public.admin_pay_hire_purchase_installment(?::uuid)").use { st ->
-                st.setString(1, paymentId)
-                st.execute()
-            }
-        }
-    }
-
     private fun reconcile(paymentId: String, providerRef: String, amount: Long): List<String?> = asAdmin { conn ->
         conn.prepareStatement(
             "SELECT payment_id, matched, reason FROM public.admin_reconcile_mobile_money_payment(?, ?, ?)",
@@ -1006,15 +662,6 @@ class Phase43WorkflowTest {
     /** Like [queryStrings], but for call sites that need a non-null id or name. */
     private fun queryValues(sql: String, vararg params: Any?): List<String> =
         queryStrings(sql, *params).map { it ?: error("unexpected NULL from: $sql") }
-
-    private fun queryLongs(sql: String, vararg params: Any?): List<Long> = db.read { conn ->
-        conn.prepareStatement(sql).use { st ->
-            params.forEachIndexed { index, value -> st.setObject(index + 1, value) }
-            st.executeQuery().use { rs ->
-                buildList { while (rs.next()) add(rs.getLong(1)) }
-            }
-        }
-    }
 
     private fun rowStrings(sql: String, vararg params: Any?): List<String?> = db.read { conn ->
         conn.prepareStatement(sql).use { st ->

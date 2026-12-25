@@ -47,6 +47,7 @@ read-only probe or a live REST test. Anything unverified is marked **OPEN**.
 | Triggers | 5 |
 | Migration history | `0000 baseline_schema`, `0001`–`0009` in order |
 | Changed by `0010` | 21 policies (20 `TO authenticated`), 17 functions, 6 triggers (each counted once: 3 before), RLS on all 30 tables, no table or view right for `anon`, signed-in users write only 4 tables directly |
+| Changed by `0011` | 34 tables, all with RLS; 25 policies (24 `TO authenticated`); 39 functions; 7 triggers (the state probe counts each one once since `6d7ee15`; counted that way, the 5 above are 3) |
 | Scheduled jobs | none in this repo's migrations |
 
 Measured with `server/tools/ProbeState` (§7) on the disposable verify project and,
@@ -220,7 +221,7 @@ item, one hire-purchase contract, an admin profile and a cashier profile).
 | `admin_inventory_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | products, stock_on_hand | refused | 0 rows | row returned |
 | `customer_purchase_summary` | `security_invoker=true` | postgres | `authenticated`, `service_role` | customers, sales, payroll_deductions | refused | 0 rows | row returned |
 | `dashboard_sales_daily` | `security_invoker=true` | postgres | `authenticated`, `service_role` | sales, sale_items, products | refused | 0 rows | row returned |
-| `hire_purchase_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | hire_purchase_contracts, customers, products | refused | 0 rows | row returned |
+| `hire_purchase_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | hire_purchase_contracts, hire_purchase_payments, customers, products | refused | 0 rows | row returned |
 | `low_stock_overview` | `security_invoker=true` | postgres | `authenticated`, `service_role` | products, stock_on_hand | refused | 0 rows | row returned |
 
 All six are exposed through the Supabase Data API (they live in `public`), so each
@@ -285,7 +286,9 @@ tables.
 Post-apply: `ProbeState` diff against §2, then a read-only REST smoke (admin
 sign-in, payment read, one fault post/deny on a throwaway row, then cleanup).
 
-Rollback: `0009 → 0008 → …` using the `*.rollback.sql` files. **0006 and 0007
+Rollback: `0011 → 0010 → 0009 → …` using the `*.rollback.sql` files. From `0011` on each
+of them is one statement, so it undoes everything or nothing whichever tool runs it, and
+it refuses when records made under its migration would be lost. **0006 and 0007
 have no rollback scripts.** That is not fatal *provided* forward recovery is
 exercised and documented:
 - forward recovery for 0006/0007 = restore the pre-deployment snapshot and replay

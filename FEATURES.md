@@ -14,7 +14,7 @@ and correspond to `docs/roadmap.md`.
 | F5 | Till auth | PIN login bound to device, Argon2id, lockout | P0 | M | done |
 | F6 | Admin auth | Supabase session + RLS `is_admin()`, SecureStore | P0 | M | done |
 | F7 | Customers & payroll | records, deductions, purchase summary | P1 | M | done |
-| F8 | Hire purchase | contracts, schedule, installments, balances | P1 | L | done |
+| F8 | Hire purchase | contracts with interest, schedule, part payments, late status, waiving | P1 | L | database done; office pages next |
 | F9 | MoMo reconciliation | idempotent RPC, mismatch refusal | P1 | M | done |
 | F10 | Faults & approvals | supervisor lifecycle, payment blocking, queue | P1 | L | done |
 | F11 | Reporting | daily sales, stock, review queue, discrepancies, dashboard | P1 | M | done |
@@ -64,7 +64,7 @@ and correspond to `docs/roadmap.md`.
   verified over the raw body; unset secret ⇒ 503.
 - `Reports` serves daily sales, stock, review queue and discrepancies.
 - Admin writes are RPCs: price (+audit), category, media, reconciliation,
-  hire-purchase creation/installment payment, approval-queue processing.
+  hire-purchase rate/contract/payment/reversal/waiver, approval-queue processing.
 
 ## 6. Database changes and migrations
 
@@ -72,7 +72,7 @@ and correspond to `docs/roadmap.md`.
 | --- | --- |
 | F6 | `profiles`, `is_admin()`, 0008 policy retarget |
 | F7 | `customers`, `payroll_deductions`, `customer_purchase_summary` |
-| F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_overview` |
+| F8 | `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `hire_purchase_overview` |
 | F9 | reconcile RPC (0007) |
 | F10 | `faults`, `approval_queues`, `is_supervisor()`, `payments.blocked` (0009) |
 | F11 | `dashboard_sales_daily`, `low_stock_overview`, `admin_product_catalog`, `admin_inventory_overview` |
@@ -107,7 +107,7 @@ screen list.
 | F1/F2/F3 | `POST /sync`, `GET /sync/pull` |
 | F5 | `POST /devices`, till PIN check (local) |
 | F6 | Supabase Auth + PostgREST reads |
-| F7/F8 | `admin_create_hire_purchase_contract`, `admin_pay_hire_purchase_installment`, table reads |
+| F7/F8 | `admin_set_hp_rate`, `admin_quote_hire_purchase`, `admin_create_hire_purchase_contract`, `admin_record_hp_payment`, `admin_reverse_hp_payment`, `admin_waive_hp_installment`, table reads |
 | F9 | `admin_reconcile_mobile_money_payment` |
 | F10 | `faults` table writes (supervisor), `process_approval_queues` |
 | F11 | `GET /reports/*`, dashboard views |

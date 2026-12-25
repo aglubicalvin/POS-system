@@ -97,7 +97,7 @@ without a sign-in are **refused** (`0010`).
 | Table/view | Method | Who |
 | --- | --- | --- |
 | `profiles` | SELECT | own row (any authenticated); all rows (admin) |
-| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
+| `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `customers`, `payroll_deductions`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
 | the six views | SELECT | admin only; `security_invoker` |
 | `product_categories`, `product_price_audit` | SELECT | admin |
 | `customers`, `payroll_deductions` | POST, PATCH | admin (the phone app's forms); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
@@ -128,8 +128,14 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_set_product_category` | `(text, text)` | Trim, upsert category |
 | `admin_update_product_media` | `(text, text, text, text)` | description/image/thumbnail |
 | `admin_reconcile_mobile_money_payment` | `(text, text, bigint)` | Reference + amount + expected; idempotent, refuses mismatch |
-| `admin_create_hire_purchase_contract` | `(uuid, text, bigint, bigint, bigint, integer, date)` | Create contract + schedule |
-| `admin_pay_hire_purchase_installment` | `(uuid)` | Mark installment paid, reduce balance |
+| `admin_set_hp_rate` | `(integer)` | Monthly hire-purchase rate in basis points; contracts that exist keep theirs |
+| `admin_quote_hire_purchase` | `(text, bigint, bigint, integer, date) → jsonb` | Price, tax, interest, total, financed and the schedule; saves nothing |
+| `admin_create_hire_purchase_contract` | `(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint) → uuid` | Contract, schedule, sale, deposit and stock together; refused if the total isn't the one the admin saw |
+| `admin_record_hp_payment` | `(uuid, uuid, bigint, text, text, date) → jsonb` | Money that came in; pays the oldest installment first, in part if need be. Anything but cash needs its transaction number |
+| `admin_reverse_hp_payment` | `(uuid, text, text) → jsonb` | Take back a payment or deposit that never came or was typed in wrongly; needs a reason. The payment stays as it was, and what it had paid is owed again. Refuses money that came off a salary |
+| `admin_waive_hp_installment` | `(uuid, uuid, text)` | Let the customer off what is still unpaid of one installment; needs a reason |
+| `hp_refresh_status` | `(uuid = null)` | Bring one contract's status, or everyone's, in line with the calendar |
+| `admin_create_hire_purchase_contract` (7 arguments), `admin_pay_hire_purchase_installment` | the phone app's old two | Refuse since `0011`: they know no interest |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
 
 ```json
@@ -137,6 +143,17 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 { "p_provider_ref": "MOMO-123", "p_payment_id": "pay-uuid", "p_amount": 10050 }
 // 200 → { "matched": true, "reconciled_at": "…" }
 // mismatch → error, row unchanged
+```
+
+The hire-purchase functions that save something take a request ID made by the page
+(`p_request_id`, a UUID). Sending the same request again changes nothing and gives the
+first answer; the same ID with other figures is refused.
+
+```json
+// POST /rest/v1/rpc/admin_quote_hire_purchase   (rate 2.5% a month, a GHS 3,000.00 TV)
+{ "p_product_id": "tv", "p_quantity": 1, "p_deposit": 0, "p_months": 12, "p_start_date": "2026-12-29" }
+// 200 → { "price": 300000, "tax": 0, "interest": 90000, "total": 390000, "financed": 390000,
+//         "schedule": [{ "installment_no": 1, "due_date": "2027-01-29", "amount": 32500 }, …], … }
 ```
 
 Validation summary: amounts are positive bigints; references are matched exactly;

@@ -11,10 +11,12 @@ import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -788,6 +790,11 @@ class CleanReplayMigrationTest {
     }
 
     @Test
+    fun `signed-in users can run only the functions meant for them`() = onCleanDatabase { db ->
+        assertEquals(APP_FUNCTIONS.sorted(), functionsFor(db, "authenticated"))
+    }
+
+    @Test
     fun `an admin can't change money around the functions that check it`() = onCleanDatabase { db ->
         val admin = seedIdentity(db, "admin", supervisor = false)
         for (sql in listOf(
@@ -913,7 +920,7 @@ class CleanReplayMigrationTest {
         }
 
     @Test
-    fun `0010 rolls back without showing anyone the PIN hashes, and reapplies`() = onCleanDatabase { db ->
+    fun `0010 rolls back without showing anyone the PIN hashes, and reapplies`() = onCleanDatabase(upTo = "0010") { db ->
         val signedIn = rightsOf(db, "authenticated")
         seedStockMovement(db)
 
@@ -939,13 +946,229 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0011 rolls back to the exact earlier schema, and reapplies`() = onCleanDatabase(upTo = "0010") { db ->
+        val before = schemaOf(db)
+        apply(db, "0011_hire_purchase_rules.sql")
+        val after = schemaOf(db)
+        apply(db, "0011_hire_purchase_rules.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0011_hire_purchase_rules.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+    }
+
+    @Test
+    fun `a contract from before 0011 keeps its figures, and the rollback never loses a payment`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            val contract = contractFromThePhoneApp(db, admin)
+
+            apply(db, "0011_hire_purchase_rules.sql")
+            val figures = """
+                SELECT concat_ws(' ', total_amount, tax_amount, interest_amount, monthly_rate_bp, remaining_balance, status, (
+                         SELECT string_agg(paid_amount || '/' || amount || ' ' || i.status, ', ' ORDER BY installment_no)
+                           FROM hire_purchase_payments i WHERE i.contract_id = c.contract_id))
+                  FROM hire_purchase_contracts c
+            """.trimIndent()
+            assertEquals(
+                "1125 125 0 0 855 active 170/170 paid, 0/170 pending, 0/170 pending, 0/170 pending, 0/170 pending, 0/175 pending",
+                scalarString(db, figures),
+            )
+            // Nothing lowers its one payroll deduction for the whole balance any more, so it is closed.
+            assertEquals("855 cancelled", scalarString(db, "SELECT concat_ws(' ', amount, status) FROM payroll_deductions"))
+            // The deposit and the instalment it was paid before are listed like any other payment.
+            val received = """
+                SELECT concat_ws(' ', (SELECT sum(p.amount) FROM hire_purchase_receipts JOIN payments p USING (payment_id)),
+                                      (SELECT sum(amount) FROM hire_purchase_allocations),
+                                      (SELECT sum(paid_amount) FROM hire_purchase_payments))
+            """.trimIndent()
+            assertEquals("270 170 170", scalarString(db, received))
+
+            // It takes payments the new way. After that a rollback would lose one, so it refuses.
+            callAs(db, admin, "SELECT admin_record_hp_payment(gen_random_uuid(), '$contract', 200, 'cash', NULL, shop_today())")
+            assertEquals("470 370 370", scalarString(db, received))
+            val paid =
+                "1125 125 0 0 655 active 170/170 paid, 170/170 paid, 30/170 pending, 0/170 pending, 0/170 pending, 0/175 pending"
+            assertEquals(paid, scalarString(db, figures))
+            val refused = assertFailsWith<SQLException> { apply(db, "0011_hire_purchase_rules.rollback.sql") }
+            assertTrue("nothing was undone" in refused.message.orEmpty(), refused.message)
+            assertEquals(paid, scalarString(db, figures))
+        }
+
+    @Test
+    fun `the 0011 rollback waits for a payment that is being recorded, and then refuses`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            val contract = contractFromThePhoneApp(db, admin)
+            apply(db, "0011_hire_purchase_rules.sql")
+            assertRollbackWaitsFor(
+                db, "0011_hire_purchase_rules.rollback.sql", admin,
+                "SELECT admin_record_hp_payment(gen_random_uuid(), '$contract', 200, 'cash', NULL, shop_today())",
+            )
+            assertEquals("470", scalarString(db, "SELECT sum(amount)::text FROM hire_purchase_receipts JOIN payments USING (payment_id)"))
+        }
+
+    @Test
+    fun `an older deposit can be reversed, but not what came off the salary, and the rollback never loses a reversal`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            contractFromThePhoneApp(db, admin)
+            apply(db, "0011_hire_purchase_rules.sql")
+            fun reverse(kind: String): String? {
+                val payment = scalarString(db, "SELECT payment_id FROM payments WHERE idempotency_key LIKE '$kind:%'")
+                return callAs(db, admin, "SELECT admin_reverse_hp_payment(gen_random_uuid(), '$payment', 'Typed wrong')")
+            }
+            // The old app recorded an instalment when the employer had taken it off the salary.
+            val refused = assertFailsWith<SQLException> { reverse("hp-installment") }
+            assertTrue("came off the salary" in refused.message.orEmpty(), refused.message)
+            reverse("hp-deposit")
+            val figures = """
+                SELECT concat_ws(' ', c.remaining_balance, c.status, (
+                         SELECT string_agg(installment_no || ': ' || paid_amount || '/' || amount || ' ' || i.status, ', ' ORDER BY installment_no)
+                           FROM hire_purchase_payments i WHERE i.contract_id = c.contract_id AND i.installment_no < 3))
+                  FROM hire_purchase_contracts c
+            """.trimIndent()
+            // What came off the salary before stays on its month.
+            assertEquals("955 active 0: 0/100 pending, 1: 170/170 paid, 2: 0/170 pending", scalarString(db, figures))
+
+            val stopped = assertFailsWith<SQLException> { apply(db, "0011_hire_purchase_rules.rollback.sql") }
+            assertTrue("nothing was undone" in stopped.message.orEmpty(), stopped.message)
+            assertEquals("955 active 0: 0/100 pending, 1: 170/170 paid, 2: 0/170 pending", scalarString(db, figures))
+        }
+
+    @Test
+    fun `a rollback from 0011 on is one statement, so nothing that runs it can stop half-way`() {
+        val rollbacks = Files.list(SupabaseMigrations.migrationsDir()).use { files ->
+            files.toList().filter { it.fileName.toString().endsWith(".rollback.sql") && it.fileName.toString() >= "0011" }
+        }
+        assertNotEquals(emptyList(), rollbacks)
+        for (file in rollbacks) {
+            val sql = Files.readString(file).lines().filterNot { it.startsWith("--") || it.isBlank() }.joinToString("\n")
+            assertTrue(sql.startsWith("do \$rollback\$") && sql.endsWith("\$rollback\$;"), "${file.fileName} is more than one block")
+            assertEquals(3, sql.split("\$rollback\$").size, "${file.fileName} is more than one block")
+        }
+    }
+
+    /** Starts a rollback while somebody's change isn't saved yet. It has to wait for the change, see it and refuse. */
+    private fun assertRollbackWaitsFor(db: Database, file: String, who: UUID, change: String) {
+        val thread = Executors.newSingleThreadExecutor()
+        try {
+            val rollback = asRole(db, "authenticated", who) { conn ->
+                conn.autoCommit = false
+                conn.createStatement().use { it.execute(change) }
+                val running = thread.submit<String> { runCatching { apply(db, file) }.exceptionOrNull()?.message.orEmpty() }
+                waitUntilSomeoneWaits(conn)
+                conn.commit()
+                conn.autoCommit = true
+                running
+            }
+            val refused = rollback.get(30, TimeUnit.SECONDS)
+            assertTrue("nothing was undone" in refused, "the rollback went on, and answered '$refused'")
+        } finally {
+            thread.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `the 0011 rollback gives an older contract back as it was, even after it went late`() =
+        onCleanDatabase(upTo = "0010") { db ->
+            val admin = seedIdentity(db, "admin", supervisor = false)
+            val contract = contractFromThePhoneApp(db, admin)
+            // Four months later: the second instalment has been due for two months.
+            db.read { conn ->
+                conn.createStatement().use { it.execute("UPDATE hire_purchase_payments SET due_date = due_date - interval '4 months'") }
+            }
+            val state = """
+                SELECT concat_ws(' ', c.status, c.remaining_balance, d.status, d.amount)
+                  FROM hire_purchase_contracts c JOIN payroll_deductions d USING (sale_id)
+                 WHERE d.notes = 'Hire-purchase financed balance'
+            """.trimIndent()
+            assertEquals("active 855 pending 855", scalarString(db, state))
+            // Others someone added by hand: three on the contract's sale, one on no sale.
+            fun change(sql: String) = db.read { conn -> conn.createStatement().use { it.execute(sql) } }
+            change(
+                """
+                INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status)
+                SELECT customer_id, sale_id, x.amount, '2026-12', x.status
+                  FROM hire_purchase_contracts, (VALUES (50, 'processed'), (60, 'paid'), (70, 'cancelled')) x (amount, status)
+                UNION ALL SELECT '$OLD_CUSTOMER', NULL, 80, '2026-12', 'pending'
+                """.trimIndent(),
+            )
+            val byHand = "SELECT string_agg(concat_ws(' ', amount, status), ', ' ORDER BY amount) FROM payroll_deductions WHERE notes IS NULL"
+            val log = """
+                SELECT string_agg(line, ', ' ORDER BY line COLLATE "C") FROM (
+                  SELECT concat_ws(' ', action, details ->> 'from', details ->> 'to') AS line
+                    FROM audit_log WHERE device_id = 'office') lines
+            """.trimIndent()
+
+            apply(db, "0011_hire_purchase_rules.sql")
+            callAs(db, admin, "SELECT hp_refresh_status()")
+            assertEquals("defaulted 855 cancelled 855", scalarString(db, state))
+            // Only open ones on the contract's sale are closed, and each has its line in the log.
+            assertEquals("50 cancelled, 60 paid, 70 cancelled, 80 pending", scalarString(db, byHand))
+            assertEquals(
+                "hp.status_changed active defaulted, payroll.status_changed pending cancelled, payroll.status_changed processed cancelled",
+                scalarString(db, log),
+            )
+            apply(db, "0011_hire_purchase_rules.rollback.sql")
+            assertEquals("active 855 pending 855", scalarString(db, state))
+            assertEquals("50 processed, 60 paid, 70 cancelled, 80 pending", scalarString(db, byHand))
+            assertEquals(
+                "hp.status_changed active defaulted, hp.status_changed defaulted active, " +
+                    "payroll.status_changed cancelled pending, payroll.status_changed cancelled processed, " +
+                    "payroll.status_changed pending cancelled, payroll.status_changed processed cancelled",
+                scalarString(db, log),
+            )
+
+            // One that somebody closes in between stays closed through the next round.
+            change("UPDATE payroll_deductions SET status = 'cancelled' WHERE amount = 50")
+            apply(db, "0011_hire_purchase_rules.sql")
+            apply(db, "0011_hire_purchase_rules.rollback.sql")
+            assertEquals("50 cancelled, 60 paid, 70 cancelled, 80 pending", scalarString(db, byHand))
+            assertEquals("active 855 pending 855", scalarString(db, state))
+
+            // The phone app's function takes a payment again, and lowers both.
+            callAs(db, admin, "SELECT admin_pay_hire_purchase_installment((${instalmentsOf(contract)} LIMIT 1 OFFSET 1))")
+            assertEquals("active 685 pending 685", scalarString(db, state))
+        }
+
+    /** Made and part-paid as the phone app did it: 2 x GHS 5.00 + 12.5%, GHS 1.00 down, 6 months, the second instalment overdue. */
+    private fun contractFromThePhoneApp(db: Database, admin: UUID): String {
+        seedSaleAndPayment(db) // brings the cashier the old function looks for
+        seedStockMovement(db) // brings the product
+        db.read { conn ->
+            conn.createStatement().use {
+                it.execute("UPDATE products SET tax_rate_bp = 1250")
+                it.execute("INSERT INTO customers (customer_id, full_name) VALUES ('$OLD_CUSTOMER', 'Esi')")
+            }
+        }
+        val contract = callAs(
+            db, admin, "SELECT admin_create_hire_purchase_contract('$OLD_CUSTOMER', 'replay-product', 2, 500, 100, 6, current_date)",
+        )!!
+        callAs(db, admin, "SELECT admin_pay_hire_purchase_installment((${instalmentsOf(contract)} LIMIT 1))")
+        db.read { conn ->
+            conn.createStatement().use {
+                it.execute("UPDATE hire_purchase_payments SET status = 'overdue' WHERE hp_payment_id = (${instalmentsOf(contract)} LIMIT 1 OFFSET 1)")
+            }
+        }
+        return contract
+    }
+
+    private fun instalmentsOf(contract: String) =
+        "SELECT hp_payment_id FROM hire_purchase_payments WHERE contract_id = '$contract' ORDER BY due_date"
+
+    private fun callAs(db: Database, admin: UUID, sql: String): String? = asRole(db, "authenticated", admin) { conn ->
+        conn.createStatement().use { st -> st.executeQuery(sql).use { rs -> if (rs.next()) rs.getString(1) else null } }
+    }
+
+    @Test
+    fun `0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0011_hire_purchase_rules.rollback.sql")
             apply(db, "0010_lock_open_tables.rollback.sql")
 
             // ---- 0009 rollback: fault infrastructure is gone ----
@@ -977,10 +1200,11 @@ class CleanReplayMigrationTest {
             val notPublic = ADMIN_POLICIES.filter { policyRoles(db, it) != "{public}" }
             assertTrue(notPublic.isEmpty(), "policies not restored to public: $notPublic")
 
-            // ---- reapply all three, in order, and prove the lifecycle again ----
+            // ---- reapply them all, in order, and prove the lifecycle again ----
             apply(db, "0008_authorize_admin_policies.sql")
             apply(db, "0009_phase47_faults.sql")
             apply(db, "0010_lock_open_tables.sql")
+            apply(db, "0011_hire_purchase_rules.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 
@@ -1000,6 +1224,7 @@ class CleanReplayMigrationTest {
             "profiles", "sales", "sale_items", "payments", "products", "stock_on_hand", "approvals", "audit_log",
             "product_categories", "product_price_audit", "customers", "payroll_deductions",
             "hire_purchase_contracts", "hire_purchase_payments", "approval_queues", "faults",
+            "hp_settings", "hire_purchase_receipts", "hire_purchase_allocations", "hire_purchase_reversals",
         )
 
         val APP_VIEWS = listOf(
@@ -1015,6 +1240,26 @@ class CleanReplayMigrationTest {
             "customers INSERT", "customers UPDATE", "payroll_deductions INSERT", "payroll_deductions UPDATE",
             "faults INSERT", "faults UPDATE", "approval_queues INSERT",
         )
+
+        /**
+         * Everything a signed-in user may run. The `admin_` ones check that it is an admin;
+         * the last line says only what the calendar says, or who is asking.
+         */
+        val APP_FUNCTIONS = listOf(
+            "admin_update_product_price(text,bigint,text)", "admin_set_product_category(text,text)",
+            "admin_update_product_media(text,text,text,text)",
+            "admin_reconcile_mobile_money_payment(text,text,bigint)", "process_approval_queues(uuid)",
+            "admin_set_hp_rate(integer)", "admin_quote_hire_purchase(text,bigint,bigint,integer,date)",
+            "admin_create_hire_purchase_contract(uuid,uuid,text,bigint,text,bigint,text,text,integer,date,bigint)",
+            "admin_record_hp_payment(uuid,uuid,bigint,text,text,date)", "admin_waive_hp_installment(uuid,uuid,text)",
+            "admin_reverse_hp_payment(uuid,text,text)",
+            // The phone app's old two. They only say to use the office pages.
+            "admin_create_hire_purchase_contract(uuid,text,bigint,bigint,bigint,integer,date)",
+            "admin_pay_hire_purchase_installment(uuid)",
+            "hp_refresh_status(uuid)", "hp_late_state(date,date)", "shop_today()", "is_admin()", "is_supervisor()",
+        )
+
+        const val OLD_CUSTOMER = "7b1f0e52-6f6c-4b7e-9d53-0c1c5a0a0010"
 
         /** The tables that had no access rules before 0010. */
         val LOCKED_BY_0010 = listOf(
