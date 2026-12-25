@@ -150,8 +150,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # On purpose the old look, which ?ui=old still brings back.
           - check: browser
-            ui: ''
+            ui: old
           - check: browser-new-look
             ui: new
           - check: browser-sample-co
