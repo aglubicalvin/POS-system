@@ -449,6 +449,27 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a waiting line with no monthly row yet still shows as review once the month is matched or paid`() {
+        office.value(
+            admin,
+            "SELECT public.admin_create_hire_purchase_contract(?, ?, ?, 1, NULL, ?, 'cash', NULL, ?, public.shop_today(), ?)",
+            UUID.randomUUID(), esi, office.product(6_000), 0, 2, 6_000,
+        )
+        report("S-1" to 1_000L, "S-1" to 2_000L)
+        val waiting = line("S-1", 2_000)
+        assertEquals("review", state(waiting))
+        assertEquals(
+            "", office.value("SELECT coalesce(deduction_id::text, '') FROM payroll_report_lines WHERE line_id = ?", waiting),
+            "no monthly row existed when it was imported",
+        )
+        decide(line("S-1", 1_000), count = true, note = "GHS 10 was the deduction")
+        assertEquals("processed, review", standing(esi), "the waiting line still shows while the month is matched")
+        markPaid(line("S-1", 1_000), total = 1_000)
+        assertEquals("paid, review", standing(esi), "and when the month is paid")
+        assertBooksAgree()
+    }
+
+    @Test
     fun `money paid by hand lowers what is due, and the month still waits for the report`() {
         val contract = contract(esi, 390_000, months = 12)
         byHand(contract, 10_000)
@@ -605,6 +626,38 @@ class PayrollRulesTest {
         assertEquals(before, everything(), "no receipt, no paid line, no received amount, no share")
         assertEquals("0", office.value("SELECT count(*) FROM payroll_receipts"))
         assertEquals("matched", state(line))
+        assertEquals("0", received(esi))
+    }
+
+    @Test
+    fun `money is refused as a mismatch when the balance is smaller than the instalments`() {
+        val stale = contract(esi, 6_000, months = 1)
+        mismatched(stale, 4_000) // the balance says GHS 40; its instalment still owes GHS 60
+        report("S-1" to 6_000L)
+        val line = line("S-1", 6_000)
+        val before = everything()
+        val refused = office.refused(
+            admin, "Esi Customer: GHS 60.00 came in, but a contract's balance does not match what its instalments still owe",
+            paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 6_000L,
+        )
+        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertEquals(before, everything(), "no receipt, no paid line, no received amount")
+        assertEquals("0", received(esi))
+    }
+
+    @Test
+    fun `money is refused with the customer's name when a contract has lost its sale`() {
+        val stale = contract(esi, 6_000, months = 1)
+        office.run("UPDATE hire_purchase_contracts SET sale_id = NULL WHERE contract_id = ?", stale)
+        report("S-1" to 6_000L)
+        val line = line("S-1", 6_000)
+        val before = everything()
+        val refused = office.refused(
+            admin, "Esi Customer: GHS 60.00 came in, but a contract has lost its sale",
+            paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 6_000L,
+        )
+        assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertEquals(before, everything(), "no receipt, no paid line, no received amount")
         assertEquals("0", received(esi))
     }
 
