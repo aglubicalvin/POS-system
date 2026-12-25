@@ -470,6 +470,21 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a waiting line under a staff number that is known later shows as review on that customer's month`() {
+        report("S-9" to 3_000L)
+        val waiting = line("S-9", 3_000)
+        assertEquals("review", state(waiting))
+        assertEquals(
+            "", office.value("SELECT coalesce(customer_id::text, '') FROM payroll_report_lines WHERE line_id = ?", waiting),
+            "no customer had that staff number when it was imported",
+        )
+        val late = office.customer("S-9", "Late Customer")
+        contract(late, 6_000, months = 1)
+        assertEquals("pending, review", standing(late), "the line still waits and may be this customer's")
+        assertBooksAgree()
+    }
+
+    @Test
     fun `money paid by hand lowers what is due, and the month still waits for the report`() {
         val contract = contract(esi, 390_000, months = 12)
         byHand(contract, 10_000)
@@ -571,6 +586,34 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `counting a line is refused with the customer's name when a contract does not add up`() {
+        val stale = contract(esi, 6_000, months = 1)
+        mismatched(stale, 4_000) // the balance says GHS 40; its instalment still owes GHS 60
+        report("S-1" to 5_000L)
+        val line = line("S-1", 5_000)
+        assertEquals("review", state(line))
+        val before = everything()
+        val refused = office.refused(
+            admin, "Esi Customer: a contract's balance does not match what its instalments still owe",
+            DECIDE, line, true, "The employer deducted GHS 50", null,
+        )
+        assertTrue("Set it aside until the contract is corrected." in refused.message.orEmpty())
+        assertEquals(before, everything())
+
+        val noSale = contract(kojo, 6_000, months = 1)
+        office.run("UPDATE hire_purchase_contracts SET sale_id = NULL WHERE contract_id = ?", noSale)
+        report("00123" to 7_000L)
+        val other = line("00123", 7_000)
+        val beforeSale = everything()
+        val refusedSale = office.refused(
+            admin, "Kojo Customer: a contract has lost its sale",
+            DECIDE, other, true, "The employer deducted GHS 70", null,
+        )
+        assertTrue("Set it aside until the contract is corrected." in refusedSale.message.orEmpty())
+        assertEquals(beforeSale, everything())
+    }
+
+    @Test
     fun `money is refused when the balance is larger than the instalments and nothing is still owed`() {
         val stale = contract(esi, 6_000, months = 1)
         byHand(stale, 6_000)
@@ -657,6 +700,24 @@ class PayrollRulesTest {
             paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 6_000L,
         )
         assertTrue("Nothing was saved. Check the customer's contracts first, then record this line again." in refused.message.orEmpty())
+        assertEquals(before, everything(), "no receipt, no paid line, no received amount")
+        assertEquals("0", received(esi))
+    }
+
+    @Test
+    fun `money is refused with the customer's name when a contract has lost its sale and the line is more than is owed`() {
+        val stale = contract(esi, 6_000, months = 1)
+        office.run("UPDATE hire_purchase_contracts SET sale_id = NULL WHERE contract_id = ?", stale)
+        report("S-1" to 6_000L)
+        val line = line("S-1", 6_000)
+        office.rows(admin, WAIVE, UUID.randomUUID(), stale, "Not worth a letter")
+        assertEquals("0", office.value("SELECT remaining_balance FROM hire_purchase_contracts WHERE contract_id = ?", stale))
+        val before = everything()
+        val refused = office.refused(
+            admin, "Esi Customer: GHS 60.00 came in, but a contract has lost its sale",
+            paidSql("public.shop_today()"), UUID.randomUUID(), "{$line}", "BNK-1", 6_000L,
+        )
+        assertTrue("Nothing was saved." in refused.message.orEmpty())
         assertEquals(before, everything(), "no receipt, no paid line, no received amount")
         assertEquals("0", received(esi))
     }
