@@ -24,6 +24,24 @@ const STAGING_WORKFLOW = 'probe-staging.yml';
 const IDENTITY_WORKFLOW = 'probe-staging-identity.yml';
 const STAGING_TARGET_VALIDATOR = 'node scripts/check-staging-target.ts';
 
+describe('the till browser checks', () => {
+  const job = /\n  browser:\n(?:(?: {4}.*)?\n)+/.exec(read('ci.yml').replace(/\r\n/g, '\n'))?.[0] ?? '';
+
+  it('keep the names the branch rules require, and "browser" tests the old look on purpose', () => {
+    const entries = [...job.matchAll(/^ {10}- check: (.+)\n((?: {12}.+\n)*)/gm)].map(([, check, rest]) => ({
+      check,
+      ...Object.fromEntries([...rest!.matchAll(/^ {12}(\w+): (.+)$/gm)].map(([, key, value]) => [key, value])),
+    }));
+    expect(entries).toEqual([
+      { check: 'browser', ui: 'old' },
+      { check: 'browser-new-look', ui: 'new' },
+      { check: 'browser-sample-co', ui: 'new', brand: 'sample-co' },
+    ]);
+    expect(job).toContain('name: ${{ matrix.check }}');
+    expect(job).toContain('TILL_UI: ${{ matrix.ui }}');
+  });
+});
+
 describe('deployment workflow separation', () => {
   it('keeps the development workflow on the development environment', () => {
     const yml = read(DEV_WORKFLOW);
