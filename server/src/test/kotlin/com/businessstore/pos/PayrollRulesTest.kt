@@ -598,6 +598,19 @@ class PayrollRulesTest {
     }
 
     @Test
+    fun `a contract's old row is still counted when its start month has a monthly row with money`() {
+        val contract = contract(esi, 6_000, months = 2)
+        office.run(
+            "INSERT INTO payroll_deductions (customer_id, sale_id, amount, deduction_month, status, received_amount) " +
+                "SELECT customer_id, sale_id, 6000, ?, 'paid', 6000 FROM hire_purchase_contracts WHERE contract_id = ?",
+            month, contract,
+        )
+        report("S-1" to 3_000L)
+        markPaid(line("S-1", 3_000), total = 3_000)
+        assertEquals("9000", received(esi), "a contract's old row is money for all its earlier months, not this month's")
+    }
+
+    @Test
     fun `marking as paid needs the right sum, a number and a day that can be true`() {
         contract(esi, 390_000, months = 12)
         report("S-1" to 32_500L)
