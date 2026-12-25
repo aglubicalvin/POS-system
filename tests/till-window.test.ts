@@ -66,6 +66,8 @@ describe('scripts/windows/till-window.ps1', () => {
 
   it.skipIf(!shell)('-Look puts the old or the new look in the address, and takes nothing else', () => {
     expect(callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' 'C:\\till' 'old'`)).toContain(`--app="${SERVER}/?ui=old" --start-fullscreen`);
+    // PowerShell takes OLD for old, the till's page does not.
+    expect(callFunction('Get-EdgeArguments', `Get-EdgeArguments '${SERVER}/' 'C:\\till' 'OLD'`)).toContain(`--app="${SERVER}/?ui=old" --start-fullscreen`);
     const planned = run(['-Server', SERVER, '-Look', 'new', '-WhatIf']);
     expect(planned.status).toBe(0);
     expect(planned.output).toContain(`--app="${SERVER}/?ui=new" --start-fullscreen`);

@@ -63,6 +63,13 @@ for (const [screen, viewport] of [
     const [reason, sell] = [(await why.boundingBox())!, (await page.locator('#checkout').boundingBox())!];
     expect(reason.y + reason.height, 'the reason ends above Sell').toBeLessThanOrEqual(sell.y);
     await tabThrough(page, page.locator('#cart-lines button').first(), 'checkout');
+
+    // The longest reason the till gives itself: the server was busy three times.
+    await page.route('**/api/checkout', (route) => route.fulfill({ status: 503, json: { error: 'busy', retryable: true } }));
+    await page.locator('#checkout').click();
+    await expect(why).toContainText('it will not be sold twice');
+    await expectReadable(why);
+    await tabThrough(page, page.locator('#cart-lines button').first(), 'checkout');
     expect(count(till.db, 'SELECT COUNT(*) AS n FROM sales')).toBe(0);
   });
 }
@@ -106,6 +113,11 @@ for (const [screen, viewport] of [
     await page.locator('#cash-limit-form button[type=submit]').click();
     await expect(done).toHaveText('Cash-up limit is now GHS 5.00.');
     await expectReadable(done);
+
+    await page.click('#import-preview');
+    await expect(wrong).toHaveText('Choose a CSV file first.');
+    await expectReadable(wrong);
+    await expect(done, 'the answer to the form before').toBeEmpty();
   });
 
   test(`on ${screen}, a refund says in view why it is refused, and then how much to give back`, async ({ page, till }) => {
@@ -174,6 +186,42 @@ for (const [screen, viewport] of [
     await expectReadable(page.locator('#scan-message'));
   });
 }
+
+test('the amount to give back goes when another sale is opened or searched for', async ({ page, till }) => {
+  await newLook(page);
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  page.once('dialog', (dialog) => void dialog.accept('100.00'));
+  await page.click('#open-shift');
+  await expect(page.locator('#close-shift')).toBeVisible();
+  const receipts: string[] = [];
+  for (const product of ['Sachet Water 500ml', 'Key Soap Bar']) {
+    await addToCart(page, product, 2);
+    await page.click('#checkout');
+    await expect(page.locator('#receipt-number')).toHaveText(/^Receipt \S+$/);
+    receipts.push((await page.locator('#receipt-number').textContent())!.replace('Receipt ', ''));
+    await page.click('#receipt-close');
+  }
+
+  await page.click('#find-sale');
+  const open = async (receipt: string) => {
+    await page.locator('#sale-results .sale-pick', { hasText: receipt }).click();
+    await expect(page.locator('#sale-detail-title')).toHaveText(`Receipt ${receipt}`);
+  };
+  for (const leave of ['opening another sale', 'searching']) {
+    await open(receipts[0]!);
+    await page.locator('#sale-items .refund-qty').first().fill('1');
+    await page.click('#sale-refund');
+    await expect(page.locator('#refund-payouts .refund-payout')).toHaveCount(1);
+    await selectByText(page, '#refund-manager', 'Kofi Manager');
+    await page.fill('#refund-pin', PIN.manager);
+    await page.fill('#refund-reason', 'leaking sachet');
+    await page.click('#refund-submit');
+    await expect(page.locator('#sale-message')).toContainText('give back GHS');
+    if (leave === 'searching') await page.click('#sale-search-form button[type=submit]');
+    else await open(receipts[1]!);
+    await expect(page.locator('#sale-message'), `after ${leave}`).toBeEmpty();
+  }
+});
 
 test('on a phone-sized screen, "Pick it from the list" does not cover the list', async ({ page, till }) => {
   await newLook(page);
