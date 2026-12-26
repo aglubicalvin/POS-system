@@ -37,7 +37,7 @@ function supplierForm(app, supplier) {
       fields: el('div', { class: 'office-fields' }, field('Name', name), field('Telephone', phone), field('E-mail', email)),
       read: () => ({ name: name.value, phone: phone.value, email: email.value }),
       // A new supplier takes the id of the request: sent again, it is the same one.
-      save: (requestId, details) => ask('/api/suppliers', { supplierId: supplier?.supplierId ?? requestId, ...details }),
+      save: (requestId, details) => ask('/api/suppliers', { supplierId: supplier?.supplierId ?? requestId, ...details, updatedAt: supplier?.updatedAt }),
       saved: (saved) => app.reload(`${saved.name} is saved.`),
     }),
   ];

@@ -25,8 +25,8 @@ import {
 } from '../domain/momo.ts';
 import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
 import { isUuid } from '../domain/ids.ts';
-import { createSupplier, receiveGoods } from '../domain/inventory.ts';
-import { listSuppliers, saveSupplier } from '../domain/suppliers.ts';
+import { receiveGoods } from '../domain/inventory.ts';
+import { listSuppliers, saveSupplier, supplierOfDelivery } from '../domain/suppliers.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
@@ -619,9 +619,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (!supplierName || supplierName.length > 80) return respondJson(res, 400, { error: 'supplierName is required (at most 80 characters)' });
     if (reference.length > 64) return respondJson(res, 400, { error: 'reference is at most 64 characters' });
     const received = transaction(db, () => {
-      const supplier =
-        get<{ supplier_id: string }>(db, 'SELECT supplier_id FROM suppliers WHERE lower(name) = lower(?) AND is_active = 1', supplierName) ??
-        createSupplier(db, { deviceId: session.deviceId, name: supplierName });
+      const supplier = supplierOfDelivery(db, session, supplierName);
       return receiveGoods(db, {
         grnId: deliveryId,
         deviceId: session.deviceId,
@@ -648,6 +646,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       name: optionalString(body, 'name') ?? '',
       phone: optionalString(body, 'phone'),
       email: optionalString(body, 'email'),
+      updatedAt: optionalString(body, 'updatedAt'),
     }));
   }
 

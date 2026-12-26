@@ -210,8 +210,10 @@ npm run till:restore
   expected cash, counted cash and the variance. **Last Z-report** reprints it.
 - **Suppliers:** managers and admins look up, add and change suppliers (name,
   telephone, e-mail) under **Suppliers** in the menu; each change is in the
-  activity log. Cashiers can't open it, and the till server refuses them too. The
-  list stays on the till server: it isn't sent to Supabase.
+  activity log. Cashiers can't open it, and the till server refuses them too. A
+  delivery from a name that isn't in the list adds it, so after a change of name
+  type the new one under **Goods received**. The list stays on the till server: it
+  isn't sent to Supabase.
 - **Importing the shop's data:** admins import products and opening stock
   from CSV under **Manage**, with a preview first. Templates, examples and
   steps: [docs/import/README.md](docs/import/README.md).
