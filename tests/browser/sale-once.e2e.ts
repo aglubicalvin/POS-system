@@ -197,7 +197,7 @@ test('while a sale is on its way its cart cannot be changed, and a refused one c
     await held;
     await route.fulfill({ status: 409, json: { error: 'not enough stock' } });
   }, { times: 1 });
-  const locked = () => page.evaluate(() => [...(globalThis as any).document.querySelectorAll('#till-view [inert]')].map((element: any) => element.id));
+  const locked = () => page.evaluate(() => [...(globalThis as any).document.querySelectorAll('[inert]')].map((element: any) => element.id));
   await page.click('#checkout');
   await expect.poll(locked).toEqual(expect.arrayContaining(['product-search-form', 'catalog', 'cart-lines', 'payment-lines', 'add-payment', 'void-cart', 'logout']));
   go();
@@ -251,6 +251,8 @@ for (const next of ['a new login', 'emptying the cart'] as const) test(`counted:
     await page.click('#login-form button[type=submit]');
     await expect(page.locator('#till-view')).toBeVisible();
   }
+  // The till may ask already after the login: this cart is for the next customer.
+  if (next === 'a new login') await page.addLocatorHandler(page.locator('#open-sale[open]'), () => page.click('#open-sale-keep'), { times: 1 });
   await page.unroute('**/api/checkout/settle');
   await addToCart(page, SOAP);
   await page.click('#checkout');
