@@ -738,8 +738,8 @@ async function settleOpenSales(button = 'Sell') {
           : `The till server does not answer, so it isn't known whether the last sale was saved. When it answers, press ${button} again: the till looks first, so nothing is sold twice.`,
       );
     }
-    // Dealt with while this answer was on its way.
-    if (!openSales().some((open) => open.key === sale.key)) continue;
+    // Dealt with while this answer was on its way. The cashier may still have to change the cart: Sell waits for them.
+    if (!openSales().some((open) => open.key === sale.key)) return false;
     if (sale.key !== state.openSaleOnScreen || answer.givenBack > 0) {
       askAboutOpenSale(sale, answer);
       return false;
@@ -775,7 +775,11 @@ function askAboutOpenSale(sale, answer) {
             'Same customer, with the same goods, prices and payment: show its receipt. That empties the cart.',
             'Next customer: keep the cart, and press Sell.',
             'Same customer, with more goods: keep the cart, and take out what is on this receipt.',
-            'Same customer, with fewer goods, another price or another payment: show its receipt, have it voided under Find sale, and sell it again.',
+            `Same customer, with fewer goods, another price or another payment: ${
+              (answer.receipt.payments ?? []).some((p) => p.status === 'pending')
+                ? "call a manager before you sell. A sale with unconfirmed MoMo can't be voided."
+                : 'show its receipt, have it voided under Find sale, and sell it again.'
+            }`,
           ];
   $('open-sale-next').innerHTML = next.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
   $('open-sale-same').hidden = !answer.saved || undone;
