@@ -1,0 +1,35 @@
+/*
+ * The office pages (index.html): signing in, the menu and the page around them. What stands
+ * on a page is styled in shared/parts.css; no brand is named here.
+ */
+
+body:has(#office-view[hidden]) > .brand-bar {
+  display: none;
+}
+
+#office-view {
+  padding: calc(var(--brand-bar-height) + var(--brand-line)) 0 0 var(--menu-now);
+}
+
+/* ---------------------------------------------------------------- signing in */
+
+[data-ui='new'] #login-view #login-form.office-login::before {
+  content: 'Office: sign in';
+}
+
+/* ------------------------------------------------------------------ the menu */
+
+.till-menu a.till-tab {
+  text-decoration: none;
+}
+
+/* On a phone the menu lies over the page, and is gone when it is closed. */
+@media (max-width: 640px) {
+  #office-view {
+    padding-left: 0;
+  }
+
+  .till-menu-folded .till-menu {
+    display: none;
+  }
+}

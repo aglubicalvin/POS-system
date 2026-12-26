@@ -92,17 +92,18 @@ terminal state.
 ## 2. Admin API (PostgREST)
 
 Every read is RLS-gated. The public key alone reaches no table or view: requests
-without a sign-in are **refused** (`0010`).
+without a sign-in are **refused** (`0010`). It can run two functions, `till_push` and
+`till_pull`, and both ask for the shop's secret first (`0014`).
 
 | Table/view | Method | Who |
 | --- | --- | --- |
 | `profiles` | SELECT | own row (any authenticated); all rows (admin) |
 | `sales`, `sale_items`, `payments`, `products`, `stock_on_hand`, `stock_movements` (read-only), `approvals`, `audit_log`, `faults`, `approval_queues` | SELECT | admin (`is_admin()`); faults writes supervisor-only |
-| `customers`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections` | SELECT | manager or admin (`is_manager()`) |
+| `customers`, `hire_purchase_contracts`, `hire_purchase_payments`, `hire_purchase_receipts`, `hire_purchase_allocations`, `hire_purchase_reversals`, `hp_settings`, `payroll_deductions`, `payroll_reports`, `payroll_report_lines`, `payroll_receipts`, `payroll_transfer_corrections`, `payroll_take_backs` | SELECT | manager or admin (`is_manager()`) |
 | `hire_purchase_overview`, `payroll_month_overview` | SELECT | manager or admin; `security_invoker` |
 | the other five views | SELECT | made for admins; `security_invoker`, so anyone else gets only what the tables show them |
 | `product_categories`, `product_price_audit` | SELECT | admin |
-| `customers` | POST, PATCH | admin (the phone app's form); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
+| `customers` | POST, PATCH | admin (the office page, which saves by `customer_id` with `Prefer: resolution=merge-duplicates`, and the phone app's form); a changed `staff_number` goes in `audit_log`, a changed `customer_id` is refused |
 | `faults` | POST, PATCH | supervisor; refused if `payment_id` isn't a payment of `sale_id`; a fault sent for approval adds its `approval_queues` row |
 
 `customer_private_details` and `hire_purchase_witnesses` can't be read or written directly
@@ -150,7 +151,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_quote_hire_purchase` | `(text, bigint, bigint, integer, date) → jsonb` | Price, tax, interest, total, financed and the schedule; saves nothing |
 | `admin_create_hire_purchase_contract` | `(uuid, uuid, text, bigint, text, bigint, text, text, integer, date, bigint) → uuid` | Contract, schedule, sale, deposit and stock together; refused if the total isn't the one the admin saw |
 | `admin_record_hp_payment` | `(uuid, uuid, bigint, text, text, date) → jsonb` | Money that came in; pays the oldest installment first, in part if need be. Anything but cash needs its transaction number |
-| `admin_reverse_hp_payment` | `(uuid, text, text) → jsonb` | Take back a payment or deposit that never came or was typed in wrongly; needs a reason. The payment stays as it was, and what it had paid is owed again. Refuses money that came off a salary |
+| `admin_reverse_hp_payment` | `(uuid, text, text) → jsonb` | Take back a payment or deposit that never came or was typed in wrongly; needs a reason. The payment stays as it was, and what it had paid is owed again. Refuses money that came off a salary: take back its payroll line |
 | `admin_waive_hp_installment` | `(uuid, uuid, text)` | Let the customer off what is still unpaid of one installment; needs a reason |
 | `hp_refresh_status` | `(uuid = null)` | Bring one contract's status, or everyone's, in line with the calendar |
 | `admin_create_hire_purchase_contract` (7 arguments), `admin_pay_hire_purchase_installment` | the phone app's old two | Refuse since `0011`: they know no interest |
@@ -158,6 +159,7 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `admin_import_payroll_report` | `(uuid, text, text, jsonb) → jsonb` | Save a month's report: exact lines match, the rest go to the review list. Moves no money |
 | `admin_resolve_payroll_line` | `(uuid, boolean, text, uuid = null)` | Count a line for a customer, or set it aside; each decision needs its own reason. What it replaces comes back to the review list once it no longer counts. When a contract cannot take the money, a refusal names the customer and says what to do next |
 | `admin_mark_payroll_paid` | `(uuid, uuid[], date, text, bigint) → jsonb` | Matched lines as money received, out of one bank transfer; refused if they are more than it has left, if its whole amount is not the one from before, or if the instalments cannot take the whole line (a contract whose balance and instalments disagree, or that has lost its sale). A refusal saves nothing. When the instalments cannot take the whole line, the message names the customer, says to check their contracts first, and to set the line aside until the contract is corrected |
+| `admin_take_back_payroll_line` | `(uuid, uuid, uuid, text)` | A line was recorded as received by mistake: reverse every payment it made, with a reason. It names the receipt that the admin saw, and is refused if the money was recorded anew since. The payments stay as they were, what they had paid is owed again, that part of the bank transfer is free, and the line waits for a decision |
 | `admin_correct_payroll_transfer` | `(uuid, text, bigint, bigint, text)` | The whole amount of a bank transfer was typed wrong: correct it from that amount to the right one, with a reason. Never below what is recorded, and refused if somebody corrected it meanwhile |
 | `admin_discard_payroll_report` | `(uuid, text)` | Take back a wrong file, while none of its money is recorded |
 | `office_note_payroll_line` | `(uuid, text)` | A note on a line that waits for a decision; manager or admin |
@@ -167,6 +169,9 @@ Unfiltered `PATCH`/`DELETE` are refused by PostgREST (`21000`).
 | `office_remove_witness` | `(uuid)` | Remove a witness saved on the wrong contract or by mistake, for good; manager or admin |
 | `office_private_details_masked` | `(uuid = null) → jsonb` | The same details masked, for lists; manager or admin |
 | `office_hp_list` | `() → jsonb` | Every contract with the paper form's columns, district or station in full; manager or admin; each call goes in the activity log |
+| `admin_create_shop_key` | `(uuid, text) → text` | Connect a shop's till server. The answer is its secret, shown this once: the database keeps only a hash. The same request again gives the same key a new secret, until a till has used it |
+| `admin_cancel_shop_key` | `(uuid)` | Disconnect it, from the next call on |
+| `admin_shop_keys` | `() → jsonb` | The shops that are or were connected and when they last called, without the secrets |
 | `process_approval_queues` | `(uuid)` | Process the caller's queue only |
 
 ```json
@@ -197,6 +202,40 @@ as changes. No money moves.
 // the same request again → the same answer
 // the same report in a new request → { "already": 1, "matched": 0, "matched_amount": 0, "review": 0, "report_id": null }
 ```
+
+### What a till server calls (`0014`)
+
+With the public key and the shop's secret, and no sign-in. A wrong or cancelled secret is a `401`.
+
+| Function | Signature | Effect |
+| --- | --- | --- |
+| `till_push` | `(text, jsonb) → jsonb` | Save up to 200 records from the tills, in the order they happened. Each gets its own answer, so a bad one doesn't stop the rest |
+| `till_pull` | `(text, timestamptz, text = null) → jsonb` | Stock that the office changed since then, and the copy of prices, hire purchase, payroll and customers for the tills. Private details are masked. Only the list of contracts has the telephone and the district or station, like the paper form: a till shows that list to managers and admins only |
+
+```json
+// POST /rest/v1/rpc/till_push
+{ "p_secret": "shop_…",
+  "p_events": [{ "eventId": "…", "deviceId": "…", "seq": 12, "eventType": "sale.created",
+                 "aggregateId": "…", "payload": { … }, "createdAt": "2026-12-29T09:15:00.000Z" }] }
+// 200 → { "at": "…", "results": [{ "eventId": "…", "status": "applied", "serverTotal": 10050, … }] }
+```
+
+| `status` | Meaning | What the till does |
+| --- | --- | --- |
+| `applied` | saved | done |
+| `duplicate` | it was saved before; nothing changed | done |
+| `waiting` | something it belongs to isn't there yet, `reason` says what | sends it again |
+| `refused` | it can't be saved like this, `reason` says why | shows it to the manager |
+
+The server works out every sale again. If its total differs, the sale is saved as the till
+made it and marked for review. So is a sale that brought in more money than it cost, or from
+which more came back than was sold.
+
+A price can be changed on the till and in the office. The office's change counts until the till
+has it, and no clock decides. The copy lists, for every item the office ever changed, the price
+that counts and the office's last change (`changeId`). The till takes both over, and names that
+change as `price_after` when it sends the product. If the office has changed the price again
+since, the office's price stays.
 
 Validation summary: amounts are positive bigints; references are matched exactly;
 fault denials require `denial_reason`; fault transitions are guarded by trigger;

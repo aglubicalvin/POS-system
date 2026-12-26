@@ -78,6 +78,9 @@ class OfficeDb private constructor(val db: Database) {
         return failure
     }
 
+    /** The way a till server asks: with the public key, signed in as nobody. */
+    fun asPublic(sql: String, vararg params: Any?): List<List<String?>> = signedIn(null, "anon") { read(it, sql, params) }
+
     // ---- people and things ----
 
     fun person(name: String, role: String, active: Boolean = true): UUID = UUID.randomUUID().also {

@@ -42,6 +42,8 @@ export interface MovementInput {
   refId?: string | null;
   approvalId?: string | null;
   occurredAt?: string;
+  /** The ID it already has, when it was made somewhere else. */
+  movementId?: string;
   /** When true, a movement that drives on-hand below zero is flagged for review. */
   reviewIfNegative?: boolean;
 }
@@ -81,7 +83,7 @@ export function recordMovement(db: Db, input: MovementInput): MovementRow {
     const requiresReview = input.reviewIfNegative && resulting < 0 ? 1 : 0;
 
     const row: MovementRow = {
-      movement_id: newUuid(),
+      movement_id: input.movementId ?? newUuid(),
       device_id: input.deviceId,
       product_id: input.productId,
       quantity_delta: input.quantityDelta,

@@ -51,8 +51,9 @@ the update on next sync.
 product, duration, deposit) → installments are generated → paying an installment
 reduces `remaining_balance`.
 
-**J6 — Payroll deduction.** Admin records a deduction against a customer for a
-month; the customer summary shows total purchased, total deducted, last purchase.
+**J6 — Payroll deduction.** What is due each month comes from the instalments. Admin
+imports the employer's report for the month → lines that match are ready, the others wait
+for a decision → the employer's bank transfer is recorded, and only then counts as received.
 
 **J7 — Report a fault.** Supervisor posts a fault against a sale/payment →
 escalates for approval → posting blocks the linked payment → denial or resolution

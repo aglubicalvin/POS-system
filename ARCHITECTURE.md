@@ -7,6 +7,7 @@
 | Till domain | TypeScript, pure functions (`src/domain/*`) | Money, tax, discounts and stock must be testable without a UI or a database |
 | Till storage | `node:sqlite` (Node ≥ 24) | Zero-install, synchronous, transactional; a WASM/OPFS binding is the Android path |
 | Till UI | Plain HTML/CSS + one ES module (`src/ui/static`) | No build step, no framework churn, works offline from disk |
+| Office pages | Plain HTML/CSS + small ES modules (`src/ui/static/office`), served by the till server at `/office` | One set of pages for every browser, and for the Android app later; the database decides who may do what |
 | Sync | Outbox + ordered per-device `seq`, idempotency keys | Exactly the semantics needed to make retries safe on flaky networks |
 | Server | Kotlin 2.4 + Ktor 3.6 on JVM 21 | Typed DTOs, coroutine-free request scope, one deployable jar |
 | Server DB | PostgreSQL 18 (`org.postgresql` + HikariCP) | Strong constraints, transactional event application, JSONB payloads |
@@ -19,6 +20,19 @@
 **Till.** `index.html` is two views (login, sell). `app.js` wires events to
 domain calls only — it never computes totals, discounts or tax. Sessions live in
 memory for the shift; the device token is stored by the device layer.
+
+**The office's data on the till.** `src/ui/shop-desk.ts` answers `/api/shop/…`: it checks the
+role, logs each opening, and shows the copy that the sync keeps in memory. The pages are small
+modules in `static/tabs`, loaded when somebody opens one. What they share with the office pages
+is in `static/shared`. Customer details typed here go into the outbox locked
+(`src/domain/sealed-payload.ts`), and the sync opens them only to send them.
+
+**Office pages.** `office.js` shows one page at a time, by the address after `#`; every page
+is a module that reads what it shows and returns elements. `connection.js` is the only one
+that talks to Supabase: signing in, reading views, calling functions, saving a customer. The till server gives
+out the files, the project's address and its public key (`/office/connection.json`), and a
+Content-Security-Policy that lets the page talk to that project and nowhere else. The shop
+key never gets there. Text is always put on the page as text (`shared/dom.js`).
 
 **Admin mobile.** Expo Router with a guarded group:
 
@@ -44,10 +58,14 @@ service key.
 ```
 cashier tap → domain.checkout() → SQLite transaction
    (sale, sale_items, payment, stock_movement, stock_on_hand, outbox event)
-→ outbox pending → POST /sync (device bearer token) when online
-→ EventApplier: claim event id → apply in one transaction → ack
-→ GET /sync/pull on other tills (per-source cursors)
+→ outbox pending → till server: till_push (public key + shop key) when online
+→ Supabase: claim event id → apply → one answer per record → ack
+→ till_pull: stock and prices the office changed, and the managers' read-only copy
 ```
+
+`src/sync/shop-sync.ts` runs this for the outbox of every till in the shop. The Kotlin
+server's `POST /sync` and `GET /sync/pull` do the same between tills with databases of
+their own, which this rollout doesn't have.
 
 **Admin read.** Supabase JS → PostgREST → RLS policies → `is_admin()` →
 rows. Views are `security_invoker` so they inherit exactly those policies.
@@ -55,6 +73,11 @@ rows. Views are `security_invoker` so they inherit exactly those policies.
 **Admin write (catalog/price).** RPC (`admin_update_product_price`) runs
 `SECURITY DEFINER` with `search_path = ""`, checks `is_admin()`, updates the row
 and writes `product_price_audit` in the same transaction.
+
+**Office write (contracts, payments, waiving, payroll).** The page sends what was typed, never a
+total that the database doesn't check, with an ID made for that request. The function does
+the same request only once, so pressing twice, or asking again after a lost answer, changes
+nothing. While it isn't known whether something was saved, the form stays as it was sent.
 
 **Reconciliation.** Admin RPC matches a confirmed payment by provider reference +
 amount, sets `reconciled_at`, is idempotent on retry, and refuses mismatches
@@ -76,7 +99,7 @@ never changes: swapping two IDs would move a debt to another number with nothing
 ├── src/                     # till: domain, db, sync, ui, scripts entry
 │   ├── domain/              # money, checkout, stock, inventory, sales, users, …
 │   ├── db/                  # SQLite schema + connection/migrations
-│   ├── sync/                # outbox, ordering, apply, client, pull
+│   ├── sync/                # shop-sync (Supabase), ordering, apply, client, pull
 │   └── ui/static/           # index.html, app.css, app.js
 ├── server/                  # Kotlin/Ktor
 │   ├── src/main/kotlin/com/businessstore/pos/{api,db,domain,payments,reports,security,sync}

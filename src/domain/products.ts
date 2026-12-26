@@ -1,7 +1,7 @@
 import { DomainError } from './errors.ts';
 import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
-import { eventIdempotencyKey, newUuid } from './ids.ts';
-import { enqueue } from './outbox.ts';
+import { newUuid } from './ids.ts';
+import { queueRows } from './outbox-rows.ts';
 
 export interface ProductRow {
   product_id: string;
@@ -31,32 +31,6 @@ export interface CreateProductInput {
 export class ProductError extends DomainError {
   override name = 'ProductError';
 }
-
-/**
- * Catalog edits are sync events too.
- *
- * Producing `product.upserted` from the real create/update writes means every
- * till's catalog converges without a dedicated "admin copied the catalog to
- * eleven devices" ritual: the server relays the full row verbatim to the store's
- * other devices and they upsert it exactly like a pull batch.
- */function emitProductUpsert(db: Db, deviceId: string, row: ProductRow): void {
-  // Each CREATE/UPDATE call is a distinct edit, not a retry of an earlier one,
-  // so the (device, type, aggregate) key gets a per-call discriminator; the
-  // default would collapse a second edit of the same product into the first and
-  // silently drop it. The row write and the event enqueue commit together
-  // (nested SAVEPOINT), so no edit can lose its event either way.
-  enqueue(db, {
-    deviceId,
-    eventType: 'product.upserted',
-    aggregateType: 'product',
-    aggregateId: row.product_id,
-    version: row.version ?? 1,payload: row as unknown as Record<string, unknown>,
-    createdAt: row.updated_at,
-    idempotencyKey: `${eventIdempotencyKey(deviceId, 'product.upserted', row.product_id)}:${newUuid()}`,
-
-  });
-}
-
 
 export function createProduct(db: Db, input: CreateProductInput, productId: string = newUuid()): ProductRow {
   if (!input.sku.trim()) throw new ProductError('sku is required');
@@ -92,7 +66,7 @@ export function createProduct(db: Db, input: CreateProductInput, productId: stri
       at,
     );
     const row = getProduct(db, productId)!;
-    emitProductUpsert(db, input.deviceId, row);
+    queueRows(db, 'product', input.deviceId, row.product_id);
     return row;
   });
 }
@@ -188,9 +162,7 @@ export function updateProduct(db: Db, input: UpdateProductInput): ProductRow {
       input.productId,
     );
     const row = getProduct(db, input.productId)!;
-    // Include the new version in the emitted row so the outbox reflects it.
-    row.version = nextVersion;
-    emitProductUpsert(db, input.deviceId, row);
+    queueRows(db, 'product', input.deviceId, row.product_id);
     return row;
   });
 }

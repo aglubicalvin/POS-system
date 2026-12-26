@@ -12,37 +12,19 @@
  */
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { configPath, DEFAULTS, writeConfigFile, type TillConfig } from '../src/config/till-config.ts';
 import { openDb, transaction } from '../src/db/db.ts';
 import { appendAudit } from '../src/domain/audit.ts';
 import { registerDevice } from '../src/domain/devices.ts';
 import { newUuid } from '../src/domain/ids.ts';
 import { createUser } from '../src/domain/users.ts';
+import { questions } from './ask.ts';
 
-const interactive = Boolean(process.stdin.isTTY);
-const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive });
-let muted = false;
-// Hide what is typed for the PIN (only when someone is typing at a terminal).
-(rl as unknown as { _writeToOutput: (text: string) => void })._writeToOutput = (text: string) => {
-  if (!muted) process.stdout.write(text);
-};
-const lines = rl[Symbol.asyncIterator]();
-
-async function ask(question: string, { secret = false, fallback = '' } = {}): Promise<string> {
-  process.stdout.write(question);
-  muted = secret && interactive;
-  const next = await lines.next();
-  muted = false;
-  if (secret && interactive) process.stdout.write('\n');
-  else if (!interactive) process.stdout.write('\n');
-  const answer = next.done ? '' : String(next.value).trim();
-  return answer === '' ? fallback : answer;
-}
+const { ask, close } = questions();
 
 function stop(message: string): never {
   console.error(`\n${message}`);
-  rl.close();
+  close();
   process.exit(1);
 }
 
@@ -58,7 +40,7 @@ const backupAnswer = await ask('Daily backup folder on a second disk or USB driv
 const adminName = await ask("First admin's full name: ");
 const pin = await ask('Admin PIN (4 to 8 digits): ', { secret: true });
 const pinAgain = await ask('Admin PIN again: ', { secret: true });
-rl.close();
+close();
 
 // Check every answer before anything is created.
 if (!shopName) stop('A shop name is needed. Nothing was changed.');

@@ -46,6 +46,46 @@ describe('till.config.json receipt printers', () => {
   });
 });
 
+describe('till.config.json connection to Supabase', () => {
+  const good = { url: 'https://abcdefghijklmnopqrst.supabase.co', publicKey: 'sb_publishable_x', shopKey: `shop_${'0'.repeat(64)}` };
+  const load = (sync: unknown, env: Record<string, string> = {}) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'till-sync-config-')), 'till.config.json');
+    writeFileSync(file, JSON.stringify({ db: 'till.sqlite', sync }));
+    return loadTillConfig({ TILL_CONFIG: file, ...env }).sync;
+  };
+  const token = (role: string) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.x`;
+
+  it('reads all three; without a shop key the office pages still know the project', () => {
+    expect(load(good)).toEqual(good);
+    expect(load({ ...good, url: `${good.url}/` })).toEqual(good);
+    expect(load(undefined)).toBeUndefined();
+    expect(load({ ...good, shopKey: '' }, { TILL_SYNC_SHOP_KEY: good.shopKey })).toEqual(good);
+    expect(() => load({ url: good.url })).toThrow('sync.publicKey');
+    // Enough for the office pages, where an admin then makes the shop key.
+    expect(load({ url: good.url, publicKey: good.publicKey })).toEqual({ url: good.url, publicKey: good.publicKey });
+  });
+
+  it('refuses a service key, which would open the whole database', () => {
+    for (const key of ['sb_secret_abc', token('service_role')]) {
+      expect(() => load({ ...good, publicKey: key })).toThrow('opens the whole database');
+    }
+    expect(load({ ...good, publicKey: token('anon') })?.publicKey).toBe(token('anon'));
+  });
+
+  it('refuses an address without https and a key that was not copied whole, and never repeats a key', () => {
+    expect(() => load({ ...good, url: 'http://abc.supabase.co' })).toThrow('https://');
+    expect(() => load({ ...good, url: `${good.url}/rest/v1` })).toThrow('address of the Supabase project alone');
+    let message = '';
+    try {
+      load({ ...good, shopKey: 'shop_0123' });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('not complete');
+    expect(message).not.toContain('0123');
+  });
+});
+
 /** The brand pack a till shows: one setting, read at start-up (a restart switches it). */
 describe('till.config.json brand', () => {
   const dir = mkdtempSync(join(tmpdir(), 'till-config-brand-'));

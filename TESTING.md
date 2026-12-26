@@ -35,6 +35,20 @@ Counts change with every pull request, so they are in its description, not here.
 
 - Root: money, checkout, inventory, stock,
   sync, ordering, catalog producer, receipts, UI, schema parity, MoMo till flow.
+- Sending to Supabase (`tests/shop-sync.test.ts`): offline and back, the same batch twice,
+  an answer that got lost, one bad record, two tills, what the office changed.
+- `contract/shop-records.json` is a whole day as the till sends it, made by
+  `npm run contract:emit-shop`. `TillSyncTest` puts it through the real `till_push` and
+  compares the books.
+- The office's data on the till: who gets which list, a manager's PIN for customer details,
+  what waits in the queue and that nobody can read it there (`tests/shop-desk.test.ts`,
+  `tests/customer-details.test.ts`), and in a real browser `till-tabs.e2e.ts`.
+- Office pages: signing in, idle sign-out and lost answers (`tests/office-connection.test.ts`),
+  what the till server gives out (`tests/office-page.test.ts`), and what the reader of the
+  employer's file makes of real-looking spreadsheets (`tests/payroll-report.test.ts`). In a
+  real browser, at 1280 and 360 pixels, with a stand-in for Supabase that refuses calls the
+  migrations don't know: `office.e2e.ts`, `office-payroll.e2e.ts` and `office-customers.e2e.ts`
+  in `tests/browser`.
 - `admin-mobile`: summary formatting, product management, auth gate
   (pure modules; screens are not rendered in tests).
 
@@ -49,11 +63,12 @@ Counts change with every pull request, so they are in its description, not here.
 | `MoneyTest` | integer arithmetic, rounding |
 | `Phase43WorkflowTest` (12) | customers, payroll, access rules, reconciliation |
 | `HirePurchaseRulesTest` (36) | interest, schedules, payments, reversals, waiving, late payment, who may do what |
+| `TillSyncTest` (23) | what the tills send: once each, in any order, two tills at once, one bad record, totals, stock, who may call |
 | `PrivateDetailsTest` (13) | Ghana cards, districts and witnesses: who sees them, masks, the activity log |
-| `PayrollRulesTest` (59) | monthly rows, the employer's report, the review list, payroll money, who may do what |
+| `PayrollRulesTest` (68) | monthly rows, the employer's report, the review list, payroll money and taking it back, who may do what |
 | `MobileMoneyApiTest` (6) | initiate/webhook/HMAC/idempotency |
 | `AdminMigrationTest` (5) | dashboard roll-up, `is_admin()`, RPC search_path, grants |
-| `CleanReplayMigrationTest` (34) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
+| `CleanReplayMigrationTest` (38) | every migration in order, rollbacks, who can reach which table and function, faults, staff numbers |
 | `ToolchainSmokeTest` | build sanity |
 
 Run: `cd server && ./gradlew test`.
@@ -145,6 +160,9 @@ public table and 0 auth users after the run).
 | Customers | two IDs swapped, both numbers kept | refused, so no debt moves unseen |
 | Hire purchase | part payment | oldest installment first; balance down by exactly that amount |
 | Hire purchase | same request sent twice | one contract, one payment |
+| Till sync | the same batch twice | `duplicate`, nothing changes |
+| Till sync | one bad record between good ones | the good ones are saved, the bad one gets its reason |
+| Till sync | a cancelled shop secret | `401`, nothing saved |
 | Private details | an admin opens the table directly | permission denied |
 | Private details | a manager opens one customer | full values, and a line in the activity log |
 | Payroll | same report imported twice | nothing changes |
