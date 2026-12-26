@@ -192,8 +192,8 @@ async function showTill() {
   await refreshProducts();
   await refreshShift();
   focusScan();
-  // Still silent: Sell asks again.
-  settleOpenSales().catch(() => undefined);
+  // Still silent, or Sell is asking already: nothing to do here.
+  if (!state.checkoutInFlight) settleOpenSales().catch(() => undefined);
 }
 
 /** Only buttons that work, and only for roles the server allows (it re-checks). */
@@ -688,7 +688,7 @@ let ownOpenSales = [];
 function openSales() {
   let kept = [];
   try {
-    kept = JSON.parse(localStorage.getItem(OPEN_SALES_KEY) ?? '[]').filter((sale) => /^[A-Za-z0-9_.:-]{8,128}$/.test(sale?.key));
+    kept = JSON.parse(localStorage.getItem(OPEN_SALES_KEY) ?? '[]').filter((sale) => typeof sale?.key === 'string' && /^[A-Za-z0-9_.:-]{8,128}$/.test(sale.key));
   } catch {
     // Not readable: this window's own are left.
   }
@@ -738,7 +738,9 @@ async function settleOpenSales(button = 'Sell') {
           : `The till server does not answer, so it isn't known whether the last sale was saved. When it answers, press ${button} again: the till looks first, so nothing is sold twice.`,
       );
     }
-    if (sale.key !== state.openSaleOnScreen) {
+    // Dealt with while this answer was on its way.
+    if (!openSales().some((open) => open.key === sale.key)) continue;
+    if (sale.key !== state.openSaleOnScreen || answer.givenBack > 0) {
       askAboutOpenSale(sale, answer);
       return false;
     }
@@ -760,22 +762,25 @@ function askAboutOpenSale(sale, answer) {
   const hasCart = state.cart.size > 0;
   $('open-sale-title').textContent = answer.saved ? 'The last sale was saved' : 'The last sale was not saved';
   $('open-sale-what').textContent = answer.saved
-    ? `Receipt ${answer.receipt.receiptNumber}, ${money(answer.receipt.total)}, sold by ${answer.soldBy} at ${new Date(answer.soldAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${whatIsSold(answer.receipt.items)}. Paid: ${(answer.receipt.payments ?? []).map((p) => `${paymentLabel(p)} ${money(p.amount)}`).join(', ')}.`
+    ? `Receipt ${answer.receipt.receiptNumber}, ${money(answer.receipt.total)}, sold by ${answer.soldBy} at ${new Date(answer.soldAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${whatIsSold(answer.receipt.items)}. Payment: ${(answer.receipt.payments ?? []).map((p) => `${paymentLabel(p)} ${money(p.amount)}${p.status === 'pending' ? ', unconfirmed' : ''}`).join('; ')}.${answer.givenBack > 0 ? ` ${money(answer.givenBack)} has been given back since.` : ''}`
     : `${sale.what}, ${money(sale.total)}.`;
-  const paidAnotherWay = answer.saved && hasCart && methodsOf(state.payments) !== methodsOf(answer.receipt.payments ?? []);
+  const undone = answer.saved && answer.givenBack >= answer.receipt.total;
   const next = !answer.saved
     ? [hasCart ? 'If its goods are not in the cart now and the customer has them, sell them again.' : 'If the customer has the goods, sell them again.']
-    : !hasCart
-      ? ["Don't sell it again."]
-      : [
-          'Same customer, nothing more: show its receipt. That empties the cart.',
-          'Next customer: keep the cart, and press Sell.',
-          'Same customer, more goods: keep the cart, and take out what is on this receipt.',
-          ...(paidAnotherWay ? ['Same customer, but paid another way than this: show its receipt, have it voided under Find sale, and sell it again.'] : []),
-        ];
+    : undone
+      ? ['That sale is undone. Whatever the customer takes now is a new sale.']
+      : !hasCart
+        ? ["Don't sell it again."]
+        : [
+            'Same customer, with the same goods, prices and payment: show its receipt. That empties the cart.',
+            'Next customer: keep the cart, and press Sell.',
+            'Same customer, with more goods: keep the cart, and take out what is on this receipt.',
+            'Same customer, with fewer goods, another price or another payment: show its receipt, have it voided under Find sale, and sell it again.',
+          ];
   $('open-sale-next').innerHTML = next.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
-  $('open-sale-same').hidden = !answer.saved;
+  $('open-sale-same').hidden = !answer.saved || undone;
   $('open-sale-keep').hidden = !answer.saved;
+  $('open-sale-keep').textContent = hasCart ? 'Keep the cart' : 'Close';
   $('open-sale-close').hidden = answer.saved;
   $('open-sale').showModal();
 }
@@ -788,9 +793,6 @@ function answerOpenSale(showIt) {
   if (showIt) finishSale(answer.receipt);
   else focusScan();
 }
-
-/** The ways of paying, as one text to compare: the till says momo_mtn where a receipt says mobile_money and mtn. */
-const methodsOf = (payments) => payments.map((p) => (p.method === 'mobile_money' ? `momo_${p.network}` : p.method)).sort().join();
 
 const whatIsSold = (items) => items.map((item) => `${item.quantity} × ${item.name}`).join(', ');
 

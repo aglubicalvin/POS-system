@@ -1600,16 +1600,16 @@ function refundAnswer(db: Db, refund: { sale_id: string; receipt_number: string;
 
 const CHECKOUT_KEY = /^[A-Za-z0-9_.:-]{8,128}$/;
 
-/** The sale saved under this key, as its receipt, and who sold it when. */
-function savedCheckout(db: Db, checkoutKey: string): { receipt: unknown; soldBy: string; soldAt: string } | undefined {
-  const stored = get<{ response_json: string; full_name: string; created_at: string }>(
+/** The sale saved under this key, as its receipt, who sold it when, and how much has been given back since. */
+function savedCheckout(db: Db, checkoutKey: string): { receipt: unknown; soldBy: string; soldAt: string; givenBack: number } | undefined {
+  const stored = get<{ sale_id: string; response_json: string; full_name: string; created_at: string }>(
     db,
-    `SELECT r.response_json, u.full_name, s.created_at
+    `SELECT r.sale_id, r.response_json, u.full_name, s.created_at
        FROM checkout_requests r JOIN sales s ON s.sale_id = r.sale_id JOIN users u ON u.user_id = s.cashier_id
       WHERE r.checkout_key = ?`,
     checkoutKey,
   );
-  return stored && { receipt: JSON.parse(stored.response_json), soldBy: stored.full_name, soldAt: stored.created_at };
+  return stored && { receipt: JSON.parse(stored.response_json), soldBy: stored.full_name, soldAt: stored.created_at, givenBack: refundableMoney(db, stored.sale_id).givenBack };
 }
 
 function replayCheckout(
