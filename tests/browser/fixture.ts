@@ -195,9 +195,13 @@ export async function login(page: Page, till: Till, name: string, pin: string): 
  * Open Manage at one of its forms: by the form's own tab in the new look, and with the
  * one Manage button in the old look, which shows them all. A tab under "Show more" counts.
  */
-export async function openForm(page: Page, form: 'staff-form' | 'product-form' | 'stock-form' | 'import-section' | 'backup-section'): Promise<void> {
+export async function openForm(page: Page, form: 'staff-form' | 'product-form' | 'stock-form' | 'cash-limit-form' | 'import-section' | 'backup-section'): Promise<void> {
   if (await page.locator('#manage-dialog').evaluate((dialog: any) => dialog.open)) await page.click('#manage-close');
-  const own = page.locator(`nav.till-menu [data-manage="${form}"]`);
+  // A folded menu, as on a phone, has no tabs for the forms.
+  const folded = page.locator('.brand-menu-button[aria-expanded="false"]');
+  if ((await folded.count()) > 0) await folded.click();
+  if (form === 'cash-limit-form' && (await page.locator('nav.till-menu').count()) > 0) await page.locator('nav.till-menu [data-page="settings"]').dispatchEvent('click');
+  const own = page.locator(`:is(nav.till-menu, .till-page) [data-manage="${form}"]`);
   const button = (await own.count()) > 0 ? own : page.locator('#manage');
   await button.dispatchEvent('click');
   await expect(page.locator(`#${form}`)).toBeVisible();

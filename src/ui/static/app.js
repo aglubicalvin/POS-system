@@ -67,12 +67,17 @@ const escapeHtml = (text) =>
 /** This PC's till credential, given once when an admin paired it. */
 const DEVICE_KEY = 'till-device';
 
+const NO_ANSWER = 'The till server does not answer. Check that the server PC is on and connected.';
+
 export async function api(path, options = {}) {
   const headers = { 'content-type': 'application/json' };
   if (state.token) headers.authorization = `Bearer ${state.token}`;
   const device = localStorage.getItem(DEVICE_KEY);
   if (device) headers['x-till-device'] = device;
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(path, { ...options, headers }).catch((error) => {
+    // The browser's own words for this are "Failed to fetch". A call given up on keeps its reason.
+    throw error instanceof TypeError ? new Error(NO_ANSWER, { cause: error }) : error;
+  });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (body.code === 'device_not_paired') showPairing();
@@ -412,8 +417,8 @@ function scanSubmit(event) {
   if (!product) {
     return scanProblem(
       /^\d+$/.test(code)
-        ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
-        : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`,
+        ? `No product has barcode ${code}. Check the number, or ask a manager to add the product.`
+        : `No product has the SKU or barcode "${code}". Pick it from the list, or ask a manager to add it.`,
     );
   }
   if (product.onHand <= 0) return scanProblem(`${product.name} is out of stock.`);
@@ -800,13 +805,18 @@ function wholeNumber(text, blank) {
   return /^\s*\d+\s*$/.test(String(text)) ? Number(text) : null;
 }
 
-async function openManage() {
+/** Opens every form the user may use, or only the one a tab of the menu names in the button's data-form. */
+function openManage() {
   const isAdmin = state.user?.role === 'admin';
-  for (const element of document.querySelectorAll('#manage-dialog [data-admin-only]')) element.hidden = !isAdmin;
+  const only = $('manage').dataset.form;
+  for (const form of document.querySelectorAll('#manage-dialog > form, #manage-dialog > section')) {
+    form.hidden = Boolean(only && form.id !== only) || ('adminOnly' in form.dataset && !isAdmin);
+  }
+  $('manage-dialog').querySelector('h3').hidden = Boolean(only);
   $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   fillStockProducts();
-  if (isAdmin) refreshBackupStatus();
+  if (!$('backup-section').hidden) refreshBackupStatus();
   api('/api/settings')
     .then((settings) => ($('cash-limit').value = toGhsText(settings.cashVarianceLimit)))
     .catch(() => undefined);
@@ -868,7 +878,7 @@ function addProduct(event) {
       $('product-form').reset();
       await refreshProducts();
       fillStockProducts();
-      return `${product.name} added. Receive stock for it below.`;
+      return `${product.name} added. ${$('stock-form').hidden ? 'Add its stock under Goods received.' : 'Receive stock for it below.'}`;
     },
   );
 }
@@ -971,8 +981,13 @@ async function openReport() {
   await runReport();
 }
 
+const REPORT_TOTALS = ['total', 'refunds', 'net', 'received', 'unconfirmed', 'outstanding'];
+
 async function runReport() {
   $('report-error').textContent = '';
+  // If this one fails, figures from the report before must not pass for its answer.
+  $('report-rows').innerHTML = '';
+  for (const total of REPORT_TOTALS) $(`report-${total}`).textContent = '–';
   const query = new URLSearchParams();
   if ($('report-from').value) query.set('from', $('report-from').value);
   if ($('report-to').value) query.set('to', $('report-to').value);

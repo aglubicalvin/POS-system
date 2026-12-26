@@ -1,4 +1,4 @@
-import { addToCart, expect, login, PIN, selectByText, test } from './fixture.ts';
+import { addToCart, expect, login, openForm, PIN, selectByText, test } from './fixture.ts';
 
 const shot = (name: string) => `docs/screenshots/${name}.png`;
 
@@ -68,7 +68,7 @@ test('screenshots of launch run B', async ({ page, till }) => {
   // Import preview with problems, then a clean one.
   await page.click('#logout');
   await login(page, till, 'Esi Admin', PIN.admin);
-  await page.click('#manage');
+  await openForm(page, 'import-section');
   await page.setInputFiles('#import-file', {
     name: 'products.csv',
     mimeType: 'text/csv',

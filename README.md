@@ -98,7 +98,8 @@ npm run till
 ```
 
 Then open <http://127.0.0.1:8787> on the server PC. The admin adds managers,
-cashiers, products and stock from **Manage**. If a delivery gets no answer,
+cashiers, products and stock with **Staff & PINs**, **Products** and **Goods
+received** in the menu (all under **Manage** in the old look). If a delivery gets no answer,
 press **Receive** again on the same till: it is recorded only once. Before you
 enter it on another till, look at the stock. Cashiers open and close their
 shift with **Open shift** / **Close shift** (a blind count; a difference over
@@ -146,7 +147,7 @@ then restart the till). The till then:
   SQLite's integrity check before it gets that name;
 - keeps 30 days (`backupKeepDays`) and deletes only its own files;
 - if the drive is missing, logs `BACKUP FAILED` and keeps selling; an admin
-  sees the reason under **Manage → Backup**, where **Back up now** makes one
+  sees the reason under **Backups** in the menu, where **Back up now** makes one
   at once (audited).
 
 Keep the USB drive plugged in, and every week or so copy the newest backup
@@ -204,12 +205,12 @@ npm run till:restore
   shows refunds on their own rows and totals.
 - **Cash-up:** **Close shift** asks for a count of each Ghana cedi note and
   coin, without showing what the drawer should hold. A difference over the
-  cash-up limit (GHS 5.00 unless a manager changes it in **Manage**) needs a
+  cash-up limit (GHS 5.00 unless a manager changes it in **Settings**) needs a
   manager PIN and a note. The Z-report for the shift then shows on screen
   and prints: sales and money received by method, unconfirmed MoMo, refunds,
   expected cash, counted cash and the variance. **Last Z-report** reprints it.
 - **Importing the shop's data:** admins import products and opening stock
-  from CSV under **Manage**, with a preview first. Templates, examples and
+  from CSV under **Data import**, with a preview first. Templates, examples and
   steps: [docs/import/README.md](docs/import/README.md).
 
 **In the office** (managers and admins, needs internet): open `http://127.0.0.1:8787/office`
