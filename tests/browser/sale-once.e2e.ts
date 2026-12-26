@@ -236,15 +236,21 @@ test('counted: a lost answer and a changed payment never make two sales', async 
   expect(sales(till)).toBe(1);
 });
 
-test("counted: after a lost answer and a new login, the next customer's same sale is recorded", async ({ page, till }) => {
+for (const next of ['a new login', 'emptying the cart'] as const) test(`counted: after a lost answer and ${next}, the next customer's same sale is recorded`, async ({ page, till }) => {
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await addToCart(page, SOAP);
   await silence(page);
   await loseAnswer(page, 'saved');
   await page.click('#checkout');
   await expect(error(page)).not.toBeEmpty();
-  await page.click('#logout');
-  await login(page, till, 'Ama Cashier', PIN.cashier);
+  if (next === 'emptying the cart') await page.click('[data-cart="del"]');
+  else {
+    await page.click('#logout');
+    await page.selectOption('#login-user', { label: 'Ama Cashier (cashier)' });
+    await page.fill('#login-pin', PIN.cashier);
+    await page.click('#login-form button[type=submit]');
+    await expect(page.locator('#till-view')).toBeVisible();
+  }
   await page.unroute('**/api/checkout/settle');
   await addToCart(page, SOAP);
   await page.click('#checkout');
