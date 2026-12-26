@@ -2,16 +2,19 @@ import { el, fill } from '../shared/dom.js';
 import { answered } from '../shared/parts.js';
 import { customersPage } from './customers.js';
 import { contractsPage, payrollPage } from './office-lists.js';
+import { suppliersPage } from './suppliers.js';
 import { syncPage } from './sync.js';
 
 /**
- * The till's pages with the office's data. The lists are a copy that the till server fetched;
- * they can only be read here. The server decides who may open which page.
+ * The till's pages that are drawn here. Suppliers are the till's own. The others show the
+ * office's data: a copy that the till server fetched, which can only be read here. The
+ * server decides who may open which page.
  */
 const PAGES = {
   customers: { title: 'Customers', show: customersPage },
   hire: { title: 'Hire purchase', show: contractsPage },
   payroll: { title: 'Payroll deductions', show: payrollPage },
+  suppliers: { title: 'Suppliers', show: suppliersPage },
   sync: { title: 'Sync with the office', show: syncPage },
 };
 

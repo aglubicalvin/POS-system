@@ -158,13 +158,12 @@ export function initials(name) {
 
 /* ------------------------------------------------------------------ pages */
 
-/** Pages with the office's data, in tabs/. "sync" opens from the "Last synced" line at the foot of the menu. */
-const OFFICE_PAGES = new Set(['customers', 'hire', 'payroll', 'sync']);
+/** Pages that tabs/ draws. "sync" opens from the "Last synced" line at the foot of the menu. */
+const TAB_PAGES = new Set(['customers', 'hire', 'payroll', 'suppliers', 'sync']);
 const SYNC_ASKED_EVERY_MS = 60_000;
 
 const NOT_YET = 'Not available in the till yet';
 const PAGES = {
-  suppliers: { title: 'Suppliers', text: 'Supplier details are kept on paper for now.' },
   history: { title: 'Sales history', text: 'To look up one sale, use Find sale & refunds. Managers can list sales in Reports.' },
   activity: { title: 'Activity log', text: 'The till records changes, but there is no screen to read them here yet.' },
   tills: { title: 'Tills & devices', text: 'A new till is paired once from its own login screen by an admin.' },
@@ -457,7 +456,7 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     showPage();
   }
 
-  // The page with the office's data that is open now, and how often one was opened: an
+  // The page from tabs/ that is open now, and how often one was opened: an
   // answer that comes when somebody has left the page, or logged out, is dropped.
   let openPage = null;
   let opened = 0;
@@ -470,16 +469,16 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
   function showPage() {
     doc.body.dataset.tillPage = current;
     const onSale = current === 'sell';
-    const isOffice = OFFICE_PAGES.has(current);
+    const isDrawn = TAB_PAGES.has(current);
     main.hidden = !onSale;
     page.hidden = onSale;
-    page.classList.toggle('office-parts', isOffice);
-    page.setAttribute('aria-live', isOffice ? 'off' : 'polite');
+    page.classList.toggle('office-parts', isDrawn);
+    page.setAttribute('aria-live', isDrawn ? 'off' : 'polite');
     // The menu draws itself again often. What somebody is typing on a page has to stay.
-    if (isOffice && openPage === current) return;
+    if (isDrawn && openPage === current) return;
     closePage();
     if (onSale) return;
-    if (isOffice) return openOfficePage();
+    if (isDrawn) return openTabPage();
     page.innerHTML = pageHtml(current);
     // A page's real buttons show only when the button they stand for is usable.
     for (const proxy of page.querySelectorAll('[data-proxy]')) {
@@ -488,7 +487,7 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
     }
   }
 
-  async function openOfficePage() {
+  async function openTabPage() {
     openPage = current;
     const mine = opened;
     const isOpen = () => mine === opened;
