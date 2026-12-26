@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addToCart, expect, login, openForm, PIN, test } from './fixture.ts';
+import { addToCart, count, expect, login, openForm, PIN, selectByText, test } from './fixture.ts';
 
 /**
  * Each tab of the new look's menu opens its own form and nothing else, and a till
@@ -112,4 +112,82 @@ test('with the till server gone, each window says so in plain words', async ({ p
   await page.click('#report-close');
   await openForm(page, 'backup-section');
   await expect(page.locator('#backup-status')).toHaveText(NO_ANSWER);
+});
+
+/** Holds the next request to this address until it is let go. */
+async function hold(page: Page, address: string, answer?: object): Promise<() => void> {
+  let go = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  await page.route(address, async (route) => {
+    await held;
+    return answer ? route.fulfill({ json: answer }) : route.continue();
+  }, { times: 1 });
+  return () => go();
+}
+
+test('a late answer to an earlier report is not shown for the later one', async ({ page, till }) => {
+  await login(page, till, 'Kofi Manager', PIN.manager);
+  const old = { sales: 99_900, refunds: 0, net: 99_900, received: 99_900, unconfirmed: 0, outstanding: 0 };
+  const go = await hold(page, '**/api/reports/sales?*', { sales: [], totals: old });
+  await page.locator('#sales-report').dispatchEvent('click');
+  await page.click('#report-run');
+  await expect(page.locator('#report-total')).toHaveText('GHS 0.00');
+  const late = page.waitForResponse((response) => response.url().includes('/api/reports/sales'));
+  go();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(page.locator('#report-total')).toHaveText('GHS 0.00');
+});
+
+test('a sale whose answer got lost: the till says that it may be saved, and Sell again does not sell twice', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, 'Key Soap Bar');
+  await page.route('**/api/checkout', async (route) => {
+    await route.fetch();
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await page.click('#checkout');
+  await expect(page.locator('#checkout-error')).toHaveText(
+    "The till server does not answer. It isn't known whether the sale was saved. Press Sell again without changing anything: it will not be sold twice.",
+  );
+  await page.click('#checkout');
+  await expect(page.locator('#receipt')).toBeVisible();
+  expect(count(till.db, 'SELECT COUNT(*) AS n FROM sales')).toBe(1);
+});
+
+test("an answer that comes when another form is open says which form it is from", async ({ page, till }) => {
+  await login(page, till, 'Kofi Manager', PIN.manager);
+  await openForm(page, 'stock-form');
+  await selectByText(page, '#stock-product', 'WATER-500');
+  await page.fill('#stock-qty', '10');
+  await page.fill('#stock-cost', '0.90');
+  await page.fill('#stock-supplier', 'Volta Drinks');
+  const go = await hold(page, '**/api/stock/receive');
+  await page.click('#stock-form button[type=submit]');
+  await page.click('#manage-close');
+  await openForm(page, 'product-form');
+  go();
+  await expect(page.locator('#manage-message')).toHaveText('Receive stock: Received. 60 now in stock.');
+});
+
+test('a cash-up limit that cannot be read is said, and none from before stays in the field', async ({ page, till }) => {
+  await login(page, till, 'Kofi Manager', PIN.manager);
+  await openForm(page, 'cash-limit-form');
+  await expect(page.locator('#cash-limit')).toHaveValue('5.00');
+  await page.route('**/api/settings', (route) => route.abort('connectionrefused'));
+  await openForm(page, 'cash-limit-form');
+  await expect(page.locator('#manage-error')).toHaveText(NO_ANSWER);
+  await expect(page.locator('#cash-limit')).toHaveValue('');
+});
+
+test('after adding somebody, the managers can still be picked for an approval', async ({ page, till }) => {
+  await login(page, till, 'Esi Admin', PIN.admin);
+  await openForm(page, 'staff-form');
+  await page.fill('#staff-name', 'Yaa Newcashier');
+  await page.fill('#staff-pin', '6150');
+  await page.click('#staff-form button[type=submit]');
+  await expect(page.locator('#manage-message')).toHaveText('Yaa Newcashier added as cashier.');
+  await page.click('#manage-close');
+  await page.locator('#sales-report').dispatchEvent('click');
+  await expect(page.locator('#report-cashier option')).toHaveText(['All cashiers', 'Ama Cashier', 'Kofi Manager', 'Esi Admin', 'Yaa Newcashier'], { useInnerText: false });
 });
