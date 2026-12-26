@@ -191,6 +191,18 @@ export async function login(page: Page, till: Till, name: string, pin: string): 
   await expect(page.locator('#till-view')).toBeVisible();
 }
 
+/**
+ * Open Manage at one of its forms: by the form's own tab in the new look, and with the
+ * one Manage button in the old look, which shows them all. A tab under "Show more" counts.
+ */
+export async function openForm(page: Page, form: 'staff-form' | 'product-form' | 'stock-form' | 'import-section' | 'backup-section'): Promise<void> {
+  if (await page.locator('#manage-dialog').evaluate((dialog: any) => dialog.open)) await page.click('#manage-close');
+  const own = page.locator(`nav.till-menu [data-manage="${form}"]`);
+  const button = (await own.count()) > 0 ? own : page.locator('#manage');
+  await button.dispatchEvent('click');
+  await expect(page.locator(`#${form}`)).toBeVisible();
+}
+
 /** Select the option of `selector` whose text contains `text` (waits for it to load). */
 export async function selectByText(page: Page, selector: string, text: string): Promise<void> {
   const option = page.locator(`${selector} option`, { hasText: text });
