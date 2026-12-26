@@ -277,11 +277,12 @@
     <!-- Receipt shows the AUTHORITATIVE totals repriced by the domain layer. -->
     <!-- A sale that got no answer: what became of it, and whose cart is on the screen now. -->
     <dialog id="open-sale">
-      <h3 id="open-sale-title"></h3>
+      <!-- It has the focus, so that a barcode scanner's Enter presses no button. -->
+      <h3 id="open-sale-title" tabindex="-1" autofocus></h3>
       <p id="open-sale-what"></p>
-      <p id="open-sale-next"></p>
+      <ul id="open-sale-next"></ul>
       <button id="open-sale-same" type="button">Show its receipt</button>
-      <button id="open-sale-keep" type="button">Next customer</button>
+      <button id="open-sale-keep" type="button">Keep the cart</button>
       <button id="open-sale-close" type="button">OK</button>
     </dialog>
 

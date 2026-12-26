@@ -677,35 +677,55 @@ function showRefused(text) {
  * sent, and in localStorage, so neither F5 nor a new login forgets one. While there is one, no other
  * sale is sent: first the till server says what became of it. A sale that it says is not saved is
  * refused if it arrives later, so whatever is sold next can't be the same sale again.
+ * A window also remembers its own: another window of this till may have settled one meanwhile, or the
+ * browser may not be able to keep notes.
  */
 const OPEN_SALES_KEY = 'till-open-sales';
 const CHECKOUT_WAIT_MS = 20_000;
 const SETTLE_WAIT_MS = 8_000;
+let ownOpenSales = [];
 
 function openSales() {
+  let kept = [];
   try {
-    const kept = JSON.parse(localStorage.getItem(OPEN_SALES_KEY) ?? '[]');
-    return kept.filter((sale) => /^[A-Za-z0-9_.:-]{8,128}$/.test(sale?.key));
+    kept = JSON.parse(localStorage.getItem(OPEN_SALES_KEY) ?? '[]').filter((sale) => /^[A-Za-z0-9_.:-]{8,128}$/.test(sale?.key));
   } catch {
-    return [];
+    // Not readable: this window's own are left.
+  }
+  return [...kept, ...ownOpenSales.filter((own) => !kept.some((sale) => sale.key === own.key))];
+}
+
+function setOpenSales(sales) {
+  try {
+    localStorage.setItem(OPEN_SALES_KEY, JSON.stringify(sales));
+  } catch {
+    // No room: the sale goes on, and only F5 would forget it.
   }
 }
-const setOpenSales = (sales) => localStorage.setItem(OPEN_SALES_KEY, JSON.stringify(sales));
 
-/** It is known what became of the sale. Its key isn't used again, unless the till server refused the sale. */
-function closeOpenSale(key, { reuseKey = false } = {}) {
-  setOpenSales(openSales().filter((sale) => sale.key !== key));
-  if (!reuseKey && state.checkoutKey === key) state.checkoutKey = state.checkoutFingerprint = null;
+function noteOpenSale(sale) {
+  ownOpenSales.push(sale);
+  setOpenSales(openSales());
 }
+
+/** It is known what became of the sale. */
+function closeOpenSale(key) {
+  ownOpenSales = ownOpenSales.filter((sale) => sale.key !== key);
+  setOpenSales(openSales().filter((sale) => sale.key !== key));
+}
+
+/** A key is used again only for a sale that the till server has refused. */
+const dropCheckoutKey = () => (state.checkoutKey = state.checkoutFingerprint = null);
 
 /** The till server looked at the sale and refused it, or was too busy to save it: it is not saved. */
 const saleRefused = ({ status, body }) => (status >= 400 && status < 500) || (status === 503 && Boolean(body?.retryable));
 
 /**
  * Asks what became of the sales without an answer. True: nothing is open, and Sell may go on.
- * False: the cashier was shown something and decides. Throws when the till server doesn't say.
+ * False: the cashier was shown something and decides. Throws when the till server doesn't say, and
+ * names the button to press again.
  */
-async function settleOpenSales() {
+async function settleOpenSales(button = 'Sell') {
   for (const sale of openSales()) {
     let answer;
     try {
@@ -715,7 +735,7 @@ async function settleOpenSales() {
       throw new Error(
         error.status === 401
           ? "It isn't known yet whether the last sale was saved. Log out and in again: the till then says."
-          : "The till server does not answer, so it isn't known whether the last sale was saved. When it answers, press Sell again: the till looks first, so nothing is sold twice.",
+          : `The till server does not answer, so it isn't known whether the last sale was saved. When it answers, press ${button} again: the till looks first, so nothing is sold twice.`,
       );
     }
     if (sale.key !== state.openSaleOnScreen) {
@@ -740,13 +760,20 @@ function askAboutOpenSale(sale, answer) {
   const hasCart = state.cart.size > 0;
   $('open-sale-title').textContent = answer.saved ? 'The last sale was saved' : 'The last sale was not saved';
   $('open-sale-what').textContent = answer.saved
-    ? `Receipt ${answer.receipt.receiptNumber}, ${money(answer.receipt.total)}, sold by ${answer.soldBy} at ${new Date(answer.soldAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${whatIsSold(answer.receipt.items)}.`
+    ? `Receipt ${answer.receipt.receiptNumber}, ${money(answer.receipt.total)}, sold by ${answer.soldBy} at ${new Date(answer.soldAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${whatIsSold(answer.receipt.items)}. Paid: ${(answer.receipt.payments ?? []).map((p) => `${paymentLabel(p)} ${money(p.amount)}`).join(', ')}.`
     : `${sale.what}, ${money(sale.total)}.`;
-  $('open-sale-next').textContent = !answer.saved
-    ? `The till server did not get it. ${hasCart ? 'If its goods are not in the cart now and the customer has them, sell them again.' : 'If the customer has paid, sell it again.'}`
-    : hasCart
-      ? "Is the cart now for the next customer? Then it is kept, and Sell sells it. If it is still this sale, don't sell it again: show its receipt."
-      : "Don't sell it again.";
+  const paidAnotherWay = answer.saved && hasCart && methodsOf(state.payments) !== methodsOf(answer.receipt.payments ?? []);
+  const next = !answer.saved
+    ? [hasCart ? 'If its goods are not in the cart now and the customer has them, sell them again.' : 'If the customer has the goods, sell them again.']
+    : !hasCart
+      ? ["Don't sell it again."]
+      : [
+          'Same customer, nothing more: show its receipt. That empties the cart.',
+          'Next customer: keep the cart, and press Sell.',
+          'Same customer, more goods: keep the cart, and take out what is on this receipt.',
+          ...(paidAnotherWay ? ['Same customer, but paid another way than this: show its receipt, have it voided under Find sale, and sell it again.'] : []),
+        ];
+  $('open-sale-next').innerHTML = next.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
   $('open-sale-same').hidden = !answer.saved;
   $('open-sale-keep').hidden = !answer.saved;
   $('open-sale-close').hidden = answer.saved;
@@ -761,6 +788,9 @@ function answerOpenSale(showIt) {
   if (showIt) finishSale(answer.receipt);
   else focusScan();
 }
+
+/** The ways of paying, as one text to compare: the till says momo_mtn where a receipt says mobile_money and mtn. */
+const methodsOf = (payments) => payments.map((p) => (p.method === 'mobile_money' ? `momo_${p.network}` : p.method)).sort().join();
 
 const whatIsSold = (items) => items.map((item) => `${item.quantity} × ${item.name}`).join(', ');
 
@@ -803,21 +833,24 @@ async function checkout(approval) {
     const body = { checkoutKey: state.checkoutKey, ...cart, ...(approval ? { approval } : {}) };
     const key = state.checkoutKey;
     const sold = [...state.cart.values()].map((line) => ({ quantity: line.quantity, name: line.product.name }));
-    setOpenSales([...openSales(), { key, what: whatIsSold(sold), total: state.quote?.total ?? 0 }]);
+    noteOpenSale({ key, what: whatIsSold(sold), total: state.quote?.total ?? 0 });
     let receipt;
     try {
       receipt = await sendCheckout(body);
       if (!receipt.saleId) throw new Error('The answer broke off.');
     } catch (error) {
       if (saleRefused(error)) {
-        closeOpenSale(key, { reuseKey: error.body?.code !== 'given_up' });
+        closeOpenSale(key);
+        if (error.body?.code === 'given_up') dropCheckoutKey();
         throw error;
       }
+      dropCheckoutKey();
       if ($('approval-dialog').open) $('approval-dialog').close();
       state.openSaleOnScreen = key;
       if (!(await settleOpenSales())) return;
-      throw new Error('The till server did not get the sale, so it was not saved. Press Sell again.');
+      throw new Error(`The sale was not saved${error.status ? `: ${error.message}` : ''}. Press Sell again.`);
     }
+    dropCheckoutKey();
     closeOpenSale(key);
     finishSale(receipt);
   } catch (error) {
@@ -862,6 +895,11 @@ function submitApproval(event) {
   approvalHandler({ approverId: $('approval-user').value, pin: $('approval-pin').value, reason: $('approval-reason').value });
 }
 
+function paymentLabel(p) {
+  if (p.method === 'mobile_money') return `${(p.network ?? 'MoMo').toUpperCase()} MoMo`;
+  return PAYMENT_METHODS.find(([value]) => value === p.method)?.[1] ?? p.method;
+}
+
 function showReceipt(receipt) {
   state.lastSaleId = receipt.saleId;
   $('receipt-number').textContent = `Receipt ${receipt.receiptNumber}`;
@@ -874,14 +912,10 @@ function showReceipt(receipt) {
   parts.push(`<strong>Total ${money(receipt.total)}</strong>`);
   if (receipt.change > 0) parts.push(`Cash given ${money(receipt.tendered)} &middot; <strong>Change ${money(receipt.change)}</strong>`);
   $('receipt-totals').innerHTML = parts.join(' &middot; ');
-  const label = (p) => {
-    if (p.method === 'mobile_money') return `${(p.network ?? 'MoMo').toUpperCase()} MoMo`;
-    return PAYMENT_METHODS.find(([value]) => value === p.method)?.[1] ?? p.method;
-  };
   $('receipt-payments').innerHTML = (receipt.payments ?? [])
     .map(
       (p) =>
-        `<li>${escapeHtml(label(p))} ${money(p.amount)}${p.reference ? ` (ref ${escapeHtml(p.reference)})` : ''}${
+        `<li>${escapeHtml(paymentLabel(p))} ${money(p.amount)}${p.reference ? ` (ref ${escapeHtml(p.reference)})` : ''}${
           p.status === 'pending' ? ' — <strong>unconfirmed</strong>' : ''
         }</li>`,
     )
@@ -1584,8 +1618,8 @@ async function voidCart() {
   setCheckoutInFlight(true);
   try {
     // It may have been sold after all: then its receipt shows instead.
-    if (!(await settleOpenSales())) return;
-    await api('/api/cart/void', { method: 'POST', body: JSON.stringify({ lines: cartLines() }) });
+    if (!(await settleOpenSales('Void cart'))) return;
+    await apiWithin(SETTLE_WAIT_MS, '/api/cart/void', { method: 'POST', body: JSON.stringify({ lines: cartLines() }) });
   } catch (error) {
     $('checkout-error').textContent = error.message;
     return;
