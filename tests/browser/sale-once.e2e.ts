@@ -1,0 +1,258 @@
+import type { Page } from '@playwright/test';
+import { addToCart, count, expect, login, PIN, test, type Till } from './fixture.ts';
+
+/**
+ * A sale whose answer gets lost is recorded once, and the next customer's sale is never taken for it.
+ * The till asks the till server what became of it, before it sends any other sale.
+ */
+const SOAP = 'Key Soap Bar';
+const NOT_KNOWN = "The till server does not answer, so it isn't known whether the last sale was saved. When it answers, press Sell again: the till looks first, so nothing is sold twice.";
+const sales = (till: Till) => count(till.db, "SELECT COUNT(*) AS n FROM sales WHERE kind = 'sale'");
+const error = (page: Page) => page.locator('#checkout-error');
+const asked = (page: Page) => page.locator('#open-sale');
+const receipt = (page: Page) => page.locator('#receipt');
+
+type Lost = 'saved' | 'saved, broken off' | 'never arrived';
+/** The next sale gets no answer. */
+async function loseAnswer(page: Page, how: Lost): Promise<void> {
+  await page.route('**/api/checkout', async (route) => {
+    if (how === 'never arrived') return route.abort('connectionreset');
+    const answer = await route.fetch();
+    if (how === 'saved') return route.abort('connectionreset');
+    return route.fulfill({ status: 201, contentType: 'application/json', body: (await answer.text()).slice(0, 20) });
+  }, { times: 1 });
+}
+/** The till server can't be asked either, until the function that comes back is called. */
+async function silence(page: Page): Promise<() => Promise<void>> {
+  await page.route('**/api/checkout/settle', (route) => route.abort('connectionrefused'));
+  return () => page.unroute('**/api/checkout/settle');
+}
+async function soapWithoutAnswer(page: Page, how: Lost): Promise<() => Promise<void>> {
+  const answers = await silence(page);
+  await addToCart(page, SOAP);
+  await loseAnswer(page, how);
+  await page.click('#checkout');
+  await expect(error(page)).toHaveText(NOT_KNOWN);
+  return answers;
+}
+async function sellSoap(page: Page): Promise<void> {
+  await addToCart(page, SOAP);
+  await page.click('#checkout');
+  await expect(receipt(page)).toBeVisible();
+  await page.click('#receipt-close');
+}
+
+for (const how of ['saved', 'saved, broken off'] as const) {
+  test(`${how}: the till finds the sale by itself and shows its receipt`, async ({ page, till }) => {
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    await addToCart(page, SOAP);
+    await loseAnswer(page, how);
+    await page.click('#checkout');
+    await expect(receipt(page)).toBeVisible();
+    await page.click('#receipt-close');
+    await expect(page.locator('#cart-empty')).toBeVisible();
+    expect(sales(till)).toBe(1);
+    await sellSoap(page); // the next customer buys the same
+    expect(sales(till)).toBe(2);
+  });
+}
+
+test('never arrived: the till says that it is not saved, and Sell again sells it once', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, SOAP);
+  await loseAnswer(page, 'never arrived');
+  await page.click('#checkout');
+  await expect(error(page)).toHaveText('The till server did not get the sale, so it was not saved. Press Sell again.');
+  await page.click('#checkout');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(1);
+});
+
+test('not known, nothing changed: Sell again shows the receipt of the saved sale', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await page.click('#checkout');
+  await expect(error(page)).toHaveText(NOT_KNOWN);
+  await answers();
+  await page.click('#checkout');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(1);
+});
+
+test('not known, then the payment is changed: the till asks, and the sale is recorded once', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await page.fill('.pay-tendered', '20');
+  await answers();
+  await page.click('#checkout');
+  await expect(asked(page)).toContainText('The last sale was saved');
+  await expect(asked(page)).toContainText('1 × Key Soap Bar');
+  await expect(asked(page)).toContainText('Ama Cashier');
+  // Esc is no answer: it is asked again.
+  await page.keyboard.press('Escape');
+  await page.click('#checkout');
+  await page.click('#open-sale-same');
+  await expect(receipt(page)).toBeVisible();
+  await page.click('#receipt-close');
+  await expect(page.locator('#cart-empty')).toBeVisible();
+  expect(sales(till)).toBe(1);
+});
+
+for (const how of ['saved', 'never arrived'] as const) {
+  test(`${how}, not known, and the next customer buys the same: that is another sale`, async ({ page, till }) => {
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    const answers = await soapWithoutAnswer(page, how);
+    await page.click('[data-cart="del"]');
+    await answers();
+    await addToCart(page, SOAP);
+    await page.click('#checkout');
+    await expect(asked(page)).toContainText(how === 'saved' ? 'The last sale was saved' : 'The last sale was not saved');
+    const before = sales(till);
+    await page.click(how === 'saved' ? '#open-sale-keep' : '#open-sale-close');
+    await expect(page.locator('#cart-lines li')).toHaveCount(1);
+    await page.click('#checkout');
+    await expect(receipt(page)).toBeVisible();
+    expect(sales(till)).toBe(before + 1);
+  });
+}
+
+test('F5: the till says that the last sale was saved, and the next one is another sale', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await answers();
+  await page.reload();
+  await expect(asked(page)).toContainText('The last sale was saved');
+  await page.click('#open-sale-same');
+  await expect(receipt(page)).toBeVisible();
+  await page.click('#receipt-close');
+  expect(sales(till)).toBe(1);
+  await page.reload();
+  await expect(page.locator('#till-view')).toBeVisible();
+  await sellSoap(page);
+  expect(sales(till)).toBe(2);
+});
+
+test('F5 while a sale is on its way: a sale that never arrived is told, and is not saved later', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, SOAP);
+  await page.route('**/api/checkout', () => undefined, { times: 1 }); // it hangs
+  await page.click('#checkout');
+  await expect(page.locator('#checkout')).toBeDisabled();
+  await page.reload();
+  await expect(asked(page)).toContainText('The last sale was not saved');
+  await expect(asked(page)).toContainText('1 × Key Soap Bar');
+  await page.click('#open-sale-close');
+  await sellSoap(page);
+  expect(sales(till)).toBe(1);
+});
+
+test('another cashier logs in: they are told, and their own sale of the same goods is recorded', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await page.click('#logout');
+  await answers();
+  await login(page, till, 'Kofi Manager', PIN.manager);
+  await expect(asked(page)).toContainText('Ama Cashier');
+  await page.click('#open-sale-keep');
+  await sellSoap(page);
+  const sellers = till.db.prepare("SELECT u.full_name AS name FROM sales s JOIN users u ON u.user_id = s.cashier_id WHERE s.kind = 'sale' ORDER BY s.created_at").all();
+  expect(sellers.map((row: any) => row.name)).toEqual(['Ama Cashier', 'Kofi Manager']);
+});
+
+test('another cashier logs in while the till server is silent: they are told at their first sale', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await page.click('#logout');
+  await login(page, till, 'Kofi Manager', PIN.manager);
+  await addToCart(page, SOAP);
+  await answers();
+  await page.click('#checkout');
+  await expect(asked(page)).toContainText('Ama Cashier');
+  await page.click('#open-sale-keep');
+  await page.click('#checkout');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(2);
+});
+
+test('voiding a cart whose sale was saved after all shows the receipt instead', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  page.on('dialog', (dialog) => void dialog.accept());
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await page.click('#void-cart');
+  await expect(error(page)).toHaveText(NOT_KNOWN);
+  await expect(page.locator('#cart-lines li')).toHaveCount(1);
+  await answers();
+  await page.click('#void-cart');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(1);
+  expect(count(till.db, "SELECT COUNT(*) AS n FROM audit_log WHERE action LIKE '%void%'")).toBe(0);
+});
+
+test('while a sale is on its way its cart cannot be changed, and a refused one can be again', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, SOAP);
+  let go = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  await page.route('**/api/checkout', async (route) => {
+    await held;
+    await route.fulfill({ status: 409, json: { error: 'not enough stock' } });
+  }, { times: 1 });
+  const locked = () => page.evaluate(() => [...(globalThis as any).document.querySelectorAll('#till-view [inert]')].map((element: any) => element.id));
+  await page.click('#checkout');
+  await expect.poll(locked).toEqual(expect.arrayContaining(['product-search-form', 'catalog', 'cart-lines', 'payment-lines', 'add-payment', 'void-cart', 'logout']));
+  go();
+  await expect(error(page)).toHaveText('not enough stock');
+  expect(await locked()).toEqual([]);
+  await sellSoap(page);
+  expect(sales(till)).toBe(1);
+});
+
+test('on a small phone the question fits, with both answers in view', async ({ page, till }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await answers();
+  await page.reload();
+  for (const button of ['#open-sale-same', '#open-sale-keep']) {
+    await expect(page.locator(button)).toBeInViewport({ ratio: 1 });
+  }
+  expect(await asked(page).evaluate((dialog: any) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
+});
+
+/** These two count sales only, whatever the till says. */
+const answered = (page: Page) => page.locator('#receipt[open], #open-sale[open]');
+
+test('counted: a lost answer and a changed payment never make two sales', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, SOAP);
+  await silence(page);
+  await loseAnswer(page, 'saved');
+  await page.click('#checkout');
+  await expect(error(page)).not.toBeEmpty();
+  await page.unroute('**/api/checkout/settle');
+  await page.fill('.pay-tendered', '20');
+  await page.click('#checkout');
+  await expect(answered(page)).toBeVisible();
+  expect(sales(till)).toBe(1);
+});
+
+test("counted: after a lost answer and a new login, the next customer's same sale is recorded", async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, SOAP);
+  await silence(page);
+  await loseAnswer(page, 'saved');
+  await page.click('#checkout');
+  await expect(error(page)).not.toBeEmpty();
+  await page.click('#logout');
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await page.unroute('**/api/checkout/settle');
+  await addToCart(page, SOAP);
+  await page.click('#checkout');
+  await expect(answered(page)).toBeVisible();
+  if (await asked(page).isVisible()) {
+    await page.click('#open-sale-keep');
+    await page.click('#checkout');
+    await expect(receipt(page)).toBeVisible();
+  }
+  expect(sales(till)).toBe(2);
+});
