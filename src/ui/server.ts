@@ -193,6 +193,11 @@ class PinAttemptLimiter {
 interface RouteContext {
   db: Db;
   sessions: Map<string, Session>;
+  /**
+   * Checkout keys whose till was told "not saved": such a sale may still be on its way, and is refused.
+   * In memory is enough: a request can't outlive the server process it was sent to.
+   */
+  givenUpCheckouts: Set<string>;
   localDeviceId: string | undefined;
   loopback: ReadonlySet<string>;
   sessionIdleMs: number;
@@ -224,6 +229,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
   const context: RouteContext = {
     db,
     sessions: new Map<string, Session>(),
+    givenUpCheckouts: new Set<string>(),
     localDeviceId: options.deviceId,
     loopback: new Set(options.loopbackAddresses ?? DEFAULT_LOOPBACK),
     sessionIdleMs: options.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS,
@@ -885,7 +891,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     // key already used returns that sale (same cart) or is refused (other cart),
     // before anything else is checked or written.
     const checkoutKey = body.checkoutKey === undefined ? null : body.checkoutKey;
-    if (checkoutKey !== null && (typeof checkoutKey !== 'string' || !/^[A-Za-z0-9_.:-]{8,128}$/.test(checkoutKey))) {
+    if (checkoutKey !== null && (typeof checkoutKey !== 'string' || !CHECKOUT_KEY.test(checkoutKey))) {
       return respondJson(res, 400, { error: 'checkoutKey must be 8-128 letters, digits or _.:-' });
     }
     const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan })).digest('hex');
@@ -893,6 +899,10 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (checkoutKey) {
       const replay = replayCheckout(db, checkoutKey, requestHash, owner);
       if (replay) return respondJson(res, replay.status, replay.body);
+      // Nothing from here to the sale's transaction waits, so the key can't be given up in between.
+      if (context.givenUpCheckouts.has(checkoutKey)) {
+        return respondJson(res, 409, { code: 'given_up', error: 'the till was told that this sale is not saved: press Sell again' });
+      }
     }
 
     // 2. Price the cart (writes nothing) to learn which approvals it needs.
@@ -1101,6 +1111,19 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         cashierName: r.cashier_name ?? 'Unknown',
       })),
     );
+  }
+
+  // A till that got no answer to a sale asks what became of it. Either it is saved, or it never will be.
+  // Whoever is logged in may ask: the key is random and only the browser that sent the sale has it.
+  if (method === 'POST' && url === '/api/checkout/settle') {
+    const { checkoutKey } = await readJson(req);
+    if (typeof checkoutKey !== 'string' || !CHECKOUT_KEY.test(checkoutKey)) {
+      return respondJson(res, 400, { error: 'checkoutKey must be 8-128 letters, digits or _.:-' });
+    }
+    const saved = savedCheckout(db, checkoutKey);
+    if (saved) return respondJson(res, 200, { saved: true, ...saved });
+    context.givenUpCheckouts.add(checkoutKey);
+    return respondJson(res, 200, { saved: false });
   }
 
   if (method === 'POST' && url === '/api/cart/void') {
@@ -1573,6 +1596,20 @@ function refundAnswer(db: Db, refund: { sale_id: string; receipt_number: string;
     reference: paidBack.length === 1 ? paidBack[0]!.provider_ref : null,
     payouts: paidBack.map((p) => ({ refundMethod: refundMethodName(p.method, p.provider), amount: p.amount, reference: p.provider_ref })),
   };
+}
+
+const CHECKOUT_KEY = /^[A-Za-z0-9_.:-]{8,128}$/;
+
+/** The sale saved under this key, as its receipt, and who sold it when. */
+function savedCheckout(db: Db, checkoutKey: string): { receipt: unknown; soldBy: string; soldAt: string } | undefined {
+  const stored = get<{ response_json: string; full_name: string; created_at: string }>(
+    db,
+    `SELECT r.response_json, u.full_name, s.created_at
+       FROM checkout_requests r JOIN sales s ON s.sale_id = r.sale_id JOIN users u ON u.user_id = s.cashier_id
+      WHERE r.checkout_key = ?`,
+    checkoutKey,
+  );
+  return stored && { receipt: JSON.parse(stored.response_json), soldBy: stored.full_name, soldAt: stored.created_at };
 }
 
 function replayCheckout(

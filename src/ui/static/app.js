@@ -53,6 +53,8 @@ const state = {
   checkoutKey: null,
   checkoutFingerprint: null,
   checkoutInFlight: false,
+  /** Key of a sale without an answer whose cart is on the screen, untouched. */
+  openSaleOnScreen: null,
   /** The refund being filled in: { sale, kind, lines, total }. Null when there is none. */
   refund: null,
   refundInFlight: false,
@@ -190,6 +192,8 @@ async function showTill() {
   await refreshProducts();
   await refreshShift();
   focusScan();
+  // Still silent: Sell asks again.
+  settleOpenSales().catch(() => undefined);
 }
 
 /** Only buttons that work, and only for roles the server allows (it re-checks). */
@@ -462,6 +466,7 @@ function cartLines() {
 }
 
 function renderCart() {
+  state.openSaleOnScreen = null;
   const lines = [...state.cart.values()];
   $('cart-lines').innerHTML = lines
     .map(({ product, quantity, discount, overridePrice }) => {
@@ -563,6 +568,7 @@ function paymentsTotal() {
 }
 
 function renderPayments() {
+  state.openSaleOnScreen = null;
   $('payment-lines').innerHTML = state.payments
     .map(
       (p, index) => `
@@ -642,7 +648,7 @@ const BUSY_RETRY_DELAYS_MS = [400, 1200];
 async function sendCheckout(body) {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await api('/api/checkout', { method: 'POST', body: JSON.stringify(body) });
+      return await apiWithin(CHECKOUT_WAIT_MS, '/api/checkout', { method: 'POST', body: JSON.stringify(body) });
     } catch (error) {
       if (!(error.status === 503 && error.body?.retryable) || attempt >= BUSY_RETRY_DELAYS_MS.length) throw error;
       await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_DELAYS_MS[attempt]));
@@ -664,13 +670,128 @@ function showRefused(text) {
   }
 }
 
+/* ------------------------------------------------- sales without an answer */
+
+/**
+ * The sales this till has sent and not heard about: { key, what, total }. Written before a sale is
+ * sent, and in localStorage, so neither F5 nor a new login forgets one. While there is one, no other
+ * sale is sent: first the till server says what became of it. A sale that it says is not saved is
+ * refused if it arrives later, so whatever is sold next can't be the same sale again.
+ */
+const OPEN_SALES_KEY = 'till-open-sales';
+const CHECKOUT_WAIT_MS = 20_000;
+const SETTLE_WAIT_MS = 8_000;
+
+function openSales() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(OPEN_SALES_KEY) ?? '[]');
+    return kept.filter((sale) => /^[A-Za-z0-9_.:-]{8,128}$/.test(sale?.key));
+  } catch {
+    return [];
+  }
+}
+const setOpenSales = (sales) => localStorage.setItem(OPEN_SALES_KEY, JSON.stringify(sales));
+
+/** It is known what became of the sale. Its key isn't used again, unless the till server refused the sale. */
+function closeOpenSale(key, { reuseKey = false } = {}) {
+  setOpenSales(openSales().filter((sale) => sale.key !== key));
+  if (!reuseKey && state.checkoutKey === key) state.checkoutKey = state.checkoutFingerprint = null;
+}
+
+/** The till server looked at the sale and refused it, or was too busy to save it: it is not saved. */
+const saleRefused = ({ status, body }) => (status >= 400 && status < 500) || (status === 503 && Boolean(body?.retryable));
+
+/**
+ * Asks what became of the sales without an answer. True: nothing is open, and Sell may go on.
+ * False: the cashier was shown something and decides. Throws when the till server doesn't say.
+ */
+async function settleOpenSales() {
+  for (const sale of openSales()) {
+    let answer;
+    try {
+      answer = await apiWithin(SETTLE_WAIT_MS, '/api/checkout/settle', { method: 'POST', body: JSON.stringify({ checkoutKey: sale.key }) });
+      if (typeof answer.saved !== 'boolean') throw new Error('The answer broke off.');
+    } catch (error) {
+      throw new Error(
+        error.status === 401
+          ? "It isn't known yet whether the last sale was saved. Log out and in again: the till then says."
+          : "The till server does not answer, so it isn't known whether the last sale was saved. When it answers, press Sell again: the till looks first, so nothing is sold twice.",
+      );
+    }
+    if (sale.key !== state.openSaleOnScreen) {
+      askAboutOpenSale(sale, answer);
+      return false;
+    }
+    closeOpenSale(sale.key);
+    if (answer.saved) {
+      finishSale(answer.receipt);
+      return false;
+    }
+  }
+  return true;
+}
+
+let askedAbout = null;
+
+/** The cart on the screen is another one than the open sale's, or has been changed: only the cashier knows whose it is. */
+function askAboutOpenSale(sale, answer) {
+  if ($('open-sale').open) return;
+  askedAbout = { sale, answer };
+  const hasCart = state.cart.size > 0;
+  $('open-sale-title').textContent = answer.saved ? 'The last sale was saved' : 'The last sale was not saved';
+  $('open-sale-what').textContent = answer.saved
+    ? `Receipt ${answer.receipt.receiptNumber}, ${money(answer.receipt.total)}, sold by ${answer.soldBy} at ${new Date(answer.soldAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${whatIsSold(answer.receipt.items)}.`
+    : `${sale.what}, ${money(sale.total)}.`;
+  $('open-sale-next').textContent = !answer.saved
+    ? `The till server did not get it. ${hasCart ? 'If its goods are not in the cart now and the customer has them, sell them again.' : 'If the customer has paid, sell it again.'}`
+    : hasCart
+      ? "Is the cart now for the next customer? Then it is kept, and Sell sells it. If it is still this sale, don't sell it again: show its receipt."
+      : "Don't sell it again.";
+  $('open-sale-same').hidden = !answer.saved;
+  $('open-sale-keep').hidden = !answer.saved;
+  $('open-sale-close').hidden = answer.saved;
+  $('open-sale').showModal();
+}
+
+/** What the cashier chose. Esc chooses nothing, and it is asked again. */
+function answerOpenSale(showIt) {
+  const { sale, answer } = askedAbout;
+  $('open-sale').close();
+  closeOpenSale(sale.key);
+  if (showIt) finishSale(answer.receipt);
+  else focusScan();
+}
+
+const whatIsSold = (items) => items.map((item) => `${item.quantity} × ${item.name}`).join(', ');
+
+/** The sale of the cart on the screen is saved. */
+function finishSale(receipt) {
+  if ($('approval-dialog').open) $('approval-dialog').close();
+  state.cart.clear();
+  resetPayments();
+  renderCart();
+  showReceipt(receipt);
+  refreshProducts();
+  refreshShift();
+}
+
+/** What a sale is made of, and who sells it. */
+const SALE_PARTS = ['product-search-form', 'catalog', 'cart-lines', 'payment-lines', 'add-payment', 'void-cart', 'logout'];
+
+/** While a sale is on its way nothing of it can be changed: what is added now would vanish with the cart. */
+function setCheckoutInFlight(inFlight) {
+  state.checkoutInFlight = inFlight;
+  for (const part of SALE_PARTS) $(part).inert = inFlight;
+  updateRemaining();
+}
+
 async function checkout(approval) {
   if (state.checkoutInFlight) return;
   $('checkout-error').textContent = '';
-  state.checkoutInFlight = true;
-  $('checkout').disabled = true;
+  setCheckoutInFlight(true);
   // Preparing the sale is inside the try too: if it fails, the cashier sees why.
   try {
+    if (!(await settleOpenSales())) return;
     const cart = { lines: cartLines(), payments: paymentPayload() };
     // The same cart resent (a retry, or with a manager's approval) keeps its key,
     // so the server returns the sale it already made instead of a second one.
@@ -680,16 +801,25 @@ async function checkout(approval) {
       state.checkoutFingerprint = fingerprint;
     }
     const body = { checkoutKey: state.checkoutKey, ...cart, ...(approval ? { approval } : {}) };
-    const receipt = await sendCheckout(body);
-    state.checkoutKey = null;
-    state.checkoutFingerprint = null;
-    $('approval-dialog').close();
-    state.cart.clear();
-    resetPayments();
-    renderCart();
-    showReceipt(receipt);
-    refreshProducts();
-    refreshShift();
+    const key = state.checkoutKey;
+    const sold = [...state.cart.values()].map((line) => ({ quantity: line.quantity, name: line.product.name }));
+    setOpenSales([...openSales(), { key, what: whatIsSold(sold), total: state.quote?.total ?? 0 }]);
+    let receipt;
+    try {
+      receipt = await sendCheckout(body);
+      if (!receipt.saleId) throw new Error('The answer broke off.');
+    } catch (error) {
+      if (saleRefused(error)) {
+        closeOpenSale(key, { reuseKey: error.body?.code !== 'given_up' });
+        throw error;
+      }
+      if ($('approval-dialog').open) $('approval-dialog').close();
+      state.openSaleOnScreen = key;
+      if (!(await settleOpenSales())) return;
+      throw new Error('The till server did not get the sale, so it was not saved. Press Sell again.');
+    }
+    closeOpenSale(key);
+    finishSale(receipt);
   } catch (error) {
     if (error.body?.code === 'approval_required') return askApproval(error.message);
     if (error.body?.code === 'approval_rejected') {
@@ -697,15 +827,13 @@ async function checkout(approval) {
       return;
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
-    // The key is kept (same cart, same fingerprint), so Sell again cannot sell twice.
     showRefused(
       error.body?.retryable
         ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
         : error.message,
     );
   } finally {
-    state.checkoutInFlight = false;
-    updateRemaining();
+    setCheckoutInFlight(false);
   }
 }
 
@@ -1450,12 +1578,19 @@ async function submitRefund(event) {
 }
 
 async function voidCart() {
+  if (state.checkoutInFlight) return;
   if (!confirm('Void this cart? Nothing has been sold; the items go back on the shelf.')) return;
+  $('checkout-error').textContent = '';
+  setCheckoutInFlight(true);
   try {
+    // It may have been sold after all: then its receipt shows instead.
+    if (!(await settleOpenSales())) return;
     await api('/api/cart/void', { method: 'POST', body: JSON.stringify({ lines: cartLines() }) });
   } catch (error) {
     $('checkout-error').textContent = error.message;
     return;
+  } finally {
+    setCheckoutInFlight(false);
   }
   state.cart.clear();
   resetPayments();
@@ -1477,6 +1612,9 @@ $('backup-now').addEventListener('click', backupNow);
 $('logout').addEventListener('click', () => api('/api/logout', { method: 'POST' }).finally(showLogin));
 $('open-shift').addEventListener('click', openShift);
 $('checkout').addEventListener('click', () => checkout());
+$('open-sale-same').addEventListener('click', () => answerOpenSale(true));
+$('open-sale-keep').addEventListener('click', () => answerOpenSale(false));
+$('open-sale-close').addEventListener('click', () => answerOpenSale(false));
 $('receipt-close').addEventListener('click', () => $('receipt').close());
 // However the receipt closes (button or Esc), the next scan goes in the box.
 $('receipt').addEventListener('close', focusScan);
@@ -1544,6 +1682,7 @@ $('catalog').addEventListener('click', (event) => {
   }
 });
 $('payment-lines').addEventListener('input', (event) => {
+  state.openSaleOnScreen = null;
   const row = event.target.closest('.payment-line');
   if (!row) return;
   const payment = state.payments[Number(row.dataset.index)];
@@ -1553,6 +1692,7 @@ $('payment-lines').addEventListener('input', (event) => {
   updateRemaining();
 });
 $('payment-lines').addEventListener('change', (event) => {
+  state.openSaleOnScreen = null;
   if (!event.target.classList.contains('pay-method')) return;
   const row = event.target.closest('.payment-line');
   state.payments[Number(row.dataset.index)].method = event.target.value;

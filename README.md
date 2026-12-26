@@ -202,6 +202,12 @@ npm run till:restore
   is recorded, and how it goes back. **Void sale** refunds everything left.
   **Void cart** clears a sale not yet made, no PIN needed. The sales report
   shows refunds on their own rows and totals.
+- **A sale without an answer** (the network or the server PC drops out after
+  **Sell**): the till asks the till server what became of it before it sells
+  anything else, also after F5 or when another cashier logs in. It shows the
+  receipt of a saved sale, or says that nothing was saved. If the cart has
+  changed meanwhile, it asks whether the cart is for the next customer. As
+  long as the server PC is silent, that till can't sell.
 - **Cash-up:** **Close shift** asks for a count of each Ghana cedi note and
   coin, without showing what the drawer should hold. A difference over the
   cash-up limit (GHS 5.00 unless a manager changes it in **Manage**) needs a
