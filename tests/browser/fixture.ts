@@ -196,6 +196,7 @@ export async function login(page: Page, till: Till, name: string, pin: string): 
  * one Manage button in the old look, which shows them all. A tab under "Show more" counts.
  */
 export async function openForm(page: Page, form: 'staff-form' | 'product-form' | 'stock-form' | 'cash-limit-form' | 'import-section' | 'backup-section'): Promise<void> {
+  await expect(page.locator('#till-view')).toBeVisible();
   if (await page.locator('#manage-dialog').evaluate((dialog: any) => dialog.open)) await page.click('#manage-close');
   // A folded menu, as on a phone, has no tabs for the forms.
   const folded = page.locator('.brand-menu-button[aria-expanded="false"]');

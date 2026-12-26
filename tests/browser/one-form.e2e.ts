@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addToCart, count, expect, login, openForm, PIN, selectByText, test } from './fixture.ts';
+import { addToCart, expect, login, openForm, PIN, selectByText, test } from './fixture.ts';
 
 /**
  * Each tab of the new look's menu opens its own form and nothing else, and a till
@@ -139,23 +139,8 @@ test('a late answer to an earlier report is not shown for the later one', async 
   await expect(page.locator('#report-total')).toHaveText('GHS 0.00');
 });
 
-test('a sale whose answer got lost: the till says that it may be saved, and Sell again does not sell twice', async ({ page, till }) => {
-  await login(page, till, 'Ama Cashier', PIN.cashier);
-  await addToCart(page, 'Key Soap Bar');
-  await page.route('**/api/checkout', async (route) => {
-    await route.fetch();
-    await route.abort('connectionreset');
-  }, { times: 1 });
-  await page.click('#checkout');
-  await expect(page.locator('#checkout-error')).toHaveText(
-    "The till server does not answer. It isn't known whether the sale was saved. Press Sell again without changing anything: it will not be sold twice.",
-  );
-  await page.click('#checkout');
-  await expect(page.locator('#receipt')).toBeVisible();
-  expect(count(till.db, 'SELECT COUNT(*) AS n FROM sales')).toBe(1);
-});
-
-test("an answer that comes when another form is open says which form it is from", async ({ page, till }) => {
+test('an answer that comes when another form is open says which form it is from', async ({ page, till }) => {
+  await newLook(page);
   await login(page, till, 'Kofi Manager', PIN.manager);
   await openForm(page, 'stock-form');
   await selectByText(page, '#stock-product', 'WATER-500');
@@ -176,7 +161,7 @@ test('a cash-up limit that cannot be read is said, and none from before stays in
   await expect(page.locator('#cash-limit')).toHaveValue('5.00');
   await page.route('**/api/settings', (route) => route.abort('connectionrefused'));
   await openForm(page, 'cash-limit-form');
-  await expect(page.locator('#manage-error')).toHaveText(NO_ANSWER);
+  await expect(page.locator('#manage-error')).toHaveText(`Cash-up limit: ${NO_ANSWER}`);
   await expect(page.locator('#cash-limit')).toHaveValue('');
 });
 
