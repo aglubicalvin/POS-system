@@ -69,8 +69,7 @@ const escapeHtml = (text) =>
 /** This PC's till credential, given once when an admin paired it. */
 const DEVICE_KEY = 'till-device';
 
-const SILENT = 'The till server does not answer.';
-const NO_ANSWER = `${SILENT} Check that the server PC is on and connected.`;
+const NO_ANSWER = 'The till server does not answer. Check that the server PC is on and connected.';
 
 export async function api(path, options = {}) {
   const headers = { 'content-type': 'application/json' };
@@ -79,7 +78,7 @@ export async function api(path, options = {}) {
   if (device) headers['x-till-device'] = device;
   const response = await fetch(path, { ...options, headers }).catch((error) => {
     // The browser's own words for this are "Failed to fetch". A call given up on keeps its reason.
-    throw error instanceof TypeError ? Object.assign(new Error(NO_ANSWER, { cause: error }), { noAnswer: true }) : error;
+    throw error instanceof TypeError ? new Error(NO_ANSWER, { cause: error }) : error;
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -709,9 +708,7 @@ async function checkout(approval) {
     showRefused(
       error.body?.retryable
         ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
-        : error.noAnswer
-          ? `${SILENT} It isn't known whether the sale was saved. Press Sell again without changing anything: it will not be sold twice.`
-          : error.message,
+        : error.message,
     );
   } finally {
     state.checkoutInFlight = false;
@@ -826,7 +823,10 @@ function openManage() {
   $('cash-limit').value = '';
   api('/api/settings')
     .then((settings) => ($('cash-limit').value = toGhsText(settings.cashVarianceLimit)))
-    .catch((error) => only === 'cash-limit-form' && ($('manage-error').textContent = error.message));
+    .catch((error) => {
+      // Not over what another form has said meanwhile.
+      if (!$('cash-limit-form').hidden && !$('manage-error').textContent) $('manage-error').textContent = `Cash-up limit: ${error.message}`;
+    });
   $('manage-dialog').showModal();
 }
 
