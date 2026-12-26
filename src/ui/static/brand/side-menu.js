@@ -56,7 +56,7 @@ export const ICONS = {
 
 /**
  * The menu, in order. Each tab either shows a page (page), is one of the
- * till's own buttons moved here (button), or opens Manage at a form (manage).
+ * till's own buttons moved here (button), or opens Manage with one form only (manage).
  */
 export const SECTIONS = [
   {
@@ -74,7 +74,7 @@ export const SECTIONS = [
     id: 'stock',
     title: 'Stock',
     items: [
-      { key: 'products', label: 'Products', icon: 'products', roles: MANAGERS, button: 'manage', target: 'product-form' },
+      { key: 'products', label: 'Products', icon: 'products', roles: MANAGERS, button: 'manage', form: 'product-form' },
       { key: 'goods', label: 'Goods received', icon: 'goods', roles: MANAGERS, manage: 'stock-form' },
       { key: 'suppliers', label: 'Suppliers', icon: 'suppliers', roles: MANAGERS, page: 'suppliers' },
     ],
@@ -275,6 +275,7 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
       button.classList.add('till-tab');
       button.innerHTML = tabInner(item);
       button.setAttribute('aria-label', item.label);
+      if (item.form) button.dataset.form = item.form;
       moved[item.key] = button;
     }
   }
@@ -286,14 +287,15 @@ export function mountMenu(doc, { menuButton, details, onUser }) {
   }
   const cashierName = doc.getElementById('cashier-name');
 
-  // A tab that opens Manage scrolls it to its form once the dialog is open.
+  // The Products tab is the till's own Manage button. The other tabs press it for their own form.
   const openManageAt = (formId) => {
     const manage = doc.getElementById('manage');
     if (!manage) return;
-    if (!doc.getElementById('manage-dialog')?.open) manage.click();
-    win.requestAnimationFrame(() => doc.getElementById(formId)?.scrollIntoView({ block: 'start' }));
+    const own = manage.dataset.form;
+    manage.dataset.form = formId;
+    manage.click();
+    manage.dataset.form = own;
   };
-  moved.products?.addEventListener('click', () => win.requestAnimationFrame(() => doc.getElementById('product-form')?.scrollIntoView({ block: 'start' })));
 
   let user = null;
   let state = readMenuState(null);

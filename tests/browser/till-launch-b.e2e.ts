@@ -1,4 +1,4 @@
-import { addToCart, count, expect, login, onHand, PIN, selectByText, setPayment, test } from './fixture.ts';
+import { addToCart, count, expect, login, onHand, openForm, PIN, selectByText, setPayment, test } from './fixture.ts';
 
 /**
  * Launch run B at the till: receipts, refunds and voids. The till's printer
@@ -95,7 +95,7 @@ test('22. voiding a cart that was never sold needs no PIN and is logged', async 
 
 test('23. an admin previews the example products file, imports it, then the opening stock; a second import is refused', async ({ page, till }) => {
   await login(page, till, 'Esi Admin', PIN.admin);
-  await page.click('#manage');
+  await openForm(page, 'import-section');
   await page.setInputFiles('#import-file', 'docs/import/products-example.csv');
   await page.click('#import-preview');
   await expect(page.locator('#import-summary')).toHaveText('10 row(s) look good. Press Import to save them.');
@@ -205,7 +205,7 @@ test('26. a barcode scanner (fast keys + Enter) adds the product, +1 if already 
   await expect(line.locator('.qty')).toHaveText('2');
 
   await scan('1234567890128');
-  await expect(page.locator('#scan-message')).toHaveText('No product has barcode 1234567890128. Check the number, or add the product in Manage.');
+  await expect(page.locator('#scan-message')).toHaveText('No product has barcode 1234567890128. Check the number, or ask a manager to add the product.');
   await expect(page.locator('#cart-lines li')).toHaveCount(1);
 
   // A typed SKU and Enter works the same; typing filters the products shown.

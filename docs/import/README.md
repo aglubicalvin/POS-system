@@ -1,7 +1,7 @@
 # Importing the shop's products and opening stock
 
-An admin imports two CSV files from **Manage > Import products or opening
-stock**: first the products, then how many of each are on the shelf. Both are
+An admin imports two CSV files from **Data import** in the menu (in the old
+look: **Manage**): first the products, then how many of each are on the shelf. Both are
 previewed before anything is saved.
 
 Customers and hire purchase contracts are **not** imported. Customers are typed in under
@@ -47,7 +47,7 @@ says which line it is on.
 ## Steps at the shop
 
 1. Fill in the products file from the template. Keep a copy.
-2. **Manage > Import**: choose **Products**, choose the file, press **Preview**.
+2. **Data import**: choose **Products**, choose the file, press **Preview**.
    Every row is listed. A row with a problem is red, and says what is wrong and
    on which line of the file.
 3. If any row has a problem, nothing is saved. Fix the file in the
@@ -67,7 +67,7 @@ it was imported and by whom. Every import is in the audit log.
 - At most 5,000 rows and 5 MB per file. Split a bigger catalogue into several
   files.
 - The import adds products. It does not change existing ones: change prices
-  in **Manage** (one product at a time) for now.
+  in the phone app (one product at a time) for now.
 - Barcode and serial-tracked are kept on the till PC (they are not yet part of
   the data synced to the server).
 - Imported barcodes can be scanned at the till: a USB barcode scanner (set
