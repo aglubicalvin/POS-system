@@ -40,6 +40,8 @@ const state = {
   token: sessionStorage.getItem('till-token'),
   user: JSON.parse(sessionStorage.getItem('till-user') ?? 'null'),
   users: [],
+  /** The only form that Manage shows. Undefined: it shows all of them. */
+  manageForm: undefined,
   products: [],
   /** productId -> { product, quantity, discount, overridePrice, overrideReason } (pesewas) */
   cart: new Map(),
@@ -67,7 +69,8 @@ const escapeHtml = (text) =>
 /** This PC's till credential, given once when an admin paired it. */
 const DEVICE_KEY = 'till-device';
 
-const NO_ANSWER = 'The till server does not answer. Check that the server PC is on and connected.';
+const SILENT = 'The till server does not answer.';
+const NO_ANSWER = `${SILENT} Check that the server PC is on and connected.`;
 
 export async function api(path, options = {}) {
   const headers = { 'content-type': 'application/json' };
@@ -76,7 +79,7 @@ export async function api(path, options = {}) {
   if (device) headers['x-till-device'] = device;
   const response = await fetch(path, { ...options, headers }).catch((error) => {
     // The browser's own words for this are "Failed to fetch". A call given up on keeps its reason.
-    throw error instanceof TypeError ? new Error(NO_ANSWER, { cause: error }) : error;
+    throw error instanceof TypeError ? Object.assign(new Error(NO_ANSWER, { cause: error }), { noAnswer: true }) : error;
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -706,7 +709,9 @@ async function checkout(approval) {
     showRefused(
       error.body?.retryable
         ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
-        : error.message,
+        : error.noAnswer
+          ? `${SILENT} It isn't known whether the sale was saved. Press Sell again without changing anything: it will not be sold twice.`
+          : error.message,
     );
   } finally {
     state.checkoutInFlight = false;
@@ -809,6 +814,7 @@ function wholeNumber(text, blank) {
 function openManage() {
   const isAdmin = state.user?.role === 'admin';
   const only = $('manage').dataset.form;
+  state.manageForm = only;
   for (const form of document.querySelectorAll('#manage-dialog > form, #manage-dialog > section')) {
     form.hidden = Boolean(only && form.id !== only) || ('adminOnly' in form.dataset && !isAdmin);
   }
@@ -817,9 +823,10 @@ function openManage() {
   $('manage-error').textContent = '';
   fillStockProducts();
   if (!$('backup-section').hidden) refreshBackupStatus();
+  $('cash-limit').value = '';
   api('/api/settings')
     .then((settings) => ($('cash-limit').value = toGhsText(settings.cashVarianceLimit)))
-    .catch(() => undefined);
+    .catch((error) => only === 'cash-limit-form' && ($('manage-error').textContent = error.message));
   $('manage-dialog').showModal();
 }
 
@@ -834,11 +841,15 @@ function fillStockProducts() {
 async function manageAction(work, done) {
   $('manage-message').textContent = '';
   $('manage-error').textContent = '';
+  const form = state.manageForm;
+  // Somebody may have opened another form by the time the answer is here.
+  const from = (text) => (form === state.manageForm ? text : `${$(form).querySelector('h4').textContent}: ${text}`);
   try {
     const result = await work();
-    $("manage-message").textContent = await done(result);
+    const text = await done(result);
+    $('manage-message').textContent = from(text);
   } catch (error) {
-    $('manage-error').textContent = error.message;
+    $('manage-error').textContent = from(error.message);
   }
 }
 
@@ -852,7 +863,8 @@ function addStaff(event) {
       }),
     (user) => {
       $('staff-form').reset();
-      state.users = [];
+      // Not waited for: somebody who doesn't hear that it is saved adds the person twice.
+      api('/api/users').then((users) => (state.users = users), () => undefined);
       return `${user.fullName} added as ${user.role}.`;
     },
   );
@@ -983,7 +995,10 @@ async function openReport() {
 
 const REPORT_TOTALS = ['total', 'refunds', 'net', 'received', 'unconfirmed', 'outstanding'];
 
+let reportSeq = 0;
+
 async function runReport() {
+  const seq = (reportSeq += 1);
   $('report-error').textContent = '';
   // If this one fails, figures from the report before must not pass for its answer.
   $('report-rows').innerHTML = '';
@@ -994,6 +1009,7 @@ async function runReport() {
   if ($('report-cashier').value) query.set('cashier', $('report-cashier').value);
   try {
     const report = await api(`/api/reports/sales?${query}`);
+    if (seq !== reportSeq) return;
     $('report-rows').innerHTML = report.sales
       .map(
         (s) => `<tr class="${s.kind === 'refund' ? 'refund-row' : ''}"><td>${escapeHtml(s.receiptNumber)}</td><td>${
@@ -1012,6 +1028,7 @@ async function runReport() {
     $('report-unconfirmed').textContent = money(report.totals.unconfirmed);
     $('report-outstanding').textContent = money(report.totals.outstanding);
   } catch (error) {
+    if (seq !== reportSeq) return;
     $('report-error').textContent = error.message;
   }
 }

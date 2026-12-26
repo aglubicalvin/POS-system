@@ -67,7 +67,7 @@ it was imported and by whom. Every import is in the audit log.
 - At most 5,000 rows and 5 MB per file. Split a bigger catalogue into several
   files.
 - The import adds products. It does not change existing ones: change prices
-  in **Manage** (one product at a time) for now.
+  in the phone app (one product at a time) for now.
 - Barcode and serial-tracked are kept on the till PC (they are not yet part of
   the data synced to the server).
 - Imported barcodes can be scanned at the till: a USB barcode scanner (set
