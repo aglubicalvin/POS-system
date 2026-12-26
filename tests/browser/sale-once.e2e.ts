@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addToCart, count, expect, login, PIN, test, type Till } from './fixture.ts';
+import { addToCart, count, expect, login, PIN, setPayment, test, type Till } from './fixture.ts';
 
 /**
  * A sale whose answer gets lost is recorded once, and the next customer's sale is never taken for it.
@@ -62,7 +62,7 @@ test('never arrived: the till says that it is not saved, and Sell again sells it
   await addToCart(page, SOAP);
   await loseAnswer(page, 'never arrived');
   await page.click('#checkout');
-  await expect(error(page)).toHaveText('The till server did not get the sale, so it was not saved. Press Sell again.');
+  await expect(error(page)).toHaveText('The sale was not saved. Press Sell again.');
   await page.click('#checkout');
   await expect(receipt(page)).toBeVisible();
   expect(sales(till)).toBe(1);
@@ -179,7 +179,7 @@ test('voiding a cart whose sale was saved after all shows the receipt instead', 
   page.on('dialog', (dialog) => void dialog.accept());
   const answers = await soapWithoutAnswer(page, 'saved');
   await page.click('#void-cart');
-  await expect(error(page)).toHaveText(NOT_KNOWN);
+  await expect(error(page)).toHaveText(NOT_KNOWN.replace('press Sell again', 'press Void cart again'));
   await expect(page.locator('#cart-lines li')).toHaveCount(1);
   await answers();
   await page.click('#void-cart');
@@ -219,7 +219,97 @@ test('on a small phone the question fits, with both answers in view', async ({ p
   expect(await asked(page).evaluate((dialog: any) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
 });
 
-/** These two count sales only, whatever the till says. */
+for (const then of ['the next customer buys the same', 'the payment is changed'] as const) {
+  test(`two windows: the other one has settled the sale, and in this one ${then}`, async ({ page, till }) => {
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    const answers = await soapWithoutAnswer(page, 'saved');
+    await answers();
+    const other = await page.context().newPage();
+    await login(other, till, 'Ama Cashier', PIN.cashier);
+    await other.click('#open-sale-keep');
+    await other.close();
+
+    if (then === 'the payment is changed') await page.fill('.pay-tendered', '20');
+    else {
+      await page.click('[data-cart="del"]');
+      await addToCart(page, SOAP);
+    }
+    await page.click('#checkout');
+    await expect(asked(page)).toContainText('The last sale was saved');
+    expect(sales(till)).toBe(1);
+    await page.click('#open-sale-keep');
+    await page.click('#checkout');
+    await expect(receipt(page)).toBeVisible();
+    expect(sales(till)).toBe(2);
+  });
+}
+
+test("a scanner's Enter does not answer the question", async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await page.click('[data-cart="del"]');
+  await addToCart(page, 'Sachet Water');
+  await answers();
+  await page.click('#checkout');
+  await expect(asked(page)).toBeVisible();
+  await page.keyboard.type('6001234500017');
+  await page.keyboard.press('Enter');
+  await expect(asked(page)).toBeVisible();
+  await expect(page.locator('#cart-lines li')).toHaveCount(1);
+});
+
+test('the question says how the sale was paid, and what to do if it was paid another way or there are more goods', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await answers();
+  await page.fill('.pay-tendered', '20');
+  await page.click('#checkout');
+  await expect(asked(page)).toContainText('Cash GHS');
+  await expect(asked(page)).toContainText('take out what is on this receipt');
+  await expect(asked(page)).not.toContainText('paid another way');
+  await page.keyboard.press('Escape');
+  await setPayment(page, 0, 'card', await page.locator('.pay-amount').inputValue(), 'SLIP-1');
+  await page.click('#checkout');
+  await expect(asked(page)).toContainText('paid another way');
+});
+
+test('a void without an answer does not lock the till', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  page.on('dialog', (dialog) => void dialog.accept());
+  await addToCart(page, SOAP);
+  await page.route('**/api/cart/void', () => undefined, { times: 1 }); // it hangs
+  await page.click('#void-cart');
+  await expect(error(page)).toHaveText('The till does not answer.', { timeout: 12_000 });
+  await page.click('#checkout');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(1);
+});
+
+test('a browser that cannot keep notes still sells, and still asks about a lost answer', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await page.evaluate(() => {
+    (globalThis as any).Storage.prototype.setItem = () => {
+      throw new Error('the storage is full');
+    };
+  });
+  await sellSoap(page);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await page.fill('.pay-tendered', '20');
+  await answers();
+  await page.click('#checkout');
+  await expect(asked(page)).toContainText('The last sale was saved');
+  expect(sales(till)).toBe(2);
+});
+
+test('a till server that cannot save the sale says why', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, SOAP);
+  await page.route('**/api/checkout', (route) => route.fulfill({ status: 500, json: { error: 'the disk is full' } }), { times: 1 });
+  await page.click('#checkout');
+  await expect(error(page)).toHaveText('The sale was not saved: the disk is full. Press Sell again.');
+});
+
+/** These count sales only, whatever the till says. */
 const answered = (page: Page) => page.locator('#receipt[open], #open-sale[open]');
 
 test('counted: a lost answer and a changed payment never make two sales', async ({ page, till }) => {
