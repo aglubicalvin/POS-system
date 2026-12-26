@@ -88,6 +88,7 @@ test('not known, then the payment is changed: the till asks, and the sale is rec
   await expect(asked(page)).toContainText('The last sale was saved');
   await expect(asked(page)).toContainText('1 × Key Soap Bar');
   await expect(asked(page)).toContainText('Ama Cashier');
+  await expect(asked(page)).toContainText('another payment: show its receipt, have it voided under Find sale, and sell it again.');
   // Esc is no answer: it is asked again.
   await page.keyboard.press('Escape');
   await page.click('#checkout');
@@ -275,7 +276,7 @@ test('the question says how the sale was paid, and what to do in each case', asy
     'Same customer, with the same goods, prices and payment: show its receipt. That empties the cart.',
     'Next customer: keep the cart, and press Sell.',
     'Same customer, with more goods: keep the cart, and take out what is on this receipt.',
-    'Same customer, with fewer goods, another price or another payment: show its receipt, have it voided under Find sale, and sell it again.',
+    "Same customer, with fewer goods, another price or another payment: call a manager before you sell. A sale with unconfirmed MoMo can't be voided.",
   ]);
 });
 
@@ -326,6 +327,33 @@ test('a slow answer after the login does not ask again about a sale that is deal
   await page.click('#checkout');
   await expect(receipt(page)).toBeVisible();
   expect(sales(till)).toBe(2);
+});
+
+test('Sell that is still asking when the question is answered does not go on by itself', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await soapWithoutAnswer(page, 'saved');
+  await page.unroute('**/api/checkout/settle');
+  const go: (() => void)[] = [];
+  await page.route('**/api/checkout/settle', async (route) => {
+    await new Promise<void>((resolve) => go.push(resolve));
+    await route.continue();
+  });
+  await page.reload();
+  await expect.poll(() => go.length).toBe(1); // the till's own, after the login
+  await addToCart(page, SOAP);
+  await addToCart(page, 'Sachet Water');
+  await page.click('#checkout');
+  await expect.poll(() => go.length).toBe(2); // Sell's
+  go[0]!();
+  await page.click('#open-sale-keep');
+  const second = page.waitForResponse('**/api/checkout/settle');
+  go[1]!();
+  await (await second).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  // The cashier can still take out the soap that is sold already.
+  expect(sales(till)).toBe(1);
+  await expect(page.locator('#cart-lines li')).toHaveCount(2);
+  await expect(page.locator('#checkout')).toBeEnabled();
 });
 
 test('damaged notes in the browser do not stop the till', async ({ page, till }) => {
