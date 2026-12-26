@@ -62,6 +62,18 @@ test('a name that is taken is refused in plain words, and what was typed stays',
   expect(count(till.db, 'SELECT COUNT(*) AS n FROM suppliers')).toBe(1);
 });
 
+test('a form opened before somebody else changed the supplier says so, and saves nothing', async ({ page, till }) => {
+  await login(page, till, 'Kofi Manager', PIN.manager);
+  await openSuppliers(page);
+  await tillPage(page).getByRole('button', { name: 'Change: Fake Wholesale Ltd' }).click();
+  till.db.prepare("UPDATE suppliers SET phone = '030 999 9999', updated_at = '2099-01-01T00:00:00.000Z'").run();
+  await label(page, 'Telephone').fill('1');
+  await tillPage(page).getByRole('button', { name: 'Save' }).click();
+  await expect(tillPage(page).getByRole('alert')).toHaveText('Somebody else has changed Fake Wholesale Ltd meanwhile. Nothing was saved now: open it from the list again.');
+  await tillPage(page).getByRole('button', { name: 'All suppliers' }).click();
+  await expect(rows(page)).toContainText('030 999 9999');
+});
+
 test('a supplier whose answer got lost is saved once', async ({ page, till }) => {
   await login(page, till, 'Kofi Manager', PIN.manager);
   await openSuppliers(page);

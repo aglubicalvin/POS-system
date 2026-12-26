@@ -15,6 +15,14 @@ describe('suppliers', () => {
 
   const list = async (client = manager) => (await client.call('GET', '/api/suppliers')).body.suppliers;
   const save = (client: TillClient, body: unknown) => client.call('POST', '/api/suppliers', body);
+  const find = async (supplierId: string) => (await list()).find((s: any) => s.supplierId === supplierId);
+  /** As the page does it: the supplier as it is in the list now, with these changes. */
+  const change = async (client: TillClient, supplierId: string, changes: object) => {
+    const now = await find(supplierId);
+    return save(client, { ...now, phone: now?.phone ?? '', email: now?.email ?? '', ...changes });
+  };
+  const deliver = (supplierName: string) =>
+    manager.call('POST', '/api/stock/receive', { deliveryId: randomUUID(), productId: shop.products.water.product_id, quantity: 1, unitCost: 75, supplierName });
   const logged = () =>
     (shop.db.prepare("SELECT action, actor_id, entity_id, details FROM audit_log WHERE action LIKE 'supplier.%' ORDER BY seq").all() as any[]).map((row) => ({
       ...row,
@@ -46,10 +54,10 @@ describe('suppliers', () => {
       const supplierId = randomUUID();
       const added = await save(client, { supplierId, name: '  Volta   Drinks ', phone: ' 030 000 0000 ', email: VOLTA.email });
       expect([added.status, added.body]).toEqual([200, { supplierId, ...VOLTA }]);
-      const changed = await save(client, { supplierId, ...VOLTA, name: 'Volta Drinks Ltd', email: '' });
+      const changed = await change(client, supplierId, { name: 'Volta Drinks Ltd', email: '' });
       expect([changed.status, changed.body]).toEqual([200, { supplierId, name: 'Volta Drinks Ltd', phone: VOLTA.phone, email: null }]);
       expect((await list(client)).find((s: any) => s.supplierId === supplierId)).toEqual({
-        supplierId, name: 'Volta Drinks Ltd', phone: VOLTA.phone, email: null, deliveries: 0, lastDeliveryAt: null,
+        supplierId, name: 'Volta Drinks Ltd', phone: VOLTA.phone, email: null, deliveries: 0, lastDeliveryAt: null, updatedAt: expect.any(String),
       });
       expect(logged()).toEqual([
         { action: 'supplier.created', actor_id: person.user_id, entity_id: supplierId, details: VOLTA },
@@ -75,8 +83,8 @@ describe('suppliers', () => {
     await save(manager, { supplierId: randomUUID(), ...VOLTA });
     const other = randomUUID();
     await save(manager, { supplierId: other, name: 'Fake Dairy Ltd' });
-    for (const supplierId of [randomUUID(), other]) {
-      const answer = await save(manager, { supplierId, name: 'VOLTA  drinks' });
+    const taken = { name: 'VOLTA  drinks' };
+    for (const answer of [await save(manager, { supplierId: randomUUID(), ...taken }), await change(manager, other, taken)]) {
       expect([answer.status, answer.body.error]).toEqual([409, 'Volta Drinks is in the list already']);
     }
     expect((await list()).map((s: any) => s.name)).toContain('Fake Dairy Ltd');
@@ -99,14 +107,67 @@ describe('suppliers', () => {
   });
 
   it('counts the deliveries, also of a supplier that a delivery put in the list, and they follow a new name', async () => {
-    const deliver = (supplierName: string) =>
-      manager.call('POST', '/api/stock/receive', { deliveryId: randomUUID(), productId: shop.products.water.product_id, quantity: 1, unitCost: 75, supplierName });
     await deliver('Fake Dairy Ltd');
     const [dairy] = (await list()).filter((s: any) => s.name === 'Fake Dairy Ltd');
     expect(dairy).toMatchObject({ phone: null, email: null, deliveries: 1, lastDeliveryAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
-    await save(manager, { supplierId: dairy.supplierId, name: 'Fake Dairy Company' });
+    await change(manager, dairy.supplierId, { name: 'Fake Dairy Company' });
     await deliver('fake dairy company');
     expect((await list()).filter((s: any) => s.name.startsWith('Fake Dairy'))).toEqual([expect.objectContaining({ name: 'Fake Dairy Company', deliveries: 2 })]);
+  });
+
+  it('a form opened before somebody else changed the supplier saves nothing over it', async () => {
+    const supplierId = randomUUID();
+    await save(manager, { supplierId, ...VOLTA });
+    const opened = await find(supplierId);
+    await change(admin, supplierId, { phone: '030 999 9999' });
+    const late = await save(manager, { ...opened, email: 'new@volta.example' });
+    expect([late.status, late.body.error]).toEqual([409, 'Somebody else has changed Volta Drinks meanwhile. Nothing was saved now: open it from the list again.']);
+    expect(await find(supplierId)).toMatchObject({ phone: '030 999 9999', email: VOLTA.email });
+    expect(logged().map((row) => row.action)).toEqual(['supplier.created', 'supplier.changed']);
+  });
+
+  it('what is sent again after somebody else changed it takes nothing back', async () => {
+    const supplierId = randomUUID();
+    const created = { supplierId, ...VOLTA };
+    await save(manager, created);
+    const edit = { ...(await find(supplierId)), phone: '1' };
+    await save(manager, edit);
+    expect((await save(manager, edit)).status, 'the same change again').toBe(200);
+    await change(admin, supplierId, { name: 'Volta Drinks Ltd', phone: '2' });
+    const again = await save(manager, created);
+    expect([again.status, again.body]).toEqual([200, { supplierId, name: 'Volta Drinks Ltd', phone: '2', email: VOLTA.email }]);
+    expect((await save(manager, edit)).status).toBe(409);
+    expect(await find(supplierId)).toMatchObject({ name: 'Volta Drinks Ltd', phone: '2' });
+    expect(logged()).toHaveLength(3);
+  });
+
+  it('a change of a supplier that is not there is refused', async () => {
+    const answer = await save(manager, { supplierId: randomUUID(), ...VOLTA, updatedAt: '2026-12-26T00:00:00.000Z' });
+    expect([answer.status, answer.body.error]).toEqual([409, 'This supplier is not in the list']);
+  });
+
+  it('a delivery finds its supplier whatever the spaces and capitals, also beyond A to Z', async () => {
+    await save(manager, { supplierId: randomUUID(), ...VOLTA });
+    await save(manager, { supplierId: randomUUID(), name: 'Ɔdɔ Foods' });
+    const before = count(shop.db, 'suppliers');
+    for (const name of ['Volta  Drinks', ' volta drinks ', 'ɔdɔ foods']) expect((await deliver(name)).status, name).toBe(201);
+    expect(count(shop.db, 'suppliers')).toBe(before);
+    const same = await save(manager, { supplierId: randomUUID(), name: 'ɔdɔ FOODS' });
+    expect([same.status, same.body.error]).toEqual([409, 'Ɔdɔ Foods is in the list already']);
+  });
+
+  it('a supplier that a delivery put in the list is in the activity log too', async () => {
+    await deliver('Accra  Mills');
+    const [mills] = (await list()).filter((s: any) => s.name === 'Accra Mills');
+    expect(logged()).toEqual([{ action: 'supplier.created', actor_id: shop.manager.user_id, entity_id: mills.supplierId, details: { name: 'Accra Mills', phone: null, email: null } }]);
+  });
+
+  it('two that an earlier version let in under one name can both still be changed', async () => {
+    await save(manager, { supplierId: randomUUID(), ...VOLTA });
+    const supplierId = randomUUID();
+    shop.db.prepare("INSERT INTO suppliers (supplier_id, device_id, name, created_at, updated_at) VALUES (?, 'x', 'Volta  Drinks', 'x', 'x')").run(supplierId);
+    expect((await change(manager, supplierId, { phone: '1' })).status).toBe(200);
+    expect((await change(manager, supplierId, { name: 'Volta Drinks Tema' })).status).toBe(200);
   });
 
   it('lists them by name, whatever the capitals', async () => {
