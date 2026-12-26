@@ -24,7 +24,9 @@ import {
   type MomoProvider,
 } from '../domain/momo.ts';
 import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
+import { isUuid } from '../domain/ids.ts';
 import { createSupplier, receiveGoods } from '../domain/inventory.ts';
+import { listSuppliers, saveSupplier } from '../domain/suppliers.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
@@ -631,6 +633,22 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     });
     const onHandNow = get<{ quantity: number }>(db, 'SELECT quantity FROM stock_on_hand WHERE product_id = ?', productId)?.quantity ?? 0;
     return respondJson(res, 201, { grnId: received.grnId, productId, onHand: onHandNow });
+  }
+
+  if (url === '/api/suppliers' && (method === 'GET' || method === 'POST')) {
+    if (!can(session.role, 'supplier.manage')) return respondJson(res, 403, { error: 'only a manager or admin can see or change suppliers' });
+    if (method === 'GET') return respondJson(res, 200, { suppliers: listSuppliers(db) }, { 'cache-control': 'no-store' });
+    const body = await readJson(req);
+    const supplierId = optionalString(body, 'supplierId') ?? '';
+    if (!isUuid(supplierId)) throw new BadRequestError('supplierId must be a UUID');
+    return respondJson(res, 200, saveSupplier(db, {
+      supplierId,
+      deviceId: session.deviceId,
+      userId: session.userId,
+      name: optionalString(body, 'name') ?? '',
+      phone: optionalString(body, 'phone'),
+      email: optionalString(body, 'email'),
+    }));
   }
 
   if (url === '/api/backup' && (method === 'GET' || method === 'POST')) {
