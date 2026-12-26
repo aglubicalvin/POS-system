@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { count, onHand, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
 
@@ -23,7 +24,7 @@ describe('what became of a sale without an answer', () => {
     for (let time = 0; time < 2; time += 1) {
       const reply = await manager.call('POST', '/api/checkout/settle', { checkoutKey: KEY });
       expect(reply.status).toBe(200);
-      expect(reply.body).toMatchObject({ saved: true, receipt: { saleId: sold.body.saleId, receiptNumber: sold.body.receiptNumber, total: sold.body.total } });
+      expect(reply.body).toMatchObject({ saved: true, receipt: { saleId: sold.body.saleId, receiptNumber: sold.body.receiptNumber, total: sold.body.total }, givenBack: 0 });
       expect(reply.body.soldBy).toBeTruthy();
       expect(reply.body.soldAt).toMatch(/^\d{4}-/);
     }
@@ -39,6 +40,21 @@ describe('what became of a sale without an answer', () => {
     expect((await till.call('POST', '/api/checkout/settle', { checkoutKey: KEY })).body).toEqual({ saved: false });
     expect(count(shop.db, 'sales')).toBe(0);
     expect((await till.call('POST', '/api/checkout', cart(shop, 'another-sale-0002'))).status).toBe(201);
+  });
+
+  it('says how much of the sale has been given back since', async () => {
+    shop = await startShop();
+    const till = await tillOf(shop, 0);
+    expect((await till.call('POST', '/api/shift', { openingFloat: 10_000 })).status).toBe(200);
+    const sold = await till.call('POST', '/api/checkout', cart(shop, KEY));
+    const voided = await till.call('POST', `/api/sales/${sold.body.saleId}/void`, {
+      refundId: randomUUID(),
+      refundsSeen: 0,
+      payouts: [{ refundMethod: 'cash', amount: sold.body.total }],
+      approval: { approverId: shop.manager.user_id, pin: PINS.manager, reason: 'rung up again' },
+    });
+    expect(voided.status).toBe(201);
+    expect((await till.call('POST', '/api/checkout/settle', { checkoutKey: KEY })).body).toMatchObject({ saved: true, givenBack: sold.body.total });
   });
 
   it('needs somebody logged in, and a key of the right form', async () => {

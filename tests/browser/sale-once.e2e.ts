@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addToCart, count, expect, login, PIN, setPayment, test, type Till } from './fixture.ts';
+import { addToCart, api, apiToken, count, expect, login, PIN, setPayment, test, type Till } from './fixture.ts';
 
 /**
  * A sale whose answer gets lost is recorded once, and the next customer's sale is never taken for it.
@@ -258,19 +258,83 @@ test("a scanner's Enter does not answer the question", async ({ page, till }) =>
   await expect(page.locator('#cart-lines li')).toHaveCount(1);
 });
 
-test('the question says how the sale was paid, and what to do if it was paid another way or there are more goods', async ({ page, till }) => {
+test('the question says how the sale was paid, and what to do in each case', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await silence(page);
+  await addToCart(page, SOAP);
+  await setPayment(page, 0, 'momo_mtn', await page.locator('.pay-amount').inputValue(), 'MP123456');
+  await loseAnswer(page, 'saved');
+  await page.click('#checkout');
+  await expect(error(page)).toHaveText(NOT_KNOWN);
+  await answers();
+  await page.click('[data-cart="inc"]');
+  await page.click('#checkout');
+  // Nobody has checked yet that this money arrived.
+  await expect(asked(page)).toContainText(/MTN MoMo GHS \d+\.\d\d, unconfirmed/);
+  await expect(asked(page).locator('li')).toHaveText([
+    'Same customer, with the same goods, prices and payment: show its receipt. That empties the cart.',
+    'Next customer: keep the cart, and press Sell.',
+    'Same customer, with more goods: keep the cart, and take out what is on this receipt.',
+    'Same customer, with fewer goods, another price or another payment: show its receipt, have it voided under Find sale, and sell it again.',
+  ]);
+});
+
+test('a lost sale that a manager has voided meanwhile is not taken for the sale in the cart', async ({ page, till }) => {
+  const token = await apiToken(till, till.cashier.user_id, PIN.cashier);
+  expect((await api(till, token, '/api/shift', { openingFloat: 10_000 })).status).toBe(200);
   await login(page, till, 'Ama Cashier', PIN.cashier);
   const answers = await soapWithoutAnswer(page, 'saved');
+  const sale = till.db.prepare("SELECT sale_id AS id, total FROM sales WHERE kind = 'sale'").get() as { id: string; total: number };
+  const voided = await api(till, token, `/api/sales/${sale.id}/void`, {
+    refundId: crypto.randomUUID(),
+    refundsSeen: 0,
+    payouts: [{ refundMethod: 'cash', amount: sale.total }],
+    approval: { approverId: till.manager.user_id, pin: PIN.manager, reason: 'rung up again' },
+  });
+  expect(voided.status).toBe(201);
   await answers();
-  await page.fill('.pay-tendered', '20');
+  await page.click('#checkout'); // nothing in the cart was touched
+  await expect(asked(page)).toContainText('has been given back since');
+  await expect(page.locator('#open-sale-same')).toBeHidden();
+  await page.click('#open-sale-keep');
   await page.click('#checkout');
-  await expect(asked(page)).toContainText('Cash GHS');
-  await expect(asked(page)).toContainText('take out what is on this receipt');
-  await expect(asked(page)).not.toContainText('paid another way');
-  await page.keyboard.press('Escape');
-  await setPayment(page, 0, 'card', await page.locator('.pay-amount').inputValue(), 'SLIP-1');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(2);
+});
+
+test('a slow answer after the login does not ask again about a sale that is dealt with', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await soapWithoutAnswer(page, 'saved');
+  await page.unroute('**/api/checkout/settle');
+  let go = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  await page.route('**/api/checkout/settle', async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  const slow = page.waitForRequest('**/api/checkout/settle');
+  await page.reload();
+  await slow;
+  await addToCart(page, SOAP);
   await page.click('#checkout');
-  await expect(asked(page)).toContainText('paid another way');
+  await page.click('#open-sale-keep');
+  const late = page.waitForResponse('**/api/checkout/settle');
+  go();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  await expect(asked(page)).toBeHidden();
+  await page.click('#checkout');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(2);
+});
+
+test('damaged notes in the browser do not stop the till', async ({ page, till }) => {
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  for (const notes of ['[{}]', '{}', '[null, 5]', 'not JSON']) {
+    await page.evaluate((text) => (globalThis as any).localStorage.setItem('till-open-sales', text), notes);
+    await sellSoap(page);
+  }
+  expect(sales(till)).toBe(4);
 });
 
 test('a void without an answer does not lock the till', async ({ page, till }) => {
@@ -341,16 +405,13 @@ for (const next of ['a new login', 'emptying the cart'] as const) test(`counted:
     await page.click('#login-form button[type=submit]');
     await expect(page.locator('#till-view')).toBeVisible();
   }
-  // The till may ask already after the login: this cart is for the next customer.
-  if (next === 'a new login') await page.addLocatorHandler(page.locator('#open-sale[open]'), () => page.click('#open-sale-keep'), { times: 1 });
   await page.unroute('**/api/checkout/settle');
-  await addToCart(page, SOAP);
-  await page.click('#checkout');
-  await expect(answered(page)).toBeVisible();
-  if (await asked(page).isVisible()) {
-    await page.click('#open-sale-keep');
-    await page.click('#checkout');
-    await expect(receipt(page)).toBeVisible();
-  }
+  // The till may ask after the login or at Sell. This cart is for the next customer.
+  await expect(async () => {
+    if (await asked(page).isVisible()) await page.click('#open-sale-keep', { timeout: 1000 });
+    if (await page.locator('#cart-empty').isVisible()) await page.locator('#catalog .product', { hasText: SOAP }).click({ timeout: 1000 });
+    if (!(await receipt(page).isVisible())) await page.click('#checkout', { timeout: 1000 });
+    await expect(receipt(page)).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 15_000 });
   expect(sales(till)).toBe(2);
 });
