@@ -1,4 +1,4 @@
-import { test as base } from './fixture.ts';
+import { openTill, test as base } from './fixture.ts';
 import { openDb } from '../../src/db/db.ts';
 import { registerDevice } from '../../src/domain/devices.ts';
 import { createUser } from '../../src/domain/users.ts';
@@ -10,6 +10,7 @@ import { count, expect, login, openForm, PIN, selectByText, test } from './fixtu
  */
 
 test('17. an admin adds a cashier, a product and its stock in Manage; the cashier sells it', async ({ page, till }) => {
+  openTill(till);
   const audited = () => count(till.db, "SELECT COUNT(*) AS n FROM audit_log WHERE action IN ('user.created', 'product.created', 'goods_received.created')");
   const before = audited(); // the fixture's own delivery is already there
   await login(page, till, 'Esi Admin', PIN.admin);

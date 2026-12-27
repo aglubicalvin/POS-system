@@ -11,8 +11,11 @@ describe('parsePricePesewas', () => {
     expect(parsePricePesewas('0.99')).toBe(99);
   });
 
-  it('accepts pre-parsed integer pesewa values', () => {
-    expect(parsePricePesewas('1250')).toBe(1250);
+  it('reads whole cedis as cedis, as the field says', () => {
+    expect(parsePricePesewas('15')).toBe(1500);
+    expect(parsePricePesewas('15')).toBe(parsePricePesewas('15.00'));
+    expect(parsePricePesewas(' 1250 ')).toBe(125_000);
+    expect(validateProductEdit({ priceText: '15', category: '', reason: 'repricing' }).newPrice).toBe(1500);
   });
 
   it('rounds fractional pesewas (no floating point residue)', () => {
@@ -30,7 +33,7 @@ describe('validateProductEdit', () => {
   it('rejects malformed price text', () => {
     const v = validateProductEdit({ priceText: '12,50', category: '', reason: 'repricing' });
     expect(v.ok).toBe(false);
-    expect(v.priceTextError).toBeDefined();
+    expect(v.priceTextError).toBe('Enter the price in GHS, like 15 or 12.50');
   });
 
   it('allows category-only changes without a price-change reason', () => {

@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test';
 import { addToCart, api, apiToken, count, expect, login, PIN, setPayment, test, type Till } from './fixture.ts';
 
+test.use({ shiftOpen: true });
+
 /**
  * A sale whose answer gets lost is recorded once, and the next customer's sale is never taken for it.
  * The till asks the till server what became of it, before it sends any other sale.
@@ -309,7 +311,6 @@ test('the question says how the sale was paid, and what to do in each case', asy
 
 test('a lost sale that a manager has voided meanwhile is not taken for the sale in the cart', async ({ page, till }) => {
   const token = await apiToken(till, till.cashier.user_id, PIN.cashier);
-  expect((await api(till, token, '/api/shift', { openingFloat: 10_000 })).status).toBe(200);
   await login(page, till, 'Ama Cashier', PIN.cashier);
   const answers = await soapWithoutAnswer(page, 'saved');
   const sale = till.db.prepare("SELECT sale_id AS id, total FROM sales WHERE kind = 'sale'").get() as { id: string; total: number };

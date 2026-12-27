@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { receiveGoods } from '../src/domain/inventory.ts';
 import { get } from '../src/db/db.ts';
+import { closeShift, expectedCash, openShift, openShiftForDevice } from '../src/domain/shifts.ts';
 import { startTillUi, type TillUiHandle } from '../src/ui/server.ts';
 import { seedStore, type SeededStore } from './helpers.ts';
 
@@ -18,6 +19,7 @@ describe('till ui over real http', () => {
 
   beforeAll(async () => {
     store = seedStore();
+    openShift(store.db, { deviceId: store.deviceId, userId: store.cashier.user_id, openingFloat: 0 });
     receiveGoods(store.db, {
       deviceId: store.deviceId,
       supplierId: store.supplier.supplier_id,
@@ -169,6 +171,8 @@ describe('till ui over real http', () => {
   });
 
   it('attaches the sale to the device shift and reports the shift state', async () => {
+    const earlier = openShiftForDevice(store.db, store.deviceId)!.shift_id;
+    closeShift(store.db, { shiftId: earlier, userId: store.cashier.user_id, cashCount: expectedCash(store.db, earlier) });
     const token = await cashierToken();
 
     const before = (await (

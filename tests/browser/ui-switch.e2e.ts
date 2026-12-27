@@ -123,8 +123,9 @@ test('in the new look, no field or button of the Manage and report dialogs is cu
   await login(page, till, 'Esi Admin', PIN.admin);
 
   for (const [name, form, fields, filled] of [
-    ['manage', 'staff-form', 5, ''],
-    ['manage', 'product-form', 8, ''],
+    // Each with the buttons of its list: 4 people (two each, but one's own) and 4 products (with their search).
+    ['manage', 'staff-form', 5 + 7, '#staff-rows strong'],
+    ['manage', 'product-form', 8 + 5, '#product-rows strong'],
     ['manage', 'stock-form', 7, '#stock-product option'],
     ['manage', 'cash-limit-form', 3, ''],
     ['manage', 'import-section', 5, ''],

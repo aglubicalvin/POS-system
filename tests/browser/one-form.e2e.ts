@@ -19,9 +19,9 @@ const shown = (page: Page) =>
 
 const NO_ANSWER = 'The till server does not answer. Check that the server PC is on and connected.';
 const TABS = [
-  ['Products', 'product-form'],
+  ['Products', 'product-form', 'product-list'],
   ['Goods received', 'stock-form'],
-  ['Staff & PINs', 'staff-form'],
+  ['Staff & PINs', 'staff-form', 'staff-list'],
   ['Backups', 'backup-section'],
   ['Data import', 'import-section'],
 ] as const;
@@ -35,9 +35,9 @@ for (const [who, name, pin, tabs] of [
     await page.setViewportSize({ width: 1366, height: 1400 });
     await login(page, till, name, pin);
     // Twice, so that no form stays from the tab before.
-    for (const [label, form] of [...tabs, ...tabs]) {
+    for (const [label, ...parts] of [...tabs, ...tabs]) {
       await tab(page, label).click();
-      expect(await shown(page), label).toEqual([form]);
+      expect(await shown(page), label).toEqual(parts);
       await expect(page.locator('#manage-dialog h3'), label).toBeHidden();
       await page.click('#manage-close');
     }
@@ -64,7 +64,7 @@ test('the old look still shows every form in one window', async ({ page, till })
   await page.addInitScript(() => localStorage.setItem('till-ui', 'old'));
   await login(page, till, 'Esi Admin', PIN.admin);
   await page.click('#manage');
-  expect(await shown(page)).toEqual(['staff-form', 'product-form', 'stock-form', 'cash-limit-form', 'import-section', 'backup-section']);
+  expect(await shown(page)).toEqual(['staff-form', 'product-form', 'stock-form', 'cash-limit-form', 'import-section', 'backup-section', 'staff-list', 'product-list']);
   await expect(page.locator('#manage-dialog h3')).toBeVisible();
   // Leave the browser on the new look again, as the fixture expects at the end.
   await page.goto(`${till.base}/?ui=new`);

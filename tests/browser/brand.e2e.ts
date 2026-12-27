@@ -2,6 +2,8 @@ import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { addToCart, brandPack, expect, login, PIN, setPayment, test } from './fixture.ts';
 
+test.use({ shiftOpen: true });
+
 /**
  * The shop's brand in the new look: a banner with the logo slot and shop name on
  * every screen of the till, the cashier at its right, and a logo that never

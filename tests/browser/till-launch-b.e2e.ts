@@ -1,4 +1,4 @@
-import { addToCart, count, expect, login, onHand, openForm, PIN, selectByText, setPayment, test } from './fixture.ts';
+import { addToCart, count, expect, login, onHand, openForm, openTill, PIN, selectByText, setPayment, test } from './fixture.ts';
 
 /**
  * Launch run B at the till: receipts, refunds and voids. The till's printer
@@ -12,6 +12,7 @@ async function openShift(page: import('@playwright/test').Page, float = '0.00') 
 }
 
 test('20. a cash sale shows the change, prints the receipt; with the printer off the sale stands and Retry prints it', async ({ page, till }) => {
+  openTill(till);
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await addToCart(page, 'Sachet Water 500ml', 2);
   await setPayment(page, 0, 'cash', '3.00');
@@ -151,6 +152,7 @@ test('24. a cart line keeps the product name readable and its buttons inside the
 });
 
 test('25. a busy server: the till retries the sale itself with the same key, then says "busy" and Sell again sells once', async ({ page, till }) => {
+  openTill(till);
   await login(page, till, 'Ama Cashier', PIN.cashier);
   const keys: string[] = [];
   let busyLeft = 2;

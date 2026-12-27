@@ -2,6 +2,8 @@ import { createUser } from '../../src/domain/users.ts';
 import { startTillUi } from '../../src/ui/server.ts';
 import { addToCart, count, expect, login, PIN, selectByText, test } from './fixture.ts';
 
+test.use({ shiftOpen: true });
+
 /**
  * The shop's other tills open the till server by its network address, over plain
  * http. Browsers hold back some functions there that do work on the server PC
@@ -28,6 +30,10 @@ test('a till on another PC, opened over plain http, pairs and makes sales', asyn
     await page.fill('#login-pin', '5555');
     await page.click('#login-form button[type=submit]');
     await expect(page.locator('#till-view')).toBeVisible();
+    // Each till has a shift of its own.
+    page.once('dialog', (dialog) => void dialog.accept('0.00'));
+    await page.click('#open-shift');
+    await expect(page.locator('#close-shift')).toBeVisible();
 
     const sales = () =>
       count(till.db, "SELECT COUNT(*) AS n FROM sales s JOIN devices d ON d.device_id = s.device_id WHERE d.name = 'TILL-2' AND s.kind = 'sale'");

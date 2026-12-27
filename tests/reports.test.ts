@@ -87,4 +87,27 @@ describe('reports', () => {
     const shrunk = receivedVsSold(db).find((r) => r.sku === 'WATER-500')!;
     expect(shrunk.balances).toBe(false);
   });
+
+  it('reconciles for some days too: what moved in them, and a balance over everything', () => {
+    const { deviceId, manager } = store;
+    const water = store.products['WATER-500']!.product_id;
+    const move = (at: string, quantityDelta: number, reasonCode: 'goods_received' | 'sale' | 'refund' | 'void' | 'adjustment') =>
+      recordMovement(db, { deviceId, productId: water, quantityDelta, reasonCode, userId: manager.user_id, occurredAt: at });
+    move('2026-12-01T09:00:00.000Z', 100, 'goods_received');
+    move('2026-12-10T09:00:00.000Z', -10, 'sale');
+    move('2026-12-11T09:00:00.000Z', 3, 'refund');
+    move('2026-12-11T10:00:00.000Z', 2, 'void');
+    move('2026-12-20T09:00:00.000Z', -4, 'adjustment');
+    const row = (from?: string, to?: string) => receivedVsSold(db, from, to).find((r) => r.sku === 'WATER-500');
+
+    expect(row()).toMatchObject({ received: 100, sold: 10, returned: 5, adjusted: -4, onHand: 91, balances: true });
+    // The delivery came before these days, and the days themselves count.
+    expect(row('2026-12-10', '2026-12-11')).toMatchObject({ received: 0, sold: 10, returned: 5, adjusted: 0, onHand: 91, balances: true });
+    expect(row('2026-12-11')).toMatchObject({ received: 0, sold: 0, returned: 5, adjusted: -4, balances: true });
+    expect(row(undefined, '2026-12-01')).toMatchObject({ received: 100, sold: 0, returned: 0, balances: true });
+    expect(receivedVsSold(db, '2027-01-01').length).toBe(receivedVsSold(db).length);
+
+    db.prepare('UPDATE stock_on_hand SET quantity = 80 WHERE product_id = ?').run(water);
+    expect(row('2026-12-10', '2026-12-11')).toMatchObject({ balances: false });
+  });
 });

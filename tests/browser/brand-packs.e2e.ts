@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test';
 import { addToCart, brandPack, expect, login, PIN, test } from './fixture.ts';
 
+test.use({ shiftOpen: true });
+
 /**
  * White-label: the till shows whichever company's brand pack is active, with no
  * other company's details anywhere on screen. sample-co is a made-up company with

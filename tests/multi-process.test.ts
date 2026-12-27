@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDb } from '../src/db/db.ts';
-import { count, onHand, PINS, seedShopDb, TillClient } from './helpers/shop.ts';
+import { count, onHand, openShifts, PINS, seedShopDb, TillClient } from './helpers/shop.ts';
 
 /**
  * The shop runs ONE till server. This goes further: three server processes on
@@ -50,6 +50,7 @@ describe('three till processes on one database file', () => {
     dir = mkdtempSync(join(tmpdir(), 'till-procs-'));
     dbPath = join(dir, 'shop.sqlite');
     seeded = seedShopDb(dbPath);
+    openShifts(seeded);
     seeded.db.close();
     const started = await Promise.all(seeded.tills.map((till) => startProcess(dbPath, till.deviceId)));
     children.push(...started.map((s) => s.child));

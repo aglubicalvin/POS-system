@@ -5,6 +5,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { openDb, type Db } from '../../src/db/db.ts';
 import { checkout } from '../../src/domain/checkout.ts';
 import { registerDevice } from '../../src/domain/devices.ts';
+import { openShift } from '../../src/domain/shifts.ts';
 import { createSupplier, receiveGoods } from '../../src/domain/inventory.ts';
 import { createProduct, type ProductRow } from '../../src/domain/products.ts';
 import { createUser, type UserRow } from '../../src/domain/users.ts';
@@ -103,8 +104,10 @@ export function brandPack(id: string = ACTIVE_BRAND): { businessName: string; sh
 /** Connects a test's till to the office: the sync on this till's own database. */
 export type ConnectShop = (db: Db, deviceId: string) => NonNullable<TillUiOptions['shop']>;
 
-export const test = base.extend<{ till: Till; tillBrand: string; officeDatabase: OfficeDatabase | undefined; connectShop: ConnectShop | undefined }>({
+export const test = base.extend<{ till: Till; shiftOpen: boolean; tillBrand: string; officeDatabase: OfficeDatabase | undefined; connectShop: ConnectShop | undefined }>({
   tillBrand: [ACTIVE_BRAND, { option: true }],
+  /** Whether the till's shift is open from the start (see openTill). */
+  shiftOpen: [false, { option: true }],
   /** The database behind /office. The office tests put a stand-in here. */
   officeDatabase: [undefined, { option: true }],
   /** Unset: a till that isn't connected to the office. */
@@ -136,9 +139,10 @@ export const test = base.extend<{ till: Till; tillBrand: string; officeDatabase:
       expect(await page.evaluate(() => (globalThis as any).document.documentElement.dataset.ui as string | undefined)).toBe('new');
     }
   },
-  till: async ({ tillBrand, officeDatabase, connectShop }, use, testInfo) => {
+  till: async ({ tillBrand, officeDatabase, connectShop, shiftOpen }, use, testInfo) => {
     const log = serverLog(testInfo.outputPath('till-server.log'));
     const seeded = seed();
+    if (shiftOpen) openTill(seeded);
     const printer = await new FakePrinter().start();
     const printing = new PrintService(seeded.db, {
       shopName: 'Fake Shop',
@@ -172,6 +176,11 @@ export const test = base.extend<{ till: Till; tillBrand: string; officeDatabase:
 });
 
 export { expect };
+
+/** Ama opens the till's shift, with an empty drawer: without one nothing is sold. `shiftOpen` does it for a whole file. */
+export function openTill(till: Pick<Till, 'db' | 'deviceId' | 'cashier'>): void {
+  openShift(till.db, { deviceId: till.deviceId, userId: till.cashier.user_id, openingFloat: 0 });
+}
 
 /** Record a sale directly through the domain, e.g. one dated in the past. */
 export function domainSale(till: Till, cashierId: string, at: string): string {
