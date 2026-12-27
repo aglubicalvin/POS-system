@@ -18,6 +18,8 @@ export type Capability =
   | 'stock.adjust.large'
   | 'stock.disburse'
   | 'grn.receive'
+  /** Look at the shop's suppliers, add them and change them. */
+  | 'supplier.manage'
   | 'shift.open'
   | 'shift.close'
   | 'shift.approve'
@@ -38,14 +40,14 @@ const MATRIX: Record<Role, readonly Capability[]> = {
   cashier: ['sale.create', 'sale.discount', 'shift.open', 'shift.close', 'grn.receive', 'report.view'],
   manager: [
     'sale.create', 'sale.void', 'sale.refund', 'sale.discount', 'sale.discount.any',
-    'price.override', 'stock.adjust', 'stock.disburse', 'grn.receive',
+    'price.override', 'stock.adjust', 'stock.disburse', 'grn.receive', 'supplier.manage',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
     'report.view', 'report.sales', 'device.register', 'settings.discount',
     'office.view', 'customer.details',
   ],
   admin: [
     'sale.create', 'sale.void', 'sale.refund', 'sale.discount', 'sale.discount.any',
-    'price.override', 'stock.adjust', 'stock.adjust.large', 'stock.disburse', 'grn.receive',
+    'price.override', 'stock.adjust', 'stock.adjust.large', 'stock.disburse', 'grn.receive', 'supplier.manage',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
     'report.view', 'report.sales', 'user.manage', 'device.register', 'settings.discount',
     'office.view', 'customer.details',

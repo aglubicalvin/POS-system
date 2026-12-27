@@ -24,7 +24,9 @@ import {
   type MomoProvider,
 } from '../domain/momo.ts';
 import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
-import { createSupplier, receiveGoods } from '../domain/inventory.ts';
+import { isUuid } from '../domain/ids.ts';
+import { receiveGoods } from '../domain/inventory.ts';
+import { listSuppliers, saveSupplier, supplierOfDelivery } from '../domain/suppliers.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
@@ -617,9 +619,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (!supplierName || supplierName.length > 80) return respondJson(res, 400, { error: 'supplierName is required (at most 80 characters)' });
     if (reference.length > 64) return respondJson(res, 400, { error: 'reference is at most 64 characters' });
     const received = transaction(db, () => {
-      const supplier =
-        get<{ supplier_id: string }>(db, 'SELECT supplier_id FROM suppliers WHERE lower(name) = lower(?) AND is_active = 1', supplierName) ??
-        createSupplier(db, { deviceId: session.deviceId, name: supplierName });
+      const supplier = supplierOfDelivery(db, session, supplierName);
       return receiveGoods(db, {
         grnId: deliveryId,
         deviceId: session.deviceId,
@@ -631,6 +631,23 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     });
     const onHandNow = get<{ quantity: number }>(db, 'SELECT quantity FROM stock_on_hand WHERE product_id = ?', productId)?.quantity ?? 0;
     return respondJson(res, 201, { grnId: received.grnId, productId, onHand: onHandNow });
+  }
+
+  if (url === '/api/suppliers' && (method === 'GET' || method === 'POST')) {
+    if (!can(session.role, 'supplier.manage')) return respondJson(res, 403, { error: 'only a manager or admin can see or change suppliers' });
+    if (method === 'GET') return respondJson(res, 200, { suppliers: listSuppliers(db) }, { 'cache-control': 'no-store' });
+    const body = await readJson(req);
+    const supplierId = optionalString(body, 'supplierId') ?? '';
+    if (!isUuid(supplierId)) throw new BadRequestError('supplierId must be a UUID');
+    return respondJson(res, 200, saveSupplier(db, {
+      supplierId,
+      deviceId: session.deviceId,
+      userId: session.userId,
+      name: optionalString(body, 'name') ?? '',
+      phone: optionalString(body, 'phone'),
+      email: optionalString(body, 'email'),
+      updatedAt: optionalString(body, 'updatedAt'),
+    }));
   }
 
   if (url === '/api/backup' && (method === 'GET' || method === 'POST')) {

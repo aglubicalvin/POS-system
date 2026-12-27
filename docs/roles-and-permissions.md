@@ -18,6 +18,7 @@ missed screen cannot grant a permission the domain refuses.
 | `stock.adjust.large` | — | — | yes |
 | `stock.disburse` | — | yes | yes |
 | `grn.receive` | yes | yes | yes |
+| `supplier.manage` (the till's Suppliers page) | — | yes | yes |
 | `shift.open` / `shift.close` | yes | yes | yes |
 | `shift.approve` (variance) | — | yes | yes |
 | `payment.reconcile` (confirming MoMo or marking it not received; cashiers see the list read-only) | — | yes | yes |
