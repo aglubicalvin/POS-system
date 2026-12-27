@@ -15,6 +15,8 @@ interface Names {
   product(id: unknown): string | null;
   supplier(id: unknown): string | null;
   receipt(saleId: unknown): string | null;
+  /** 'sale', 'refund' or 'void'. */
+  kindOfSale(saleId: unknown): string | null;
 }
 
 /** Turns one recorded value into text; null for one that isn't what it should be. */
@@ -110,7 +112,8 @@ type Type = keyof typeof TYPES;
 
 const stock = (what: string) => ({ type: 'stock' as const, what, shows: [PRODUCT, field('Change', 'quantityDelta', change), REASON] });
 
-export const ACTIONS: Record<string, { type: Type; what: string; shows: Show[] }> = {
+/** `whatBack`: what it is called for the money of a refund, which goes out. */
+export const ACTIONS: Record<string, { type: Type; what: string; whatBack?: string; shows: Show[] }> = {
   'sale.created': { type: 'sales', what: 'Sale made', shows: [RECEIPT, field('Total', 'total', amount)] },
   'price.override': {
     type: 'sales', what: 'Price changed for one sale',
@@ -132,7 +135,7 @@ export const ACTIONS: Record<string, { type: Type; what: string; shows: Show[] }
       REASON,
     ],
   },
-  'payment.confirmed': { type: 'payments', what: 'Payment received', shows: [...PAYMENT, field('Approved by', 'approverId', person), REASON] },
+  'payment.confirmed': { type: 'payments', what: 'Payment received', whatBack: 'Money given back', shows: [...PAYMENT, field('Approved by', 'approverId', person), REASON] },
   'payment.failed': { type: 'payments', what: 'Payment marked as not received', shows: [...PAYMENT, field('Approved by', 'approverId', person), REASON] },
   'payment.momo_initiated': { type: 'payments', what: 'MoMo payment asked for', shows: [RECEIPT_OF_SALE, field('Amount', 'amount', amount), field('Reference', 'providerRef')] },
   'shift.opened': { type: 'shifts', what: 'Shift opened', shows: [field('Float', 'openingFloat', amount)] },
@@ -200,21 +203,29 @@ function namesIn(db: Db): Names {
     product: finder('SELECT name FROM products WHERE product_id = ?'),
     supplier: finder('SELECT name FROM suppliers WHERE supplier_id = ?'),
     receipt: finder('SELECT receipt_number AS name FROM sales WHERE sale_id = ?'),
+    kindOfSale: finder('SELECT kind AS name FROM sales WHERE sale_id = ?'),
   };
 }
 
-function detailsOf(entry: { action: string; entity_id: string | null; details: string | null }, names: Names): Detail[] {
+/** What happened, and its details. */
+function inWords(entry: { action: string; entity_id: string | null; details: string | null }, names: Names): { type: Type; what: string; details: Detail[] } {
   const known = Object.hasOwn(ACTIONS, entry.action) ? ACTIONS[entry.action]! : undefined;
-  if (!known || !entry.details) return [];
-  let recorded: unknown;
+  if (!known) return { type: 'other', what: entry.action, details: [] };
+  const details = { ...recordOf(entry.details), $entity: entry.entity_id };
+  return {
+    type: known.type,
+    what: known.whatBack && names.kindOfSale(part(details, 'saleId')) === 'refund' ? known.whatBack : known.what,
+    details: known.shows.map((show) => show(details, names)).filter((detail) => detail !== null),
+  };
+}
+
+function recordOf(json: string | null): object {
   try {
-    recorded = JSON.parse(entry.details);
+    const recorded: unknown = JSON.parse(json ?? '{}');
+    return typeof recorded === 'object' && recorded !== null ? recorded : {};
   } catch {
-    return [];
+    return {};
   }
-  if (typeof recorded !== 'object' || recorded === null || Array.isArray(recorded)) return [];
-  const details = { ...recorded, $entity: entry.entity_id };
-  return known.shows.map((show) => show(details, names)).filter((detail) => detail !== null);
 }
 
 const PAGE = 50;
@@ -272,9 +283,7 @@ export function activityLog(db: Db, query: URLSearchParams, now = new Date()) {
       at: entry.occurred_at,
       who: entry.actor_id === null ? 'The till itself' : entry.full_name ?? 'Unknown',
       till: entry.till_name ?? 'Unknown',
-      type: ACTIONS[entry.action]?.type ?? 'other',
-      what: ACTIONS[entry.action]?.what ?? entry.action,
-      details: detailsOf(entry, names),
+      ...inWords(entry, names),
     })),
   };
 }
