@@ -3,7 +3,7 @@ import { openDb } from '../../src/db/db.ts';
 import { registerDevice } from '../../src/domain/devices.ts';
 import { createUser } from '../../src/domain/users.ts';
 import { startTillUi } from '../../src/ui/server.ts';
-import { count, expect, login, PIN, selectByText, test } from './fixture.ts';
+import { count, expect, login, openForm, PIN, selectByText, test } from './fixture.ts';
 
 /**
  * Launch run A: a shop set up and run from the till itself. All data is fake.
@@ -13,21 +13,23 @@ test('17. an admin adds a cashier, a product and its stock in Manage; the cashie
   const audited = () => count(till.db, "SELECT COUNT(*) AS n FROM audit_log WHERE action IN ('user.created', 'product.created', 'goods_received.created')");
   const before = audited(); // the fixture's own delivery is already there
   await login(page, till, 'Esi Admin', PIN.admin);
-  await page.click('#manage');
+  await openForm(page, 'staff-form');
   await page.fill('#staff-name', 'Yaa Newcashier');
   await page.selectOption('#staff-role', 'cashier');
   await page.fill('#staff-pin', '6150');
   await page.click('#staff-form button[type=submit]');
   await expect(page.locator('#manage-message')).toHaveText('Yaa Newcashier added as cashier.');
 
+  await openForm(page, 'product-form');
   await page.fill('#product-sku', 'MILK-1L');
   await page.fill('#product-name', 'Fresh Milk 1L');
   await page.fill('#product-price', '18.50');
   await page.fill('#product-cost', '14');
   await page.fill('#product-vat', '12.5');
   await page.click('#product-form button[type=submit]');
-  await expect(page.locator('#manage-message')).toHaveText('Fresh Milk 1L added. Receive stock for it below.');
+  await expect(page.locator('#manage-message')).toHaveText(/^Fresh Milk 1L added\. /);
 
+  await openForm(page, 'stock-form');
   await selectByText(page, '#stock-product', 'MILK-1L');
   await page.fill('#stock-qty', '12');
   await page.fill('#stock-cost', '14.00');

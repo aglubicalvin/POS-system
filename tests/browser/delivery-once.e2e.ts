@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { count, expect, login, onHand, PIN, selectByText, test, type Till } from './fixture.ts';
+import { count, expect, login, onHand, openForm, PIN, selectByText, test, type Till } from './fixture.ts';
 
 /**
  * A delivery is added to the stock once: not again by a second press, nor by
@@ -19,7 +19,7 @@ const deliveries = (till: Till) => count(till.db, 'SELECT COUNT(*) AS n FROM goo
 
 async function openManage(page: Page, till: Till): Promise<void> {
   await login(page, till, 'Kofi Manager', PIN.manager);
-  await page.click('#manage');
+  await openForm(page, 'stock-form');
 }
 
 async function fillDelivery(page: Page, quantity = 10): Promise<void> {
@@ -132,7 +132,7 @@ test('two windows of one till with a lost answer each: both deliveries stay reco
   await receive(page);
   await expect(message(page)).toHaveText(already(10, 65));
   await second.reload();
-  await second.click('#manage');
+  await openForm(second, 'stock-form');
   await fillDelivery(second, 5);
   await receive(second);
   await expect(message(second)).toHaveText(already(5, 65));

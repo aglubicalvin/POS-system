@@ -107,7 +107,7 @@ No `npm install` is needed: the till uses only what is built into Node.js.
 | Privileges | Only `SeChangeNotifyPrivilege` (WinSW `requiredPrivileges`) | Windows strips every other privilege from the service's process, so it is never treated as elevated. |
 | Data | `C:\ProgramData\BusinessStore` | Outside the code folder, so updating the code never touches the data. Readable only by Administrators, SYSTEM and the service (it holds PIN hashes and sales). |
 | Firewall | One inbound rule, TCP 8787, **Private** profile, **local subnet** only, for `node.exe` | Other tills in the shop can connect; nothing from outside the shop's network can. Only added if setup was told other tills will connect. |
-| Logs | `C:\ProgramData\BusinessStore\logs` | 10 MB per file, 8 kept. A failed daily backup shows as `BACKUP FAILED` here and under Manage > Backup. |
+| Logs | `C:\ProgramData\BusinessStore\logs` | 10 MB per file, 8 kept. A failed daily backup shows as `BACKUP FAILED` here and under Backups in the menu. |
 
 If the installer warns that the network is **Public**, other tills cannot
 connect until it is set to Private: Settings > Network & internet > (the
@@ -187,7 +187,7 @@ restore the backup from step 2 (below).
 ## Backup and restore
 
 Backups are daily, automatic, kept 30 days, in the folder given at setup; an
-admin can also press **Manage > Back up now**. To restore (see the README for
+admin can also press **Backups > Back up now** in the menu. To restore (see the README for
 what it checks):
 
 ```powershell
@@ -335,8 +335,8 @@ and the brief allowed no lasting changes):
 - [ ] Three tills selling at the same moment on the real network; the last
       unit of a product sells once.
 - [ ] A PC on guest Wi-Fi (if the shop has one) cannot open the till.
-- [ ] Back up now with the USB drive in; unplug it and check Manage > Backup
-      shows the failure; plug it back and back up again.
+- [ ] Back up now with the USB drive in; unplug it and check Backups in the
+      menu shows the failure; plug it back and back up again.
 - [ ] A restore drill on a spare PC from last night's backup, following
       "Disaster recovery: a new server PC": the installer adds the firewall
       rule, the other tills can reach it, and the next daily backup lands in
@@ -347,5 +347,5 @@ and the brief allowed no lasting changes):
       opening hours.
 - [ ] Run the installer again with the till running (for example with
       `-BackupDir` set to another folder): it says "Restarting the till", and
-      Manage > Backup shows the new folder.
+      Backups in the menu shows the new folder.
 - [ ] Node.js on the server PC reports v24 (`node -v`).

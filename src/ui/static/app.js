@@ -40,6 +40,8 @@ const state = {
   token: sessionStorage.getItem('till-token'),
   user: JSON.parse(sessionStorage.getItem('till-user') ?? 'null'),
   users: [],
+  /** The only form that Manage shows. Undefined: it shows all of them. */
+  manageForm: undefined,
   products: [],
   /** productId -> { product, quantity, discount, overridePrice, overrideReason } (pesewas) */
   cart: new Map(),
@@ -67,12 +69,17 @@ const escapeHtml = (text) =>
 /** This PC's till credential, given once when an admin paired it. */
 const DEVICE_KEY = 'till-device';
 
+const NO_ANSWER = 'The till server does not answer. Check that the server PC is on and connected.';
+
 export async function api(path, options = {}) {
   const headers = { 'content-type': 'application/json' };
   if (state.token) headers.authorization = `Bearer ${state.token}`;
   const device = localStorage.getItem(DEVICE_KEY);
   if (device) headers['x-till-device'] = device;
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(path, { ...options, headers }).catch((error) => {
+    // The browser's own words for this are "Failed to fetch". A call given up on keeps its reason.
+    throw error instanceof TypeError ? new Error(NO_ANSWER, { cause: error }) : error;
+  });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (body.code === 'device_not_paired') showPairing();
@@ -412,8 +419,8 @@ function scanSubmit(event) {
   if (!product) {
     return scanProblem(
       /^\d+$/.test(code)
-        ? `No product has barcode ${code}. Check the number, or add the product in Manage.`
-        : `No product has the SKU or barcode "${code}". Pick it from the list, or add it in Manage.`,
+        ? `No product has barcode ${code}. Check the number, or ask a manager to add the product.`
+        : `No product has the SKU or barcode "${code}". Pick it from the list, or ask a manager to add it.`,
     );
   }
   if (product.onHand <= 0) return scanProblem(`${product.name} is out of stock.`);
@@ -800,16 +807,26 @@ function wholeNumber(text, blank) {
   return /^\s*\d+\s*$/.test(String(text)) ? Number(text) : null;
 }
 
-async function openManage() {
+/** Opens every form the user may use, or only the one a tab of the menu names in the button's data-form. */
+function openManage() {
   const isAdmin = state.user?.role === 'admin';
-  for (const element of document.querySelectorAll('#manage-dialog [data-admin-only]')) element.hidden = !isAdmin;
+  const only = $('manage').dataset.form;
+  state.manageForm = only;
+  for (const form of document.querySelectorAll('#manage-dialog > form, #manage-dialog > section')) {
+    form.hidden = Boolean(only && form.id !== only) || ('adminOnly' in form.dataset && !isAdmin);
+  }
+  $('manage-dialog').querySelector('h3').hidden = Boolean(only);
   $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   fillStockProducts();
-  if (isAdmin) refreshBackupStatus();
+  if (!$('backup-section').hidden) refreshBackupStatus();
+  $('cash-limit').value = '';
   api('/api/settings')
     .then((settings) => ($('cash-limit').value = toGhsText(settings.cashVarianceLimit)))
-    .catch(() => undefined);
+    .catch((error) => {
+      // Not over what another form has said meanwhile.
+      if (!$('cash-limit-form').hidden && !$('manage-error').textContent) $('manage-error').textContent = `Cash-up limit: ${error.message}`;
+    });
   $('manage-dialog').showModal();
 }
 
@@ -824,11 +841,15 @@ function fillStockProducts() {
 async function manageAction(work, done) {
   $('manage-message').textContent = '';
   $('manage-error').textContent = '';
+  const form = state.manageForm;
+  // Somebody may have opened another form by the time the answer is here.
+  const from = (text) => (form === state.manageForm ? text : `${$(form).querySelector('h4').textContent}: ${text}`);
   try {
     const result = await work();
-    $("manage-message").textContent = await done(result);
+    const text = await done(result);
+    $('manage-message').textContent = from(text);
   } catch (error) {
-    $('manage-error').textContent = error.message;
+    $('manage-error').textContent = from(error.message);
   }
 }
 
@@ -842,7 +863,8 @@ function addStaff(event) {
       }),
     (user) => {
       $('staff-form').reset();
-      state.users = [];
+      // Not waited for: somebody who doesn't hear that it is saved adds the person twice.
+      api('/api/users').then((users) => (state.users = users), () => undefined);
       return `${user.fullName} added as ${user.role}.`;
     },
   );
@@ -868,7 +890,7 @@ function addProduct(event) {
       $('product-form').reset();
       await refreshProducts();
       fillStockProducts();
-      return `${product.name} added. Receive stock for it below.`;
+      return `${product.name} added. ${$('stock-form').hidden ? 'Add its stock under Goods received.' : 'Receive stock for it below.'}`;
     },
   );
 }
@@ -971,14 +993,23 @@ async function openReport() {
   await runReport();
 }
 
+const REPORT_TOTALS = ['total', 'refunds', 'net', 'received', 'unconfirmed', 'outstanding'];
+
+let reportSeq = 0;
+
 async function runReport() {
+  const seq = (reportSeq += 1);
   $('report-error').textContent = '';
+  // If this one fails, figures from the report before must not pass for its answer.
+  $('report-rows').innerHTML = '';
+  for (const total of REPORT_TOTALS) $(`report-${total}`).textContent = '–';
   const query = new URLSearchParams();
   if ($('report-from').value) query.set('from', $('report-from').value);
   if ($('report-to').value) query.set('to', $('report-to').value);
   if ($('report-cashier').value) query.set('cashier', $('report-cashier').value);
   try {
     const report = await api(`/api/reports/sales?${query}`);
+    if (seq !== reportSeq) return;
     $('report-rows').innerHTML = report.sales
       .map(
         (s) => `<tr class="${s.kind === 'refund' ? 'refund-row' : ''}"><td>${escapeHtml(s.receiptNumber)}</td><td>${
@@ -997,6 +1028,7 @@ async function runReport() {
     $('report-unconfirmed').textContent = money(report.totals.unconfirmed);
     $('report-outstanding').textContent = money(report.totals.outstanding);
   } catch (error) {
+    if (seq !== reportSeq) return;
     $('report-error').textContent = error.message;
   }
 }

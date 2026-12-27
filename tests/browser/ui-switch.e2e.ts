@@ -1,7 +1,7 @@
 import type { Browser, Page } from '@playwright/test';
 import { createProduct } from '../../src/domain/products.ts';
 import { createUser } from '../../src/domain/users.ts';
-import { expect, login, PIN, test } from './fixture.ts';
+import { expect, login, openForm, PIN, test } from './fixture.ts';
 
 /**
  * Every browser gets the new till look. `?ui=old` turns it off and keeps it off in
@@ -122,14 +122,20 @@ test('in the new look, no field or button of the Manage and report dialogs is cu
   await page.goto(`${till.base}/?ui=new`);
   await login(page, till, 'Esi Admin', PIN.admin);
 
-  for (const [button, name, filled] of [
-    ['#manage', 'manage', '#stock-product option'],
-    ['#sales-report', 'report', '#report-cashier option'],
+  for (const [name, form, fields, filled] of [
+    ['manage', 'staff-form', 5, ''],
+    ['manage', 'product-form', 8, ''],
+    ['manage', 'stock-form', 7, '#stock-product option'],
+    ['manage', 'cash-limit-form', 3, ''],
+    ['manage', 'import-section', 5, ''],
+    ['manage', 'backup-section', 2, ''],
+    ['report', null, 5, '#report-cashier option'],
   ] as const) {
+    if (form) await openForm(page, form);
     // The button may be inside a closed menu; what it opens is the same.
-    await page.locator(button).dispatchEvent('click');
+    else await page.locator('#sales-report').dispatchEvent('click');
     await expect(page.locator(`#${name}-dialog`)).toBeVisible();
-    await expect(page.locator(filled).filter({ hasText: /Pressure Cooker|Boatemaa/ })).toHaveCount(1);
+    if (filled) await expect(page.locator(filled).filter({ hasText: /Pressure Cooker|Boatemaa/ })).toHaveCount(1);
     const { checked, cutOff } = await page.locator(`#${name}-dialog`).evaluate((dialog: any) => {
       const style = (globalThis as any).getComputedStyle(dialog);
       const box = dialog.getBoundingClientRect();
@@ -144,8 +150,8 @@ test('in the new look, no field or button of the Manage and report dialogs is cu
           .map((field: any) => `${field.id} ${Math.round(field.box.left)} to ${Math.round(field.box.right)}, the dialog has ${Math.round(left)} to ${Math.round(right)}`),
       };
     });
-    expect(checked).toBeGreaterThan(name === 'manage' ? 20 : 4);
-    expect(cutOff).toEqual([]);
+    expect(checked, form ?? name).toBe(fields);
+    expect(cutOff, form ?? name).toEqual([]);
     await page.click(`#${name}-close`);
   }
 });

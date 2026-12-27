@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { addToCart, count, expect, login, PIN, selectByText, test } from './fixture.ts';
+import { addToCart, count, expect, login, openForm, PIN, selectByText, test } from './fixture.ts';
 
 /**
  * The new look gives the cart a box of its own, with Sell always in view, and moves the
@@ -8,14 +8,6 @@ import { addToCart, count, expect, login, PIN, selectByText, test } from './fixt
  */
 const newLook = (page: Page) => page.addInitScript(() => localStorage.setItem('till-ui', 'new'));
 const DANGER = 'rgb(127, 29, 29)';
-
-/** The Manage window, by its tab in the menu (which a phone shows folded at first). */
-async function openManage(page: Page): Promise<void> {
-  const menuButton = page.locator('.brand-bar .brand-menu-button');
-  if ((await menuButton.getAttribute('aria-expanded')) === 'false') await menuButton.click();
-  await page.locator('nav.till-menu').getByRole('button', { name: 'Products', exact: true }).click();
-  await expect(page.locator('#manage-dialog')).toHaveJSProperty('open', true);
-}
 
 /** All of it is on the screen, with nothing lying over it. */
 async function expectReadable(what: Locator): Promise<void> {
@@ -83,15 +75,16 @@ for (const [screen, viewport] of [
     await newLook(page);
     await page.setViewportSize(viewport);
     await login(page, till, 'Esi Admin', PIN.admin);
-    await openManage(page);
     const [done, wrong] = [page.locator('#manage-message'), page.locator('#manage-error')];
 
+    await openForm(page, 'staff-form');
     await page.fill('#staff-name', 'Yaa New');
     await page.fill('#staff-pin', '6150');
     await page.locator('#staff-form button[type=submit]').click();
     await expect(done).toHaveText('Yaa New added as cashier.');
     await expectReadable(done);
 
+    await openForm(page, 'product-form');
     await page.fill('#product-sku', 'MILK-1L');
     await page.fill('#product-name', 'Fresh Milk 1L');
     await page.fill('#product-price', 'eighteen');
@@ -101,6 +94,7 @@ for (const [screen, viewport] of [
     await expect(done, 'the answer to the form before').toBeEmpty();
 
     // Unseen, this one invites typing the same delivery in again, and the stock counts twice.
+    await openForm(page, 'stock-form');
     await selectByText(page, '#stock-product', 'WATER-500');
     await page.fill('#stock-qty', '5');
     await page.fill('#stock-cost', '0.90');
@@ -110,11 +104,13 @@ for (const [screen, viewport] of [
     await expect(done).toHaveText('Received. 55 now in stock.');
     await expectReadable(done);
 
+    await openForm(page, 'cash-limit-form');
     await page.fill('#cash-limit', '5.00');
     await page.locator('#cash-limit-form button[type=submit]').click();
     await expect(done).toHaveText('Cash-up limit is now GHS 5.00.');
     await expectReadable(done);
 
+    await openForm(page, 'import-section');
     await page.click('#import-preview');
     await expect(wrong).toHaveText('Choose a CSV file first.');
     await expectReadable(wrong);
@@ -278,7 +274,7 @@ for (const file of ['brand/brand-bar.js', 'brand/side-menu.js']) {
 test('a file with problems is not announced in green', async ({ page, till }) => {
   await newLook(page);
   await login(page, till, 'Esi Admin', PIN.admin);
-  await openManage(page);
+  await openForm(page, 'import-section');
   const summary = page.locator('#import-summary');
   const preview = async (csv: string) => {
     await page.setInputFiles('#import-file', { name: 'products.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });

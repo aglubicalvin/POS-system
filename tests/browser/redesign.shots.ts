@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addToCart, expect, login, PIN, selectByText, setPayment, test } from './fixture.ts';
+import { addToCart, expect, login, openForm, PIN, selectByText, setPayment, test } from './fixture.ts';
 
 /**
  * Review screenshots of the redesign, in the look the run uses:
@@ -162,6 +162,7 @@ test('manage the shop', async ({ page, till }) => {
   await page.click('#manage');
   await expect(page.locator('#manage-dialog')).toBeVisible();
   await shot(page, 'manage-01');
+  await openForm(page, 'import-section');
   await page.setInputFiles('#import-file', 'docs/import/products-example.csv');
   await page.click('#import-preview');
   await expect(page.locator('#import-rows tr')).toHaveCount(10);
