@@ -120,12 +120,11 @@ test('the list is up to date after a refund during which somebody pressed Escape
   await button(page, receipt).click();
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
-  // The till server records it, and its answer takes a while.
+  // It takes a while until the till server records it.
   await page.route('**/api/sales/*/void', async (route) => {
     if (route.request().postDataJSON().preview) return route.continue();
-    const response = await route.fetch();
     await held;
-    await route.fulfill({ response });
+    await route.continue();
   });
   await page.click('#sale-void');
   await page.fill('#refund-reason', 'brought back');
