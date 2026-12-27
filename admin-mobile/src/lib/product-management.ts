@@ -8,7 +8,7 @@
  */
 
 export interface ProductEditDraft {
-  /** Selling price in pesewas, empty string = unchanged. */
+  /** Selling price as typed, in GHS. Empty string = unchanged. */
   priceText: string;
   category: string;
   reason: string;
@@ -32,7 +32,7 @@ export function validateProductEdit(draft: ProductEditDraft): EditValidation {
   if (price !== '') {
     if (!/^\d+(\.\d{1,2})?$/.test(price)) {
       result.ok = false;
-      result.priceTextError = 'Use a decimal GHS amount like 12.50 or an integer pesewa value';
+      result.priceTextError = 'Enter the price in GHS, like 15 or 12.50';
     }
   }
 
@@ -52,12 +52,11 @@ export function validateProductEdit(draft: ProductEditDraft): EditValidation {
   return result;
 }
 
-/** "12.50" -> 1250 pesewas; "1250" (already pesewas) -> 1250. */
+/** What is typed is always GHS: "12.50" -> 1250 pesewas, "15" -> 1500. */
 export function parsePricePesewas(text: string): number {
   const trimmed = text.trim();
   if (trimmed === '') return NaN;
-  if (trimmed.includes('.')) return Math.round(parseFloat(trimmed) * 100);
-  return parseInt(trimmed, 10);
+  return Math.round(parseFloat(trimmed) * 100);
 }
 
 /** Anything that must be true before we ask the server. */

@@ -82,8 +82,12 @@ that the shelf can be counted at closing. It goes back afterwards.
 
 ### Selling, on every till
 
+- [ ] Before the shift is opened, a sale is refused, and the till says to open the shift. Nothing is saved, and the cart stays.
+- [ ] Open the shift with the cash that is in the drawer. The same sale now goes through.
 - [ ] A cash sale with change. The receipt prints, with the shop's name, the VAT and the change.
-- [ ] A MoMo sale and a card sale, each with its reference. The same reference a second time is refused.
+- [ ] A MoMo sale, a card sale and a bank transfer sale, each with its reference. The same reference a second time is refused.
+- [ ] Under Products, the manager stops selling one product: it is gone from the Sell page. "Sell again" brings it back.
+- [ ] Under Staff & PINs, the admin turns one cashier off: they are logged out with the next thing they do, and can't log in. After "Turn on" they can. A new PIN works at once, and the old one no longer does.
 - [ ] A discount above the cashier's limit asks for a manager's PIN.
 - [ ] A refund of one item. The stock goes up again.
 - [ ] Three tills sell the last piece of one product at the same moment: one sale goes through.
@@ -261,13 +265,13 @@ Restart-Service BusinessStoreTill
 - [ ] The till is empty: no sales, no staff but the first admin. The shop's logo is on the screen.
 - [ ] The spare PC from the restore has no `C:\ProgramData\BusinessStore` any more. If it ever has to take over, it would go on with the rehearsal's settings.
 - [ ] The other tills are paired again, **under the same names as before**: the printers are kept by name. The old pairing belonged to the rehearsal.
-- [ ] The rehearsal's made-up products (part 1) are out of **both** files. No page can take a product away again later.
+- [ ] The rehearsal's made-up products (part 1) are out of **both** files. Under Products a product can only be turned off later, not taken away.
 - [ ] The opening stock file is right as of this morning: what was really sold since the count, also on paper on the 28th, is taken off. A product with none left has no line there, because the import takes only 1 or more.
 - [ ] The real products, opening stock, staff and PINs are in, and ten prices, their VAT and their stock are right. No PIN from the rehearsal is used again. **Until here, and only until here, you can start again from an empty till.**
 - [ ] The query from part 1 that counts products says **0** in production's SQL Editor too.
 - [ ] The shop is connected to **production** (`install-windows.md`, step 6), with a shop key of its own, and Sync shows nothing refused. From now on this till database and production belong together. Put a mistake right on the till: the office would refuse the same product codes from a new, empty one.
 - [ ] The real interest rate is set in the office pages, which now show production. Without it no contract can be made.
-- [ ] On **every** till: one sale of a cheap item, its receipt, and a refund of it. All of them reach the office.
+- [ ] On **every** till: open the shift, then one sale of a cheap item, its receipt, and a refund of it. All of them reach the office.
 
 ### The first two days
 

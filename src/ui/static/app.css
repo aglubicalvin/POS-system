@@ -316,3 +316,40 @@ body {
 #open-sale-next {
   padding-left: 1.2rem;
 }
+
+/* The lists in the Manage window: a line wraps before a button is cut off. */
+.manage-rows {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#product-list-search {
+  flex: 1 1 100%;
+}
+
+.manage-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--ui-hairline, #d8dde3);
+}
+
+.manage-row-name {
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.manage-row-name small {
+  display: block;
+  color: var(--ui-text-muted, #4a4f57);
+}
+
+.manage-rows .is-off strong {
+  color: var(--ui-text-muted, #4a4f57);
+  font-weight: 500;
+}

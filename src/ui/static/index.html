@@ -159,6 +159,16 @@
       </section>
       <p id="manage-message" role="status"></p>
       <p id="manage-error" role="alert"></p>
+      <!-- Below the messages: the lists can be long. Each shows with the form it belongs to. -->
+      <section id="staff-list" data-with="staff-form" data-admin-only>
+        <h4>Staff</h4>
+        <ul id="staff-rows" class="manage-rows"></ul>
+      </section>
+      <section id="product-list" data-with="product-form">
+        <h4>Products in the shop</h4>
+        <input id="product-list-search" type="search" autocomplete="off" placeholder="Find by name or code" aria-label="Find a product by name or code" />
+        <ul id="product-rows" class="manage-rows"></ul>
+      </section>
       <button id="manage-close" type="button">Close</button>
     </dialog>
 

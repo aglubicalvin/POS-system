@@ -5,6 +5,8 @@
  * All amounts are integer pesewas; text the cashier types is converted with
  * `parseGhs`, never through floating point.
  */
+import { productList } from './manage/product-list.js';
+import { staffList } from './manage/staff-list.js';
 import { newId } from './shared/ids.js';
 
 const money = (minor) =>
@@ -181,6 +183,8 @@ async function login(event) {
         ? 'Wrong PIN.'
         : reason === 'locked'
           ? 'Locked — wait 15 minutes.'
+          : reason === 'inactive'
+            ? 'This person is turned off. An admin can turn them on under Staff & PINs.'
           : error.status === 429
             ? 'Too many wrong PINs on this till. Wait a few minutes.'
             : error.message;
@@ -881,6 +885,8 @@ async function checkout(approval) {
       return;
     }
     if ($('approval-dialog').open) $('approval-dialog').close();
+    // Closed in another window of this till: show the button that opens one.
+    if (error.body?.code === 'no_shift') refreshShift().catch(() => undefined);
     showRefused(
       error.body?.retryable
         ? 'The till server is busy and the sale did not go through yet. Press Sell again: it will not be sold twice.'
@@ -989,13 +995,14 @@ function openManage() {
   const only = $('manage').dataset.form;
   state.manageForm = only;
   for (const form of document.querySelectorAll('#manage-dialog > form, #manage-dialog > section')) {
-    form.hidden = Boolean(only && form.id !== only) || ('adminOnly' in form.dataset && !isAdmin);
+    form.hidden = Boolean(only && form.id !== only && form.dataset.with !== only) || ('adminOnly' in form.dataset && !isAdmin);
   }
   $('manage-dialog').querySelector('h3').hidden = Boolean(only);
   $('manage-message').textContent = '';
   $('manage-error').textContent = '';
   fillStockProducts();
   if (!$('backup-section').hidden) refreshBackupStatus();
+  for (const [section, list] of Object.entries(lists)) if (!$(section).hidden) showList(list);
   $('cash-limit').value = '';
   api('/api/settings')
     .then((settings) => ($('cash-limit').value = toGhsText(settings.cashVarianceLimit)))
@@ -1004,6 +1011,22 @@ function openManage() {
       if (!$('cash-limit-form').hidden && !$('manage-error').textContent) $('manage-error').textContent = `Cash-up limit: ${error.message}`;
     });
   $('manage-dialog').showModal();
+}
+
+const lists = {
+  'staff-list': staffList({ holder: $('staff-rows'), myId: () => state.user?.userId, act: manageAction, changed: refreshUsers }),
+  'product-list': productList({
+    holder: $('product-rows'),
+    search: $('product-list-search'),
+    act: manageAction,
+    changed: () => refreshProducts().then(fillStockProducts),
+  }),
+};
+
+const showList = (list) => list.show().catch((error) => ($('manage-error').textContent = error.message));
+
+async function refreshUsers() {
+  state.users = await api('/api/users');
 }
 
 function fillStockProducts() {
@@ -1024,8 +1047,10 @@ async function manageAction(work, done) {
     const result = await work();
     const text = await done(result);
     $('manage-message').textContent = from(text);
+    $('manage-message').scrollIntoView({ block: 'nearest' });
   } catch (error) {
     $('manage-error').textContent = from(error.message);
+    $('manage-error').scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -1040,7 +1065,8 @@ function addStaff(event) {
     (user) => {
       $('staff-form').reset();
       // Not waited for: somebody who doesn't hear that it is saved adds the person twice.
-      api('/api/users').then((users) => (state.users = users), () => undefined);
+      refreshUsers().catch(() => undefined);
+      showList(lists['staff-list']);
       return `${user.fullName} added as ${user.role}.`;
     },
   );
@@ -1054,7 +1080,7 @@ function addProduct(event) {
   const taxRateBp = parsePercentBp($('product-vat').value);
   const lowStockThreshold = wholeNumber($('product-low').value, 0);
   if (unitPrice === null || costPrice === null) return ($('manage-error').textContent = 'Enter prices like 12 or 12.50');
-  if (taxRateBp === null) return ($('manage-error').textContent = 'Enter VAT like 0 or 12.5');
+  if (taxRateBp === null || taxRateBp > 10_000) return ($('manage-error').textContent = 'Enter VAT in percent, like 0 or 12.5, and at most 100');
   if (lowStockThreshold === null) return ($('manage-error').textContent = 'Low stock must be a whole number');
   manageAction(
     () =>
@@ -1064,6 +1090,7 @@ function addProduct(event) {
       }),
     async (product) => {
       $('product-form').reset();
+      showList(lists['product-list']);
       await refreshProducts();
       fillStockProducts();
       return `${product.name} added. ${$('stock-form').hidden ? 'Add its stock under Goods received.' : 'Receive stock for it below.'}`;
