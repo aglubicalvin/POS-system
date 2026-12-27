@@ -245,6 +245,33 @@ for (const then of ['the next customer buys the same', 'the payment is changed',
   });
 }
 
+test('two windows with a lost sale each: answering for one does not take back what is known about the other', async ({ page, till }) => {
+  test.slow();
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  const answers = await soapWithoutAnswer(page, 'saved');
+  await answers();
+  const other = await page.context().newPage();
+  await login(other, till, 'Ama Cashier', PIN.cashier);
+  await other.click('#open-sale-keep'); // the soap is settled there
+  const later = await silence(other);
+  await addToCart(other, 'Sachet Water');
+  await loseAnswer(other, 'saved');
+  await other.click('#checkout');
+  await expect(error(other)).toHaveText(NOT_KNOWN);
+  await later();
+
+  // The soap in this window is the next customer's by now.
+  await page.click('#checkout');
+  await expect(asked(page)).toContainText('Sachet Water');
+  await page.click('#open-sale-keep');
+  await page.click('#checkout');
+  await expect(asked(page)).toContainText(SOAP);
+  await page.click('#open-sale-keep');
+  await page.click('#checkout');
+  await expect(receipt(page)).toBeVisible();
+  expect(sales(till)).toBe(3);
+});
+
 test("a scanner's Enter does not answer the question", async ({ page, till }) => {
   await login(page, till, 'Ama Cashier', PIN.cashier);
   const answers = await soapWithoutAnswer(page, 'saved');
