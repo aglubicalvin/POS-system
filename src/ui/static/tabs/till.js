@@ -20,7 +20,12 @@ export async function ask(path, body, { within } = {}) {
 
 /** Opens Find sale & refunds at this sale. `closed` runs once, when somebody closes it. */
 export function openSale(sale, closed) {
-  document.getElementById('sale-dialog').addEventListener('close', closed, { once: true });
+  const dialog = document.getElementById('sale-dialog');
+  dialog.addEventListener('close', function onClose() {
+    if (dialog.open) return; // Escape while a refund is on its way: the window opened itself again
+    dialog.removeEventListener('close', onClose);
+    closed();
+  });
   openFindSale(sale);
 }
 

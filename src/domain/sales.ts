@@ -190,10 +190,13 @@ function refundedByProduct(db: Db, saleId: string): Map<string, number> {
   return new Map(rows.map((r) => [r.product_id, r.refunded]));
 }
 
-/** Money of a sale actually received (confirmed), already given back, and still unconfirmed. */
+/**
+ * Money of a sale actually received (confirmed), already given back, and still unconfirmed.
+ * The + makes SQLite go by the sale: by status it would read nearly every payment of the shop.
+ */
 export function refundableMoney(db: Db, saleId: string): { received: Minor; givenBack: Minor; unconfirmed: Minor; left: Minor } {
-  const received = Number(scalar(db, "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND status = 'confirmed'", saleId) ?? 0);
-  const unconfirmed = Number(scalar(db, "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND status = 'pending'", saleId) ?? 0);
+  const received = Number(scalar(db, "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND +status = 'confirmed'", saleId) ?? 0);
+  const unconfirmed = Number(scalar(db, "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND +status = 'pending'", saleId) ?? 0);
   const givenBack = Number(scalar(db, "SELECT COALESCE(SUM(total), 0) FROM sales WHERE original_sale_id = ? AND kind = 'refund'", saleId) ?? 0);
   return { received, givenBack, unconfirmed, left: received - givenBack };
 }

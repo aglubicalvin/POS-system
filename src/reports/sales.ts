@@ -1,20 +1,16 @@
 import { get, type Db } from '../db/db.ts';
 import { listSaleItems } from '../domain/checkout.ts';
-import { DomainError } from '../domain/errors.ts';
 import { can, PermissionError, type Role } from '../domain/permissions.ts';
 import { refundableMoney, remainingRefundLines } from '../domain/sales.ts';
 import { paymentLabel } from '../print/print-service.ts';
+import { dayOf, daysOf, endOf, ListQueryError, startOf } from './days.ts';
 
 /**
  * Lists of the shop's sales: the sales report with its totals, and the sales history page
  * by page. Both read a sale's money in one place, `salesRows`, so they can't differ.
  */
 
-export class SalesQueryError extends DomainError {
-  override name = 'SalesQueryError';
-}
-
-/** What to list. Dates are whole days on the shop's clock (UTC, which is Ghana time). */
+/** What to list. Dates are whole days. */
 interface SalesFilter {
   from?: string | undefined;
   to?: string | undefined;
@@ -36,9 +32,8 @@ function where(filter: SalesFilter): { sql: string; params: Params } {
     conditions.push(condition);
     params.push(...values);
   };
-  if (filter.from) add('s.created_at >= ?', `${filter.from}T00:00:00.000Z`);
-  // `to` includes the whole day: everything before the next midnight.
-  if (filter.to) add('s.created_at < ?', new Date(Date.parse(`${filter.to}T00:00:00Z`) + 86_400_000).toISOString());
+  if (filter.from) add('s.created_at >= ?', startOf(filter.from));
+  if (filter.to) add('s.created_at < ?', endOf(filter.to));
   if (filter.cashierId) add('s.cashier_id = ?', filter.cashierId);
   if (filter.salesOnly) add("s.kind = 'sale'");
   if (filter.receipt) add("s.receipt_number LIKE ? ESCAPE '\\'", `%${filter.receipt.replace(/[\\%_]/g, (c) => `\\${c}`)}`);
@@ -49,6 +44,8 @@ function where(filter: SalesFilter): { sql: string; params: Params } {
 /**
  * The rows that match, newest first, each with its money: received, still unconfirmed and
  * not received are never mixed. `page`: this many, after that sale.
+ * The + makes SQLite find a sale's payments by the sale. By status it would read nearly every
+ * payment of the shop, for each row, and the tills wait meanwhile.
  */
 function salesRows(db: Db, filter: SalesFilter, page?: { after: string | null; limit: number }) {
   const { sql, params } = where(filter);
@@ -57,10 +54,10 @@ function salesRows(db: Db, filter: SalesFilter, page?: { after: string | null; l
     .prepare(
       `SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total,
               s.total, s.created_at, s.status, s.kind, o.receipt_number AS refund_of, u.full_name AS cashier_name, d.name AS till_name,
-              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed' AND p.method = 'cash') AS received_cash,
-              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed') AS received,
-              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed,
-              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'failed') AS not_received
+              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND +p.status = 'confirmed' AND p.method = 'cash') AS received_cash,
+              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND +p.status = 'confirmed') AS received,
+              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND +p.status = 'pending') AS unconfirmed,
+              (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND +p.status = 'failed') AS not_received
          FROM (SELECT s.*, s.rowid AS n FROM sales s WHERE ${sql}${after} ORDER BY s.created_at DESC, s.rowid DESC LIMIT ?) s
          LEFT JOIN users u ON s.cashier_id = u.user_id
          LEFT JOIN devices d ON d.device_id = s.device_id
@@ -100,15 +97,6 @@ function salesRows(db: Db, filter: SalesFilter, page?: { after: string | null; l
     );
 }
 
-function dayOf(query: URLSearchParams, name: 'from' | 'to'): string | undefined {
-  const value = query.get(name);
-  if (!value) return undefined;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
-    throw new SalesQueryError(`${name} must be a date like 2027-01-31`);
-  }
-  return value;
-}
-
 /** The sales report: every sale and refund of these days, and their totals. */
 export function salesReport(db: Db, query: URLSearchParams) {
   const rows = salesRows(db, { from: dayOf(query, 'from'), to: dayOf(query, 'to'), cashierId: query.get('cashier') || undefined });
@@ -135,10 +123,12 @@ const PAGE = 50;
 const METHODS = ['cash', 'mobile_money', 'card', 'bank_transfer', 'credit'];
 
 /** Whether a sale still stands. The till's "Void sale" gives everything back: that is a refund too. */
-function stateOf(db: Db, sale: { saleId: string; status: string }): 'completed' | 'partly_refunded' | 'refunded' | 'voided' {
-  if (sale.status === 'voided') return 'voided';
-  if (sale.status !== 'refunded') return 'completed';
-  return remainingRefundLines(db, sale.saleId).length === 0 ? 'refunded' : 'partly_refunded';
+function stateOf(db: Db, sale: { saleId: string; status: string; total: number }): { state: 'completed' | 'partly_refunded' | 'refunded' | 'voided'; givenBack: number } {
+  if (sale.status !== 'refunded') return { state: sale.status === 'voided' ? 'voided' : 'completed', givenBack: 0 };
+  const { givenBack } = refundableMoney(db, sale.saleId);
+  // Refunds from before the till kept which items came back have only their money to go by.
+  const all = givenBack >= sale.total || remainingRefundLines(db, sale.saleId).length === 0;
+  return { state: all ? 'refunded' : 'partly_refunded', givenBack };
 }
 
 /**
@@ -149,20 +139,17 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
   const everybody = can(viewer.role, 'report.sales');
   const asked = query.get('cashier') || undefined;
   if (!everybody && asked && asked !== viewer.userId) throw new PermissionError("only a manager or admin can see another cashier's sales");
-  const today = now.toISOString().slice(0, 10);
-  const from = dayOf(query, 'from') ?? today;
-  const to = dayOf(query, 'to') ?? today;
-  if (from > to) throw new SalesQueryError('The first day is after the last day.');
+  const { today, from, to } = daysOf(query, now);
   const receipt = (query.get('receipt') ?? '').trim();
-  if (receipt.length > 64) throw new SalesQueryError('search for at most 64 characters of a receipt number');
+  if (receipt.length > 64) throw new ListQueryError('search for at most 64 characters of a receipt number');
   const method = query.get('method') || undefined;
-  if (method && !METHODS.includes(method)) throw new SalesQueryError(`unknown payment method '${method}'`);
+  if (method && !METHODS.includes(method)) throw new ListQueryError(`unknown payment method '${method}'`);
   const filter = { from, to, receipt, method, cashierId: everybody ? asked : viewer.userId, salesOnly: true };
 
   const { sql, params } = where(filter);
   const after = query.get('after');
   if (after && !get(db, `SELECT 1 FROM sales s WHERE s.sale_id = ? AND ${sql}`, after, ...params)) {
-    throw new SalesQueryError('That sale is not in this list. Search again.');
+    throw new ListQueryError('That sale is not in this list. Search again.');
   }
   const found = salesRows(db, filter, { after, limit: PAGE + 1 });
   const paymentsOf = db.prepare('SELECT method, provider, amount, status FROM payments WHERE sale_id = ? ORDER BY created_at, rowid');
@@ -191,8 +178,7 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
         .map((p) => ({ label: paymentLabel(p.method, p.provider), amount: p.amount, status: p.status })),
       cashierName: sale.cashierName,
       tillName: sale.tillName,
-      state: stateOf(db, sale),
-      givenBack: refundableMoney(db, sale.saleId).givenBack,
+      ...stateOf(db, sale),
     })),
   };
 }
