@@ -685,13 +685,16 @@ const CHECKOUT_WAIT_MS = 20_000;
 const SETTLE_WAIT_MS = 8_000;
 let ownOpenSales = [];
 
-function openSales() {
-  let kept = [];
+function keptOpenSales() {
   try {
-    kept = JSON.parse(localStorage.getItem(OPEN_SALES_KEY) ?? '[]').filter((sale) => typeof sale?.key === 'string' && /^[A-Za-z0-9_.:-]{8,128}$/.test(sale.key));
+    return JSON.parse(localStorage.getItem(OPEN_SALES_KEY) ?? '[]').filter((sale) => typeof sale?.key === 'string' && /^[A-Za-z0-9_.:-]{8,128}$/.test(sale.key));
   } catch {
-    // Not readable: this window's own are left.
+    return []; // Not readable: each window has its own still.
   }
+}
+
+function openSales() {
+  const kept = keptOpenSales();
   return [...kept, ...ownOpenSales.filter((own) => !kept.some((sale) => sale.key === own.key))];
 }
 
@@ -706,7 +709,11 @@ function setOpenSales(sales) {
 function noteOpenSale(sale) {
   ownOpenSales.push(sale);
   setOpenSales(openSales());
+  sale.kept = keptOpenSales().some((kept) => kept.key === sale.key);
 }
+
+/** Its note is gone: another window of this till has settled it, so the cart here may be the next customer's by now. */
+const settledElsewhere = (key) => ownOpenSales.some((own) => own.key === key && own.kept) && !keptOpenSales().some((kept) => kept.key === key);
 
 /** It is known what became of the sale. */
 function closeOpenSale(key) {
@@ -740,7 +747,7 @@ async function settleOpenSales(button = 'Sell') {
     }
     // Dealt with while this answer was on its way. The cashier may still have to change the cart: Sell waits for them.
     if (!openSales().some((open) => open.key === sale.key)) return false;
-    if (sale.key !== state.openSaleOnScreen || answer.givenBack > 0) {
+    if (sale.key !== state.openSaleOnScreen || answer.givenBack > 0 || settledElsewhere(sale.key)) {
       askAboutOpenSale(sale, answer);
       return false;
     }
