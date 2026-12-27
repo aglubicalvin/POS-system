@@ -215,6 +215,12 @@ npm run till:restore
   manager PIN and a note. The Z-report for the shift then shows on screen
   and prints: sales and money received by method, unconfirmed MoMo, refunds,
   expected cash, counted cash and the variance. **Last Z-report** reprints it.
+- **Sales history:** the sales of today, or of the days somebody chooses, newest
+  first and 50 at a time, found by receipt number or way of paying. A cashier sees
+  only their own sales, which the till server enforces; managers and admins see
+  everybody's and can choose one cashier. Voided and refunded sales and unconfirmed
+  MoMo are marked, and "Received" leaves out what isn't confirmed. A receipt number
+  opens the sale in **Find sale**. The figures are those of the sales report.
 - **Suppliers:** managers and admins look up, add and change suppliers (name,
   telephone, e-mail) under **Suppliers** in the menu; each change is in the
   activity log. Cashiers can't open it, and the till server refuses them too. A

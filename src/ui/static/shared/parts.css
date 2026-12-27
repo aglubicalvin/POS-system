@@ -91,6 +91,35 @@
   margin-bottom: var(--ui-space-4);
 }
 
+.office-fields.is-tight {
+  grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr));
+  gap: var(--ui-space-2) var(--ui-space-3);
+  align-items: end;
+  margin-bottom: var(--ui-space-2);
+}
+
+@media (min-width: 768px) {
+  .office-fields.is-tight {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  }
+}
+
+.office-fields.is-tight > button {
+  justify-self: start;
+}
+
+@media (max-width: 767.98px) {
+  .office-fields.is-tight > .office-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .office-parts .office-fields.is-tight :is(input, select) {
+    min-width: 0;
+    padding-inline: var(--ui-space-2);
+    font-size: var(--ui-text-sm);
+  }
+}
+
 .office-fields > .office-fields {
   grid-column: 1 / -1;
   margin-bottom: 0;

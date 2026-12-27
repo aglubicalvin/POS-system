@@ -36,6 +36,7 @@ import { ShopDesk, type ShopConnectionParts } from './shop-desk.ts';
 import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
+import { salesHistory, salesReport } from '../reports/sales.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
@@ -85,6 +86,8 @@ import { paymentLabel } from '../print/print-service.ts';
  *   POST /api/backup           — admins: back up now (audited)
  *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
  *                                and cashier filters; received vs unconfirmed money
+ *   GET  /api/sales/history    — sales by day, receipt number and way of paying, 50 at a
+ *                                time: a cashier's own; everybody's for managers/admins
  *   POST /api/quote            — price a cart without saving; lists approvals needed
  *   POST /api/checkout         — approvals, sale, stock and every payment line in ONE
  *                                transaction; payments must add up to the total;
@@ -803,88 +806,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (!can(session.role, 'report.sales')) {
       return respondJson(res, 403, { error: 'only a manager or admin can view the sales report' });
     }
-    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
-    const conditions: string[] = [];
-    const params: string[] = [];
-    const from = query.get('from');
-    const to = query.get('to');
-    const cashier = query.get('cashier');
-    const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
-    if (from) {
-      if (!isDate(from)) return respondJson(res, 400, { error: 'from must be a date like 2027-01-31' });
-      conditions.push('s.created_at >= ?');
-      params.push(`${from}T00:00:00.000Z`);
-    }
-    if (to) {
-      if (!isDate(to)) return respondJson(res, 400, { error: 'to must be a date like 2027-01-31' });
-      // `to` includes the whole day: everything before the next midnight (UTC, which is Ghana time).
-      const next = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString();
-      conditions.push('s.created_at < ?');
-      params.push(next);
-    }
-    if (cashier) {
-      conditions.push('s.cashier_id = ?');
-      params.push(cashier);
-    }
-    const sales = db
-      .prepare(
-        `SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total,
-                s.total, s.created_at, s.status, s.kind, o.receipt_number AS refund_of, u.full_name AS cashier_name,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed' AND p.method = 'cash') AS received_cash,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed') AS received,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'failed') AS not_received
-           FROM sales s LEFT JOIN users u ON s.cashier_id = u.user_id
-           LEFT JOIN sales o ON o.sale_id = s.original_sale_id
-          ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
-          ORDER BY s.created_at DESC`,
-      )
-      .all(...params) as Array<Record<string, any>>;
-    const rows = sales.map((s) => ({
-      kind: (s.kind === 'sale' ? 'sale' : 'refund') as 'sale' | 'refund',
-      ...(s.refund_of ? { refundOf: s.refund_of } : {}),
-      receivedCash: s.received_cash,
-      saleId: s.sale_id,
-      receiptNumber: s.receipt_number,
-      date: s.created_at,
-      cashierId: s.cashier_id,
-      cashierName: s.cashier_name || 'Unknown',
-      currency: s.currency,
-      subtotal: s.subtotal,
-      discountTotal: s.discount_total,
-      taxTotal: s.tax_total,
-      total: s.total,
-      status: s.status,
-      // Money actually received vs MoMo still waiting to be confirmed: never mixed.
-      received: s.received,
-      unconfirmed: s.unconfirmed,
-      // Still owed by the customer: MoMo marked "not received" (never paid).
-      outstanding: Math.max(0, s.total - s.received - s.unconfirmed),
-      notReceived: s.not_received,
-    }))
-      .map((row) =>
-        row.kind === 'refund'
-          ? // A refund is money going OUT: never counted as a sale or as money received.
-            { ...row, outstanding: 0, unconfirmed: 0, paymentState: 'refund' }
-          : { ...row, paymentState: row.outstanding > 0 ? 'outstanding' : row.unconfirmed > 0 ? 'unconfirmed' : 'paid' },
-      );
-    const salesRows = rows.filter((row) => row.kind === 'sale');
-    const refundRows = rows.filter((row) => row.kind === 'refund');
-    const add = (list: typeof rows, pick: (row: (typeof rows)[number]) => number) => list.reduce((total, row) => total + pick(row), 0);
-    const salesTotal = add(salesRows, (row) => row.total);
-    const refundsTotal = add(refundRows, (row) => row.total);
-    return respondJson(res, 200, {
-      sales: rows,
-      totals: {
-        sales: salesTotal,
-        refunds: refundsTotal,
-        net: salesTotal - refundsTotal,
-        received: add(salesRows, (row) => row.received),
-        refundedCash: add(refundRows, (row) => row.receivedCash),
-        unconfirmed: add(salesRows, (row) => row.unconfirmed),
-        outstanding: add(salesRows, (row) => row.outstanding),
-      },
-    });
+    return respondJson(res, 200, salesReport(db, queryOf(req)));
   }
 
   if (method === 'POST' && url === '/api/quote') {
@@ -1102,6 +1024,11 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   // A refund (or voiding a completed sale, which refunds whatever is left)
   // needs a manager's PIN and a reason, puts the stock back, and records how
   // the money went back. Voiding a cart that was never sold needs no PIN.
+
+  // Everybody's sales for managers and admins, a cashier's own for a cashier.
+  if (method === 'GET' && url === '/api/sales/history') {
+    return respondJson(res, 200, salesHistory(db, session, queryOf(req)), { 'cache-control': 'no-store' });
+  }
 
   if (method === 'GET' && url === '/api/sales/find') {
     const q = (new URL(req.url ?? '/', 'http://localhost').searchParams.get('q') ?? '').trim();
@@ -1674,6 +1601,8 @@ function handleDomainError(res: ServerResponse, error: unknown): void {
  * before any domain code runs or anything is written.
  */
 class BadRequestError extends DomainError {}
+
+const queryOf = (req: IncomingMessage) => new URL(req.url ?? '/', 'http://localhost').searchParams;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

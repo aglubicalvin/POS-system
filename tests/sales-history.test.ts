@@ -51,7 +51,7 @@ describe('sales history', () => {
     const sale = await sell(first, 2);
     const { status, body } = await history(manager);
     expect(status).toBe(200);
-    expect(body).toMatchObject({ from: today(), to: today(), count: 1, more: false });
+    expect(body).toMatchObject({ today: today(), from: today(), to: today(), count: 1, more: false });
     expect(body.sales).toEqual([{
       saleId: sale.saleId,
       receiptNumber: sale.receiptNumber,
@@ -106,7 +106,7 @@ describe('sales history', () => {
       payments: [{ label: 'Cash', amount: 200, status: 'confirmed' }, { label: 'MTN MoMo', amount: 400, status: 'pending' }],
     });
     const { payment_id: id } = shop.db.prepare("SELECT payment_id FROM payments WHERE sale_id = ? AND status = 'pending'").get(sale.saleId) as { payment_id: string };
-    expect((await manager.call('POST', `/api/payments/${id}/not-received`, { reason: 'never came' })).status).toBe(200);
+    expect((await manager.call('POST', `/api/payments/${id}/not-received`, { approval: { approverId: shop.manager.user_id, pin: PINS.manager, reason: 'never came' } })).status).toBe(200);
     expect(await row()).toMatchObject({ total: 600, received: 200, unconfirmed: 0, outstanding: 400, payments: [{}, { label: 'MTN MoMo', status: 'failed' }] });
   });
 

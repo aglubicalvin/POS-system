@@ -9,6 +9,7 @@ import { apiToken, domainSale, expect, login, PIN, test, type Till } from './fix
  */
 const tillPage = (page: Page) => page.locator('.till-page');
 const label = (page: Page, text: string) => tillPage(page).getByLabel(text, { exact: true });
+const choice = (page: Page, name: string) => tillPage(page).getByRole('combobox', { name, exact: true });
 const rows = (page: Page) => tillPage(page).locator('tbody tr');
 const button = (page: Page, name: string) => tillPage(page).getByRole('button', { name, exact: true });
 const HISTORY = '**/api/sales/history*';
@@ -47,10 +48,10 @@ test('a cashier reads today\'s own sales, and unconfirmed MoMo is marked and not
   await expect(rows(page)).toContainText(receiptOf(till, own));
   await expect(rows(page)).toContainText('1 × Sachet Water 500ml');
   await expect(rows(page).getByText('Unconfirmed', { exact: true })).toBeVisible();
-  await expect(rows(page).locator('td').nth(3)).toHaveText('GHS 1.50'); // total
-  await expect(rows(page).locator('td').nth(5)).toHaveText('GHS 0.50'); // received
+  await expect(rows(page).locator('td').nth(2)).toHaveText('GHS 1.50'); // total
+  await expect(rows(page).locator('td').nth(4)).toHaveText('GHS 0.50'); // received
   await expect(tillPage(page)).toContainText('Your own sales');
-  await expect(label(page, 'Cashier')).toHaveCount(0);
+  await expect(choice(page, 'Cashier')).toHaveCount(0);
   await expect(label(page, 'From')).toHaveValue(today());
   await expect(label(page, 'To')).toHaveValue(today());
 });
@@ -63,17 +64,20 @@ test('a manager sees everybody\'s, and chooses a cashier, a way of paying, a day
   await openHistory(page);
   await expect(rows(page)).toHaveCount(2);
   await expect(rows(page).first()).toContainText(receiptOf(till, card)); // newest first
+  // On a till screen nothing is hidden at the side.
+  await page.setViewportSize({ width: 1366, height: 768 });
+  expect(await tillPage(page).getByRole('region', { name: 'Sales', exact: true }).evaluate((node: any) => node.scrollWidth - node.clientWidth)).toBe(0);
 
-  await label(page, 'Cashier').selectOption({ label: 'Ama Cashier' });
+  await choice(page, 'Cashier').selectOption({ label: 'Ama Cashier' });
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText(receiptOf(till, cash));
-  await label(page, 'Cashier').selectOption({ label: 'All cashiers' });
-  await label(page, 'Paid by').selectOption({ label: 'Card' });
+  await choice(page, 'Cashier').selectOption({ label: 'All cashiers' });
+  await choice(page, 'Paid by').selectOption({ label: 'Card' });
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText(receiptOf(till, card));
-  await label(page, 'Paid by').selectOption({ label: 'Mobile money' });
+  await choice(page, 'Paid by').selectOption({ label: 'Mobile money' });
   await expect(rows(page)).toHaveText('No sales match.');
-  await label(page, 'Paid by').selectOption({ label: 'All ways' });
+  await choice(page, 'Paid by').selectOption({ label: 'All ways' });
 
   await label(page, 'From').fill('2026-01-05');
   await expect(rows(page)).toHaveCount(3);
@@ -158,10 +162,10 @@ test('an answer that comes late never replaces the one asked for last', async ({
     await held;
     await route.fulfill({ response });
   });
-  await label(page, 'Paid by').selectOption({ label: 'Cash' });
+  await choice(page, 'Paid by').selectOption({ label: 'Cash' });
   await expect(tillPage(page)).toContainText('Loading…');
   await expect(rows(page)).toHaveCount(0);
-  await label(page, 'Paid by').selectOption({ label: 'Card' });
+  await choice(page, 'Paid by').selectOption({ label: 'Card' });
   await expect(rows(page)).toHaveText('No sales match.');
   const late = page.waitForResponse(/history\?.*method=cash/);
   release();
