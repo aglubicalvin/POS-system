@@ -81,8 +81,9 @@ describe('activity log', () => {
       who: 'Cashier 1', type: 'refunds',
       details: [receipt, { label: 'Given back', text: 'MTN MoMo GHS 1.50 (RF-LOG-1)' }, { label: 'Approved by', text: 'Kofi Manager' }, { label: 'Reason', text: 'leaking sachet' }],
     });
-    const confirmed = (await entries({ type: 'payments' })).filter((entry) => entry.what === 'Payment received');
-    expect(confirmed.some((entry) => entry.details.some((d: any) => d.label === 'Reference' && d.text === 'MP-LOG-1'))).toBe(true);
+    // The money that went back is a payment too, but nobody received it.
+    const payments = (await entries({ type: 'payments' })).map((entry) => [entry.what, entry.details.find((d: any) => d.label === 'Reference')?.text]);
+    expect(payments).toEqual([['Money given back', 'RF-LOG-1'], ['Payment received', 'MP-LOG-1']]);
     log('shift.closed', { cashCount: 4_900, expected: 5_000, variance: -100, approverId: shop.manager.user_id });
     expect((await newest('Shift closed')).details).toEqual([
       { label: 'Counted', text: 'GHS 49.00' }, { label: 'Expected', text: 'GHS 50.00' }, { label: 'Difference', text: '-GHS 1.00' }, { label: 'Approved by', text: 'Kofi Manager' },
