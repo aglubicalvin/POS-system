@@ -708,7 +708,7 @@ function setOpenSales(sales) {
 
 function noteOpenSale(sale) {
   ownOpenSales.push(sale);
-  setOpenSales(openSales());
+  setOpenSales([...keptOpenSales(), sale]);
   sale.kept = keptOpenSales().some((kept) => kept.key === sale.key);
 }
 
@@ -718,7 +718,8 @@ const settledElsewhere = (key) => ownOpenSales.some((own) => own.key === key && 
 /** It is known what became of the sale. */
 function closeOpenSale(key) {
   ownOpenSales = ownOpenSales.filter((sale) => sale.key !== key);
-  setOpenSales(openSales().filter((sale) => sale.key !== key));
+  // Only what is kept still: a note that another window has removed must not come back.
+  setOpenSales(keptOpenSales().filter((sale) => sale.key !== key));
 }
 
 /** A key is used again only for a sale that the till server has refused. */
