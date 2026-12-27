@@ -309,3 +309,10 @@ body {
 #refund-payouts .payout-amount {
   width: 6rem;
 }
+
+#open-sale-title:focus {
+  outline: none;
+}
+#open-sale-next {
+  padding-left: 1.2rem;
+}
