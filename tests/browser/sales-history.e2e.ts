@@ -118,13 +118,13 @@ test('older and newer sales, 50 at a time', async ({ page, till }) => {
   await openHistory(page);
   await expect(rows(page)).toHaveCount(50);
   await expect(tillPage(page)).toContainText('Sales 1 to 50 of 60');
-  await expect(button(page, 'Newer sales')).toBeDisabled();
-  await button(page, 'Older sales').click();
+  await expect(button(page, 'Newer')).toBeDisabled();
+  await button(page, 'Older').click();
   await expect(rows(page)).toHaveCount(10);
   await expect(rows(page).last()).toContainText(receiptOf(till, made[0]!));
   await expect(tillPage(page)).toContainText('Sales 51 to 60 of 60');
-  await expect(button(page, 'Older sales')).toBeDisabled();
-  await button(page, 'Newer sales').click();
+  await expect(button(page, 'Older')).toBeDisabled();
+  await button(page, 'Newer').click();
   await expect(rows(page)).toHaveCount(50);
 });
 
