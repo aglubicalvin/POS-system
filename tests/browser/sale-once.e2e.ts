@@ -220,7 +220,7 @@ test('on a small phone the question fits, with both answers in view', async ({ p
   expect(await asked(page).evaluate((dialog: any) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
 });
 
-for (const then of ['the next customer buys the same', 'the payment is changed'] as const) {
+for (const then of ['the next customer buys the same', 'the payment is changed', 'the next customer takes what is in the cart still'] as const) {
   test(`two windows: the other one has settled the sale, and in this one ${then}`, async ({ page, till }) => {
     await login(page, till, 'Ama Cashier', PIN.cashier);
     const answers = await soapWithoutAnswer(page, 'saved');
@@ -231,7 +231,7 @@ for (const then of ['the next customer buys the same', 'the payment is changed']
     await other.close();
 
     if (then === 'the payment is changed') await page.fill('.pay-tendered', '20');
-    else {
+    if (then === 'the next customer buys the same') {
       await page.click('[data-cart="del"]');
       await addToCart(page, SOAP);
     }
