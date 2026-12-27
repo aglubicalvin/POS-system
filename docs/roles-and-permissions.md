@@ -24,6 +24,7 @@ missed screen cannot grant a permission the domain refuses.
 | `payment.reconcile` (confirming MoMo or marking it not received; cashiers see the list read-only) | — | yes | yes |
 | `report.view` | yes | yes | yes |
 | `report.sales` (till sales report) | — | yes | yes |
+| `activity.view` (the till's Activity log page) | — | yes | yes |
 | `user.manage`, `device.register` | — | register | yes |
 | `settings.discount` (cashier discount limit) | — | yes | yes |
 

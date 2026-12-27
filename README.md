@@ -221,6 +221,11 @@ npm run till:restore
   delivery from a name that isn't in the list adds it, so after a change of name
   type the new one under **Goods received**. The list stays on the till server: it
   isn't sent to Supabase.
+- **Activity log:** managers and admins read who did what, when and at which
+  till, with the old and the new value, by day, person and type. It lists this
+  shop's till server only, not the office pages. Each action shows only the fields
+  on its list in `src/reports/activity-log.ts`; an action without one shows its
+  name alone. The till server refuses cashiers.
 - **Importing the shop's data:** admins import products and opening stock
   from CSV under **Data import**, with a preview first. Templates, examples and
   steps: [docs/import/README.md](docs/import/README.md).

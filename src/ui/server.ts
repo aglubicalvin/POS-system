@@ -36,6 +36,7 @@ import { ShopDesk, type ShopConnectionParts } from './shop-desk.ts';
 import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
+import { activityLog } from '../reports/activity-log.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
@@ -85,6 +86,8 @@ import { paymentLabel } from '../print/print-service.ts';
  *   POST /api/backup           — admins: back up now (audited)
  *   GET  /api/reports/sales    — managers/admins: sales with from/to (dates, inclusive)
  *                                and cashier filters; received vs unconfirmed money
+ *   GET  /api/activity         — managers/admins: the activity log by day, person and type,
+ *                                50 at a time, with only the details on an action's list
  *   POST /api/quote            — price a cart without saving; lists approvals needed
  *   POST /api/checkout         — approvals, sale, stock and every payment line in ONE
  *                                transaction; payments must add up to the total;
@@ -654,6 +657,12 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       email: optionalString(body, 'email'),
       updatedAt: optionalString(body, 'updatedAt'),
     }));
+  }
+
+  if (method === 'GET' && url === '/api/activity') {
+    if (!can(session.role, 'activity.view')) return respondJson(res, 403, { error: 'only a manager or admin can read the activity log' });
+    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    return respondJson(res, 200, activityLog(db, query), { 'cache-control': 'no-store' });
   }
 
   if (url === '/api/backup' && (method === 'GET' || method === 'POST')) {

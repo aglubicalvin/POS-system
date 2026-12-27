@@ -6,11 +6,11 @@ const REFUSED = [400, 403, 409];
 /**
  * Asks the till server something, or sends it something to save. Without an answer it may
  * have been saved or not: the error says `unsure`, and the form then asks again until the
- * server has `answered`.
+ * server has `answered`. `within`: how many milliseconds to wait, for something to read.
  */
-export async function ask(path, body) {
+export async function ask(path, body, { within } = {}) {
   try {
-    return await api(path, body && { method: 'POST', body: JSON.stringify(body) });
+    return await api(path, body ? { method: 'POST', body: JSON.stringify(body) } : within && { signal: AbortSignal.timeout(within) });
   } catch (error) {
     if (error.status === undefined) throw Object.assign(new Error('The till server does not answer.'), { unsure: true });
     const answered = REFUSED.includes(error.status) && error.body?.code !== 'device_not_paired';
