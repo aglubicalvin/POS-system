@@ -111,6 +111,35 @@ test('a row opens Find sale with that sale, and a refund shows in the list after
   await expect(button(page, receipt)).toBeFocused();
 });
 
+test('the list is up to date after a refund during which somebody pressed Escape', async ({ page, till }) => {
+  const receipt = receiptOf(till, sold(till, till.cashier.user_id));
+  const token = await apiToken(till, till.manager.user_id, PIN.manager);
+  await fetch(`${till.base}/api/shift`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ openingFloat: 5_000 }) });
+  await login(page, till, 'Kofi Manager', PIN.manager);
+  await openHistory(page);
+  await button(page, receipt).click();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  // The till server records it, and its answer takes a while.
+  await page.route('**/api/sales/*/void', async (route) => {
+    if (route.request().postDataJSON().preview) return route.continue();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.click('#sale-void');
+  await page.fill('#refund-reason', 'brought back');
+  await page.fill('#refund-pin', PIN.manager);
+  await page.click('#refund-submit');
+  await expect(page.locator('#sale-dialog')).toContainText('Recording the refund...');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#sale-dialog')).toBeVisible();
+  release();
+  await expect(page.locator('#sale-refunds li')).toHaveCount(1);
+  await page.click('#sale-close');
+  await expect(rows(page)).toContainText('Refunded: GHS 1.50 given back');
+});
+
 test('older and newer sales, 50 at a time', async ({ page, till }) => {
   till.db.prepare('UPDATE stock_on_hand SET quantity = 500').run();
   const made = Array.from({ length: 60 }, () => sold(till, till.cashier.user_id, []));
