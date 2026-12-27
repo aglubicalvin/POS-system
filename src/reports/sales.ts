@@ -1,7 +1,7 @@
 import { get, type Db } from '../db/db.ts';
 import { listSaleItems } from '../domain/checkout.ts';
 import { can, PermissionError, type Role } from '../domain/permissions.ts';
-import { refundableMoney, remainingRefundLines } from '../domain/sales.ts';
+import { refundsOf } from '../domain/sales.ts';
 import { paymentLabel } from '../print/print-service.ts';
 import { dayOf, daysOf, endOf, ListQueryError, startOf } from './days.ts';
 
@@ -123,12 +123,10 @@ const PAGE = 50;
 const METHODS = ['cash', 'mobile_money', 'card', 'bank_transfer', 'credit'];
 
 /** Whether a sale still stands. The till's "Void sale" gives everything back: that is a refund too. */
-function stateOf(db: Db, sale: { saleId: string; status: string; total: number }): { state: 'completed' | 'partly_refunded' | 'refunded' | 'voided'; givenBack: number } {
-  if (sale.status !== 'refunded') return { state: sale.status === 'voided' ? 'voided' : 'completed', givenBack: 0 };
-  const { givenBack } = refundableMoney(db, sale.saleId);
-  // Refunds from before the till kept which items came back have only their money to go by.
-  const all = givenBack >= sale.total || remainingRefundLines(db, sale.saleId).length === 0;
-  return { state: all ? 'refunded' : 'partly_refunded', givenBack };
+function stateOf(status: string, sold: number, refunded: number): 'completed' | 'partly_refunded' | 'refunded' | 'voided' {
+  if (status === 'voided') return 'voided';
+  if (status !== 'refunded') return 'completed';
+  return refunded >= sold ? 'refunded' : 'partly_refunded';
 }
 
 /**
@@ -152,6 +150,8 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
     throw new ListQueryError('That sale is not in this list. Search again.');
   }
   const found = salesRows(db, filter, { after, limit: PAGE + 1 });
+  const page = found.slice(0, PAGE);
+  const refunds = refundsOf(db, page.filter((sale) => sale.status === 'refunded').map((sale) => sale.saleId));
   const paymentsOf = db.prepare('SELECT method, provider, amount, status FROM payments WHERE sale_id = ? ORDER BY created_at, rowid');
   return {
     today,
@@ -165,20 +165,25 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
             .map((u) => ({ userId: u.user_id, fullName: u.full_name })),
         }
       : {}),
-    sales: found.slice(0, PAGE).map((sale) => ({
-      saleId: sale.saleId,
-      receiptNumber: sale.receiptNumber,
-      createdAt: sale.date,
-      items: listSaleItems(db, sale.saleId).map((item) => ({ name: item.name, quantity: item.quantity })),
-      total: sale.total,
-      received: sale.received,
-      unconfirmed: sale.unconfirmed,
-      outstanding: sale.outstanding,
-      payments: (paymentsOf.all(sale.saleId) as Array<{ method: string; provider: string | null; amount: number; status: string }>)
-        .map((p) => ({ label: paymentLabel(p.method, p.provider), amount: p.amount, status: p.status })),
-      cashierName: sale.cashierName,
-      tillName: sale.tillName,
-      ...stateOf(db, sale),
-    })),
+    sales: page.map((sale) => {
+      const items = listSaleItems(db, sale.saleId);
+      const { givenBack, units } = refunds.get(sale.saleId) ?? { givenBack: 0, units: 0 };
+      return {
+        saleId: sale.saleId,
+        receiptNumber: sale.receiptNumber,
+        createdAt: sale.date,
+        items: items.map((item) => ({ name: item.name, quantity: item.quantity })),
+        total: sale.total,
+        received: sale.received,
+        unconfirmed: sale.unconfirmed,
+        outstanding: sale.outstanding,
+        payments: (paymentsOf.all(sale.saleId) as Array<{ method: string; provider: string | null; amount: number; status: string }>)
+          .map((p) => ({ label: paymentLabel(p.method, p.provider), amount: p.amount, status: p.status })),
+        cashierName: sale.cashierName,
+        tillName: sale.tillName,
+        state: stateOf(sale.status, items.reduce((sum, item) => sum + item.quantity, 0), units),
+        givenBack,
+      };
+    }),
   };
 }

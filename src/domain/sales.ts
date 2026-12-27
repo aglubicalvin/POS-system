@@ -191,13 +191,31 @@ function refundedByProduct(db: Db, saleId: string): Map<string, number> {
 }
 
 /**
+ * What was refunded of each of these sales: the money, and how many units. One read for all
+ * of them, because it goes through every sale of the shop. Sales without a refund are left out.
+ */
+export function refundsOf(db: Db, saleIds: readonly string[]): Map<string, { givenBack: Minor; units: number }> {
+  if (saleIds.length === 0) return new Map();
+  const rows = all<{ sale_id: string; given_back: number; units: number }>(
+    db,
+    `SELECT r.original_sale_id AS sale_id, SUM(r.total) AS given_back,
+            SUM((SELECT COALESCE(SUM(i.quantity), 0) FROM sale_items i WHERE i.sale_id = r.sale_id)) AS units
+       FROM sales r
+      WHERE r.original_sale_id IN (${saleIds.map(() => '?').join(', ')}) AND r.kind = 'refund'
+      GROUP BY r.original_sale_id`,
+    ...saleIds,
+  );
+  return new Map(rows.map((r) => [r.sale_id, { givenBack: r.given_back, units: r.units }]));
+}
+
+/**
  * Money of a sale actually received (confirmed), already given back, and still unconfirmed.
  * The + makes SQLite go by the sale: by status it would read nearly every payment of the shop.
  */
 export function refundableMoney(db: Db, saleId: string): { received: Minor; givenBack: Minor; unconfirmed: Minor; left: Minor } {
   const received = Number(scalar(db, "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND +status = 'confirmed'", saleId) ?? 0);
   const unconfirmed = Number(scalar(db, "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = ? AND +status = 'pending'", saleId) ?? 0);
-  const givenBack = Number(scalar(db, "SELECT COALESCE(SUM(total), 0) FROM sales WHERE original_sale_id = ? AND kind = 'refund'", saleId) ?? 0);
+  const givenBack = refundsOf(db, [saleId]).get(saleId)?.givenBack ?? 0;
   return { received, givenBack, unconfirmed, left: received - givenBack };
 }
 
