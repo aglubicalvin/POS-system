@@ -26,5 +26,5 @@ export function daysOf(query: URLSearchParams, now: Date): { today: string; from
 }
 
 export const startOf = (day: string): string => `${day}T00:00:00.000Z`;
-/** The next midnight: the whole day is before it. */
-export const endOf = (day: string): string => new Date(Date.parse(startOf(day)) + 86_400_000).toISOString();
+/** After every time of the day and before the next day, as text: "~" comes after all digits. */
+export const endOf = (day: string): string => `${day}T~`;
