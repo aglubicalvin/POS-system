@@ -7,7 +7,7 @@ import { applyRate, priceLine, sum, type Minor } from './money.ts';
 import { enqueue } from './outbox.ts';
 import { can, checkDiscount, PermissionError, type Role } from './permissions.ts';
 import { cashierDiscountLimitBp } from './settings.ts';
-import { requireActiveProduct, type ProductRow } from './products.ts';
+import { ProductError, requireActiveProduct, type ProductRow } from './products.ts';
 import { nextReceiptNumber, type ReceiptNumber } from './receipt-number.ts';
 import { recordMovement } from './stock.ts';
 import { requireUser } from './users.ts';
@@ -140,7 +140,16 @@ interface PricedLine {
 function priceLines(db: Db, role: Role, lines: CheckoutLineInput[]): PricedLine[] {
   const discountLimitBp = cashierDiscountLimitBp(db);
   return lines.map((line) => {
-    const product = requireActiveProduct(db, line.productId);
+    let product: ProductRow;
+    try {
+      product = requireActiveProduct(db, line.productId);
+    } catch (error) {
+      // The cart says what to do about it; stock and goods received only say the product is off.
+      if (error instanceof ProductError && error.message.endsWith('is not sold any more')) {
+        throw new ProductError(`${error.message}: take it out of the cart`);
+      }
+      throw error;
+    }
     if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
       throw new CheckoutError(`line for ${product.sku} has invalid quantity ${line.quantity}`);
     }

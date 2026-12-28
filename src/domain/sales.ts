@@ -9,6 +9,7 @@ import { enqueue } from './outbox.ts';
 import { confirmPayment, createPayment, type PaymentMethod } from './payments.ts';
 import { can, PermissionError, type Role } from './permissions.ts';
 import { nextReceiptNumber } from './receipt-number.ts';
+import { openShiftForDevice } from './shifts.ts';
 import { recordMovement } from './stock.ts';
 import { requireUser } from './users.ts';
 
@@ -40,6 +41,9 @@ export function voidSale(
     const at = input.at ?? nowIso();
     const voidId = newUuid();
     const receiptNumber = nextReceiptNumber(db, input.deviceId, at);
+    // The void is a new record on this till's open shift; the original sale and its shift stay as they were.
+    const shift = openShiftForDevice(db, input.deviceId);
+    if (!shift) throw new SaleError('open a shift on this till before voiding a sale');
 
     run(
       db,
@@ -51,7 +55,7 @@ export function voidSale(
       voidId,
       input.deviceId,
       receiptNumber,
-      original.shift_id,
+      shift.shift_id,
       input.userId,
       original.currency,
       original.subtotal,
@@ -533,6 +537,15 @@ export function refundSale(
     if (!original) throw new SaleError(`sale ${input.saleId} not found`);
     if (original.kind !== 'sale') throw new SaleError('only a normal sale can be refunded');
 
+    const shiftId = input.shiftId === undefined ? original.shift_id : input.shiftId;
+    // The payout lands in this shift, so it must still be open: it can close between the till's check and this transaction.
+    if (input.shiftId !== undefined && input.shiftId !== null) {
+      const shift = get<{ status: string; device_id: string }>(db, 'SELECT status, device_id FROM shifts WHERE shift_id = ?', shiftId);
+      if (!shift) throw new SaleError(`shift ${shiftId} not found`);
+      if (shift.status !== 'open') throw new SaleError('cannot refund against a closed shift');
+      if (shift.device_id !== input.deviceId) throw new SaleError('shift belongs to another device');
+    }
+
     const { planned, refundedTotal, subtotal, discountTotal, taxTotal } = planRefund(db, original, input.lines);
 
     // Where the money goes back: only the way it came, and to each method never
@@ -544,7 +557,6 @@ export function refundSale(
     const at = input.at ?? nowIso();
     const refundId = input.refundId ?? newUuid();
     const receiptNumber = nextReceiptNumber(db, input.deviceId, at);
-    const shiftId = input.shiftId === undefined ? original.shift_id : input.shiftId;
 
     run(
       db,

@@ -98,7 +98,7 @@ export function listProducts(db: Db, includeInactive = false): ProductRow[] {
 export function requireActiveProduct(db: Db, productId: string): ProductRow {
   const product = getProduct(db, productId);
   if (!product) throw new ProductError(`product ${productId} not found`);
-  if (!product.is_active) throw new ProductError(`${product.name} is not sold any more: take it out of the cart`);
+  if (!product.is_active) throw new ProductError(`${product.name} is not sold any more`);
   return product;
 }
 
@@ -132,7 +132,6 @@ export function updateProduct(db: Db, input: UpdateProductInput): ProductRow {
   if (input.costPrice !== undefined && (!Number.isInteger(input.costPrice) || input.costPrice < 0)) {
     throw new ProductError('costPrice must be a non-negative integer in minor units');
   }
-  checkTaxRate(input.taxRateBp);
   if (input.lowStockThreshold !== undefined && (!Number.isInteger(input.lowStockThreshold) || input.lowStockThreshold < 0)) {
     throw new ProductError('lowStockThreshold must be a non-negative integer');
   }
@@ -141,6 +140,8 @@ export function updateProduct(db: Db, input: UpdateProductInput): ProductRow {
   return transaction(db, () => {
     const existing = getProduct(db, input.productId);
     if (!existing) throw new ProductError(`product ${input.productId} not found`);
+    // A product that already has more than 100% keeps it, also when a full edit sends the same value back.
+    if (input.taxRateBp !== undefined && input.taxRateBp !== existing.tax_rate_bp) checkTaxRate(input.taxRateBp);
     const next = {
       sku: input.sku?.trim() ?? existing.sku,
       name: input.name ?? existing.name,

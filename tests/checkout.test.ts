@@ -5,6 +5,7 @@ import { checkout, getSale, listSaleItems } from '../src/domain/checkout.ts';
 import { outboxStats } from '../src/domain/outbox.ts';
 import { onHand, recordMovement } from '../src/domain/stock.ts';
 import { refundSale, voidSale } from '../src/domain/sales.ts';
+import { openShift } from '../src/domain/shifts.ts';
 import { PermissionError } from '../src/domain/permissions.ts';
 import { seedStore, type SeededStore } from './helpers.ts';
 
@@ -178,6 +179,7 @@ describe('checkout', () => {
       lines: [{ productId: store.products['WATER-500']!.product_id, quantity: 5 }],
     });
     expect(onHand(db, store.products['WATER-500']!.product_id)).toBe(95);
+    openShift(db, { deviceId: store.deviceId, userId: store.manager.user_id, openingFloat: 0 });
 
     const voidRecord = voidSale(db, {
       deviceId: store.deviceId,
