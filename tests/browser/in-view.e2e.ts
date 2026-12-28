@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { addToCart, count, expect, login, openForm, PIN, selectByText, test } from './fixture.ts';
+import { addToCart, count, expect, login, openForm, openTill, PIN, selectByText, test } from './fixture.ts';
 
 /**
  * The new look gives the cart a box of its own, with Sell always in view, and moves the
@@ -41,6 +41,7 @@ for (const [screen, viewport] of [
   ['a phone-sized screen', { width: 360, height: 800 }],
 ] as const) {
   test(`on ${screen}, a refused sale says why right above Sell, in view`, async ({ page, till }) => {
+    openTill(till);
     await newLook(page);
     await page.setViewportSize(viewport);
     await login(page, till, 'Ama Cashier', PIN.cashier);
@@ -189,6 +190,7 @@ for (const [showing, pixels] of [
   ['a strip of Sell', 40],
 ] as const) {
   test(`on a small phone with ${showing} in view, a refused sale shows the reason above it`, async ({ page, till }) => {
+    openTill(till);
     await newLook(page);
     await page.setViewportSize({ width: 360, height: 640 });
     await login(page, till, 'Ama Cashier', PIN.cashier);

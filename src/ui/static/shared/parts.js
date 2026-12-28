@@ -161,7 +161,7 @@ export function readReason(from, what) {
   return why;
 }
 
-const METHODS = [['cash', 'Cash'], ['mobile_money', 'Mobile money'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];
+export const METHODS = [['cash', 'Cash'], ['mobile_money', 'Mobile money'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];
 export const methodText = (method) => METHODS.find(([value]) => value === method)?.[1] ?? method;
 
 /** "I have seen this money": what these fields say. Once one of them changes, it has to be looked up again. */

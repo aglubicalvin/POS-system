@@ -1,4 +1,4 @@
-import { api, askApproval } from '../app.js';
+import { api, askApproval, openFindSale } from '../app.js';
 
 /** With these the till server refuses an entry. It looks first whether it has it already. */
 const REFUSED = [400, 403, 409];
@@ -16,6 +16,17 @@ export async function ask(path, body, { within } = {}) {
     const answered = REFUSED.includes(error.status) && error.body?.code !== 'device_not_paired';
     throw Object.assign(error, { unsure: error.status >= 500, answered });
   }
+}
+
+/** Opens Find sale & refunds at this sale. `closed` runs once, when somebody closes it. */
+export function openSale(sale, closed) {
+  const dialog = document.getElementById('sale-dialog');
+  dialog.addEventListener('close', function onClose() {
+    if (dialog.open) return; // Escape while a refund is on its way: the window opened itself again
+    dialog.removeEventListener('close', onClose);
+    closed();
+  });
+  openFindSale(sale);
 }
 
 /**

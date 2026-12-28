@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addToCart, expect, login, PIN, test } from './fixture.ts';
+import { addToCart, expect, login, openTill, PIN, test } from './fixture.ts';
 
 /**
  * The side menu in the new look: a banner on every till screen,
@@ -148,7 +148,6 @@ test('37. every existing screen opens from the menu, and tabs with no backend sa
 
   for (const [tabName, title] of [
     ['Tills & devices', 'Tills & devices'],
-    ['Sales history', 'Sales history'],
   ] as const) {
     await tab(page, tabName).click();
     await expect(page.locator('.till-page h1')).toHaveText(title);
@@ -246,7 +245,8 @@ test('39. no blue colour is left on any new-look screen (the logo image aside)',
   await sweep('z-report');
   await page.click('#zreport-close');
 
-  // Receipt: a cash sale with change.
+  // Receipt: a cash sale with change, in the next shift.
+  openTill(till);
   await addToCart(page, 'Sachet Water 500ml', 2);
   await page.locator('#payment-lines .pay-tendered').first().fill('5.00');
   await page.click('#checkout');

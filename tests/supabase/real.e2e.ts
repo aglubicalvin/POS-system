@@ -5,7 +5,7 @@ import { newUuid } from '../../src/domain/ids.ts';
 import { Sealer } from '../../src/domain/sealed-payload.ts';
 import { ShopClient } from '../../src/sync/shop-client.ts';
 import { ShopSync } from '../../src/sync/shop-sync.ts';
-import { addToCart, expect, login, PIN, test as base, type Till } from '../browser/fixture.ts';
+import { addToCart, expect, login, openTill, PIN, test as base, type Till } from '../browser/fixture.ts';
 import { heading } from '../browser/office-fixture.ts';
 import { api, owner, person, publicKey, table, url, type Person } from './project.ts';
 
@@ -233,6 +233,7 @@ test.describe('the shop\'s till', () => {
     await expect(page.locator('nav.till-menu').getByRole('button', { name: 'Hire purchase', exact: true })).toHaveCount(0);
     const sales = async () => Number((await owner('select count(*) as n from public.sales'))[0]!.n);
     const before = await sales();
+    openTill(till);
     await addToCart(page, 'Sachet Water', 2);
     await page.click('#checkout');
     await expect(page.locator('#receipt-totals')).toContainText('Total GHS 3.00');

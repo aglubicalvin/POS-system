@@ -1,4 +1,4 @@
-import { addToCart, api, apiToken, count, expect, login, onHand, PIN, selectByText, setPayment, test, type Till } from './fixture.ts';
+import { addToCart, api, apiToken, count, expect, login, onHand, openTill, PIN, selectByText, setPayment, test, type Till } from './fixture.ts';
 
 /** PR #9 pre-review round 3: who may confirm MoMo, idempotent checkout, no 500s for bad input. */
 
@@ -20,6 +20,7 @@ async function momoSale(till: Till, token: string, reference: string): Promise<s
 }
 
 test('14. confirming MoMo needs a manager or admin, with a PIN and a reason; cashiers only see the list', async ({ page, till }) => {
+  openTill(till);
   const cashier = await apiToken(till, till.cashier.user_id, PIN.cashier);
   const manager = await apiToken(till, till.manager.user_id, PIN.manager);
   const paymentId = await momoSale(till, cashier, 'MTN-R3-1');
@@ -75,6 +76,7 @@ test('14. confirming MoMo needs a manager or admin, with a PIN and a reason; cas
 });
 
 test('15. checkout is idempotent: a repeated request returns the original sale', async ({ page, till }) => {
+  openTill(till);
   const token = await apiToken(till, till.cashier.user_id, PIN.cashier);
   const soap = till.products['SOAP-BAR'].product_id;
   const stock = onHand(till, 'SOAP-BAR');

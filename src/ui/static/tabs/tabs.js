@@ -3,11 +3,12 @@ import { answered } from '../shared/parts.js';
 import { activityLogPage } from './activity-log.js';
 import { customersPage } from './customers.js';
 import { contractsPage, payrollPage } from './office-lists.js';
+import { salesHistoryPage } from './sales-history.js';
 import { suppliersPage } from './suppliers.js';
 import { syncPage } from './sync.js';
 
 /**
- * The till's pages that are drawn here. Suppliers and the Activity log are the till's own. The
+ * The till's pages that are drawn here. Suppliers, Sales history and the Activity log are the till's own. The
  * others show the office's data: a copy that the till server fetched, which can only be read here. The
  * server decides who may open which page.
  */
@@ -17,6 +18,7 @@ const PAGES = {
   hire: { title: 'Hire purchase', show: contractsPage },
   payroll: { title: 'Payroll deductions', show: payrollPage },
   suppliers: { title: 'Suppliers', show: suppliersPage },
+  history: { title: 'Sales history', show: salesHistoryPage },
   sync: { title: 'Sync with the office', show: syncPage },
 };
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDb } from '../src/db/db.ts';
-import { count, onHand, PINS, seedShopDb, TillClient } from './helpers/shop.ts';
+import { count, onHand, openShifts, PINS, seedShopDb, TillClient } from './helpers/shop.ts';
 
 /**
  * The shop runs ONE till server. This goes further: three server processes on
@@ -50,6 +50,7 @@ describe('three till processes on one database file', () => {
     dir = mkdtempSync(join(tmpdir(), 'till-procs-'));
     dbPath = join(dir, 'shop.sqlite');
     seeded = seedShopDb(dbPath);
+    openShifts(seeded);
     seeded.db.close();
     const started = await Promise.all(seeded.tills.map((till) => startProcess(dbPath, till.deviceId)));
     children.push(...started.map((s) => s.child));
@@ -110,5 +111,35 @@ describe('three till processes on one database file', () => {
     } finally {
       db.close();
     }
+  }, 60_000);
+
+  it('a new PIN, or being turned off, ends a login on the other processes too', async () => {
+    const [, second, third] = seeded.tills;
+    const admin = await new TillClient(tills[0]!.base, undefined).login(seeded.admin.user_id, PINS.admin);
+    const works = async (till: TillClient) => (await till.call('GET', '/api/products')).status;
+    expect([await works(tills[1]!), await works(tills[2]!)]).toEqual([200, 200]);
+
+    expect((await admin.call('POST', '/api/staff', { userId: second!.cashier.user_id, pin: '97531' })).status).toBe(200);
+    expect((await admin.call('POST', '/api/staff', { userId: third!.cashier.user_id, isActive: false })).status).toBe(200);
+    for (const till of [tills[1]!, tills[2]!]) {
+      const out = await till.call('GET', '/api/products');
+      expect([out.status, out.body.code]).toEqual([401, 'login_ended']);
+    }
+    await new TillClient(tills[1]!.base, undefined).login(second!.cashier.user_id, '97531');
+  }, 60_000);
+
+  it('turned off and on again before the other process hears anything: the login from before stays ended', async () => {
+    const { cashier } = seeded.tills[2]!;
+    const admin = await new TillClient(tills[0]!.base, undefined).login(seeded.admin.user_id, PINS.admin);
+    const turn = async (isActive: boolean) => (await admin.call('POST', '/api/staff', { userId: cashier.user_id, isActive })).status;
+    const login = () => new TillClient(tills[2]!.base, undefined).login(cashier.user_id, PINS.cashier[2]!);
+    expect(await turn(true)).toBe(200);
+    const before = await login();
+    expect((await before.call('GET', '/api/products')).status).toBe(200);
+
+    expect([await turn(false), await turn(true)]).toEqual([200, 200]);
+    const out = await before.call('GET', '/api/products');
+    expect([out.status, out.body.code]).toEqual([401, 'login_ended']);
+    expect((await (await login()).call('GET', '/api/products')).status).toBe(200);
   }, 60_000);
 });

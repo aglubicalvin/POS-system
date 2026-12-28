@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { count, onHand, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
+import { count, onHand, openShifts, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
 
 /**
  * Launch run A, phase 1: one till server, three till PCs on the shop network.
@@ -72,6 +72,7 @@ describe('a browser on the shop network', () => {
     const till4 = new TillClient(shop.base, paired.body.credential);
     expect((await till4.call('GET', '/api/users')).status).toBe(200);
     await till4.login(shop.tills[0]!.cashier.user_id, PINS.cashier[0]);
+    expect((await till4.call('POST', '/api/shift', { openingFloat: 0 })).status).toBe(200);
     const sale = await till4.call('POST', '/api/checkout', sellOne(shop.products.water.product_id));
     expect(sale.status).toBe(201);
     const row = shop.db.prepare('SELECT device_id FROM sales WHERE sale_id = ?').get(sale.body.saleId) as { device_id: string };
@@ -129,6 +130,7 @@ describe('PIN guessing from the network', () => {
 describe('three tills selling at once', () => {
   it('the last unit is sold exactly once', async () => {
     shop = await startShop();
+    openShifts(shop);
     const tills = await threeTills(shop);
     const replies = await Promise.all(tills.map((till) => till.call('POST', '/api/checkout', sellOne(shop!.products.lastOne.product_id))));
     expect(replies.map((r) => r.status).sort()).toEqual([201, 400, 400]);
@@ -139,6 +141,7 @@ describe('three tills selling at once', () => {
 
   it('loses and doubles nothing over 30 concurrent sales', async () => {
     shop = await startShop();
+    openShifts(shop);
     const tills = await threeTills(shop);
     const before = onHand(shop.db, shop.products.water.product_id);
     const replies = await Promise.all(
@@ -155,6 +158,7 @@ describe('three tills selling at once', () => {
 
   it('a card reference is used once across all tills, even at the same moment', async () => {
     shop = await startShop();
+    openShifts(shop);
     const tills = await threeTills(shop);
     const water = shop.products.water.product_id;
     const card = (reference: string) => sellOne(water, { paymentMethod: undefined, payments: [{ method: 'card', amount: 150, reference }] });
@@ -168,6 +172,7 @@ describe('three tills selling at once', () => {
 describe('a repeated checkout key', () => {
   it('returns the original sale only to the same till and cashier', async () => {
     shop = await startShop();
+    openShifts(shop);
     const [till1, till2] = await threeTills(shop);
     const cart = sellOne(shop.products.water.product_id, { checkoutKey: 'cart-key-0001' });
     const first = await till1!.call('POST', '/api/checkout', cart);

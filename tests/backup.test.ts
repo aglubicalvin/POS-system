@@ -11,7 +11,7 @@ import { openDb, type Db } from '../src/db/db.ts';
 import { verifyChain } from '../src/domain/audit.ts';
 import { verifyStockCache } from '../src/domain/stock.ts';
 import { BackupService } from '../src/ops/backup.ts';
-import { PINS, startShop, TillClient } from './helpers/shop.ts';
+import { openShifts, PINS, startShop, TillClient } from './helpers/shop.ts';
 
 /**
  * Launch run A, phase 4: a daily backup of the till database to a second disk
@@ -97,6 +97,7 @@ describe('backups while three tills sell, restored into a fresh install', () => 
   it('backs up mid-rush consistently, and a quiet backup restores identically', async () => {
     const backupDir = join(freshDir(), 'usb');
     const shop = await startShop();
+    openShifts(shop);
     const service = new BackupService(shop.db, { dir: backupDir, keepDays: 30 });
     try {
       const tills = await Promise.all(

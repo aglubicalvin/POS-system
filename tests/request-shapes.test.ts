@@ -3,6 +3,7 @@ import { get } from '../src/db/db.ts';
 import { receiveGoods } from '../src/domain/inventory.ts';
 import { createUser } from '../src/domain/users.ts';
 import { startTillUi, type TillUiHandle } from '../src/ui/server.ts';
+import { openShift } from '../src/domain/shifts.ts';
 import { seedStore, type SeededStore } from './helpers.ts';
 
 /**
@@ -54,6 +55,7 @@ describe('request body shapes', () => {
 
   beforeAll(async () => {
     store = seedStore();
+    openShift(store.db, { deviceId: store.deviceId, userId: store.cashier.user_id, openingFloat: 0 });
     const boss = createUser(store.db, {
       deviceId: store.deviceId,
       fullName: 'Yaw Manager',

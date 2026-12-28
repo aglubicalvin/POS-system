@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { count, onHand, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
+import { count, onHand, openShifts, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
 
 /**
  * A database that is busy (another connection holds the write lock longer than
@@ -15,6 +15,7 @@ describe('a busy database during checkout', () => {
 
   beforeEach(async () => {
     shop = await startShop();
+    openShifts(shop);
     cashier = await new TillClient(shop.base, shop.tills[0]!.credential).login(shop.tills[0]!.cashier.user_id, PINS.cashier[0]);
     // Wait a short time for the lock, so the test does not take the full 5 s.
     shop.db.exec('PRAGMA busy_timeout = 200');

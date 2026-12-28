@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { count, onHand, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
+import { count, onHand, openShifts, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
 
 /** A till that got no answer to a sale asks what became of it, before it sends any other sale. */
 let shop: Shop | undefined;
@@ -16,6 +16,7 @@ const tillOf = (s: Shop, index: number) => new TillClient(s.base, s.tills[index]
 describe('what became of a sale without an answer', () => {
   it('gives back the saved sale and who sold it, also to the next cashier, and saves nothing', async () => {
     shop = await startShop();
+    openShifts(shop);
     const sold = await (await tillOf(shop, 0)).call('POST', '/api/checkout', cart(shop, KEY));
     expect(sold.status).toBe(201);
     const stock = onHand(shop.db, shop.products.water.product_id);
@@ -33,6 +34,7 @@ describe('what became of a sale without an answer', () => {
 
   it('refuses a sale that arrives after the till was told that it is not saved', async () => {
     shop = await startShop();
+    openShifts(shop);
     const till = await tillOf(shop, 0);
     expect((await till.call('POST', '/api/checkout/settle', { checkoutKey: KEY })).body).toEqual({ saved: false });
     const late = await till.call('POST', '/api/checkout', cart(shop, KEY));

@@ -16,6 +16,8 @@ import {
   type Till,
 } from './fixture.ts';
 
+test.use({ shiftOpen: true });
+
 /**
  * Till P0 money-safety behaviours (readiness audit, 9 Dec 2026). One test per
  * required behaviour; each runs in a real browser against its own till with

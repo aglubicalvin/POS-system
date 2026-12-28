@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, relative as relativePath, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { get, run, transaction, type Db } from '../db/db.ts';
+import { all, get, run, transaction, type Db } from '../db/db.ts';
 import { createApproval } from '../domain/approvals.ts';
 import { appendAudit } from '../domain/audit.ts';
 import {
@@ -23,9 +23,10 @@ import {
   verifyMobileMoneyPayment,
   type MomoProvider,
 } from '../domain/momo.ts';
-import { createProduct, getProductBySku, listProducts, type ProductRow } from '../domain/products.ts';
+import { createProduct, getProduct, getProductBySku, listProducts, updateProduct, type ProductRow } from '../domain/products.ts';
 import { isUuid } from '../domain/ids.ts';
 import { receiveGoods } from '../domain/inventory.ts';
+import { isPin, listStaff, PIN_RULE, setStaffActive, setStaffPin, timesTurnedOff } from '../domain/staff.ts';
 import { listSuppliers, saveSupplier, supplierOfDelivery } from '../domain/suppliers.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
@@ -37,6 +38,7 @@ import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { activityLog } from '../reports/activity-log.ts';
+import { salesHistory, salesReport } from '../reports/sales.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
 import { pairTillByName, resolveCredential } from '../domain/pairing.ts';
@@ -79,7 +81,12 @@ import { paymentLabel } from '../print/print-service.ts';
  *                                over the threshold needs a manager PIN
  *   POST /api/users            — admins: add a cashier, manager or admin with a PIN (audited)
  *   POST /api/products         — managers/admins: add a product (audited)
- *   POST /api/products/:id     — edit a product (managers/admins only; audited)
+ *   GET  /api/staff            — admins: everybody, also who is turned off
+ *   POST /api/staff            — admins: turn somebody off or on (`isActive`), or give them
+ *                                a new `pin`; either ends their logins (audited)
+ *   GET  /api/products/all     — managers/admins: every product, also what is turned off
+ *   POST /api/products/:id     — edit a product or turn it off or on (`isActive`;
+ *                                managers/admins only; audited)
  *   POST /api/stock/receive    — managers/admins: record a delivery (audited); with a
  *                                `deliveryId`, sending it again adds nothing
  *   GET  /api/backup           — admins: backup folder and last backup
@@ -88,9 +95,12 @@ import { paymentLabel } from '../print/print-service.ts';
  *                                and cashier filters; received vs unconfirmed money
  *   GET  /api/activity         — managers/admins: the activity log by day, person and type,
  *                                50 at a time, with only the details on an action's list
+ *   GET  /api/sales/history    — sales by day, receipt number and way of paying, 50 at a
+ *                                time: a cashier's own; everybody's for managers/admins
  *   POST /api/quote            — price a cart without saving; lists approvals needed
- *   POST /api/checkout         — approvals, sale, stock and every payment line in ONE
- *                                transaction; payments must add up to the total;
+ *   POST /api/checkout         — needs an open shift on this till; approvals, sale, stock
+ *                                and every payment line in ONE transaction; payments
+ *                                must add up to the total;
  *                                no overselling; price changes and discounts above
  *                                5% by a cashier need a manager PIN (`approval`)
  *   GET  /api/payments/unconfirmed — MoMo taken by hand, not yet confirmed
@@ -160,6 +170,10 @@ interface Session {
   role: Role;
   deviceId: string;
   lastSeenAt: number;
+  /** The hash of the PIN that this login was made with. With another one in the database, the login is over. */
+  pinHash: string | null;
+  /** How often this person had been turned off by then. One more, and the login is over, also when they are on again. */
+  timesTurnedOff: number;
 }
 
 const DEFAULT_LOOPBACK = ['127.0.0.1', '::1', '::ffff:127.0.0.1'] as const;
@@ -339,7 +353,9 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const body = await readJson(req);
     const deviceId = tillDeviceId;
     if (context.pins.blocked(address)) return respondJson(res, 429, TOO_MANY);
-    const result = verifyPin(db, optionalString(body, 'userId') ?? '', optionalString(body, 'pin') ?? '', deviceId);
+    const userId = optionalString(body, 'userId') ?? '';
+    const turnedOff = timesTurnedOff(db, userId); // before the PIN: who is turned off meanwhile is out
+    const result = verifyPin(db, userId, optionalString(body, 'pin') ?? '', deviceId);
     if (!result.ok || !result.user) {
       if (result.reason === 'bad-pin' || result.reason === 'unknown-user' || result.reason === 'no-pin') context.pins.fail(address);
       return respondJson(res, 401, { ok: false, reason: result.reason });
@@ -351,6 +367,8 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       role: result.user.role,
       deviceId,
       lastSeenAt: Date.now(),
+      pinHash: result.user.pin_hash,
+      timesTurnedOff: turnedOff,
     });
     return respondJson(res, 200, {
       token,
@@ -371,6 +389,9 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   if (method === 'GET' && url === '/api/shop/status') return respondJson(res, 200, context.desk.status());
 
   const session = authenticate(context, req, tillDeviceId);
+  if (session === 'ended') {
+    return respondJson(res, 401, { code: 'login_ended', error: 'An admin has ended your login: you were turned off, or your PIN is a new one.' });
+  }
   if (!session) return respondJson(res, 401, { error: 'log in first' });
 
   if (url.startsWith('/api/shop/')) {
@@ -406,21 +427,24 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     return respondJson(res, 200, products);
   }
 
-  if (method === 'GET' && url.startsWith('/api/products/') && url !== '/api/products') {
-    const productId = url.slice('/api/products/'.length);
-    const product = get<ProductRow>(db, 'SELECT * FROM products WHERE product_id = ?', productId);
-    if (!product) return respondJson(res, 404, { error: 'product not found' });
-    return respondJson(res, 200, {
+  if (method === 'GET' && url === '/api/products/all') {
+    if (!can(session.role, 'price.override')) return respondJson(res, 403, { error: 'only a manager or admin can see every product' });
+    const stock = new Map(all<{ product_id: string; quantity: number }>(db, 'SELECT product_id, quantity FROM stock_on_hand').map((row) => [row.product_id, row.quantity]));
+    const products = listProducts(db, true).map((product) => ({
       productId: product.product_id,
       sku: product.sku,
       name: product.name,
-      unit_price: product.unit_price,
-      cost_price: product.cost_price,
-      tax_rate_bp: product.tax_rate_bp,
-      low_stock_threshold: product.low_stock_threshold,
-      is_active: product.is_active,
-      version: product.version,
-    });
+      unitPrice: product.unit_price,
+      onHand: stock.get(product.product_id) ?? 0,
+      isActive: product.is_active === 1,
+    }));
+    return respondJson(res, 200, { products });
+  }
+
+  if (method === 'GET' && url.startsWith('/api/products/') && url !== '/api/products') {
+    const product = getProduct(db, url.slice('/api/products/'.length));
+    if (!product) return respondJson(res, 404, { error: 'product not found' });
+    return respondJson(res, 200, productFor(session.role, product));
   }
 
   if (method === 'POST' && url.startsWith('/api/products/') && url !== '/api/products') {
@@ -431,78 +455,74 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     }
     const productId = url.slice('/api/products/'.length);
     const body = await readJson(req);
-    const existing = get<ProductRow>(db, 'SELECT * FROM products WHERE product_id = ?', productId);
+    const existing = getProduct(db, productId);
     if (!existing) return respondJson(res, 404, { error: 'product not found' });
-    // A partial edit keeps the fields it doesn't name.
     const sku = optionalString(body, 'sku');
-    const name = optionalString(body, 'name');
+    const name = optionalString(body, 'name')?.trim();
     if (body.version !== undefined && !Number.isInteger(body.version)) {
       return respondJson(res, 400, { error: 'version must be a whole number' });
     }
-    const next = {
-      sku: sku === undefined ? existing.sku : sku.trim(),
-      name: name === undefined ? existing.name : name.trim(),
-      unitPrice: body.unitPrice === undefined ? existing.unit_price : body.unitPrice,
-      costPrice: body.costPrice === undefined ? existing.cost_price : body.costPrice,
-      taxRateBp: body.taxRateBp === undefined ? existing.tax_rate_bp : body.taxRateBp,
-      lowStockThreshold: body.lowStockThreshold === undefined ? existing.low_stock_threshold : body.lowStockThreshold,
-    };
-    const wholeNonNegative = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
-    if (!wholeNonNegative(next.unitPrice)) return respondJson(res, 400, { error: 'unitPrice must be a non-negative integer in minor units' });
-    if (!wholeNonNegative(next.costPrice)) return respondJson(res, 400, { error: 'costPrice must be a non-negative integer in minor units' });
-    if (!wholeNonNegative(next.taxRateBp) || next.taxRateBp > 100_000) {
-      return respondJson(res, 400, { error: 'taxRateBp must be between 0 and 100000 basis points' });
+    if (body.isActive !== undefined && typeof body.isActive !== 'boolean') {
+      return respondJson(res, 400, { error: 'isActive must be true or false' });
     }
-    if (!wholeNonNegative(next.lowStockThreshold)) return respondJson(res, 400, { error: 'lowStockThreshold must be a non-negative integer' });
-    if (!next.sku) return respondJson(res, 400, { error: 'sku is required' });
-    if (!next.name) return respondJson(res, 400, { error: 'name is required' });
-    try {
-      if (body.version !== undefined && body.version !== existing.version) {
-        return respondJson(res, 409, { error: 'stale edit: product version is now ' + existing.version + '; please reload and resubmit' });
-      }
-      const at = new Date().toISOString();
-      const nextVersion = (existing.version ?? 0) + 1;
-      transaction(db, () => {
-        run(db, `UPDATE products SET sku = ?, name = ?, unit_price = ?, cost_price = ?, tax_rate_bp = ?, low_stock_threshold = ?, version = ?, updated_at = ? WHERE product_id = ?`,
-          next.sku, next.name, next.unitPrice as number, next.costPrice as number, next.taxRateBp as number,
-          next.lowStockThreshold as number, nextVersion, at, productId);
-        appendAudit(db, {
-          deviceId: session.deviceId,
-          actorId: session.userId,
-          action: 'product.updated',
-          entityType: 'product',
-          entityId: productId,
-          occurredAt: at,
-          details: {
-            sku: next.sku,
-            oldPrice: existing.unit_price,
-            newPrice: next.unitPrice as number,
-            oldCostPrice: existing.cost_price,
-            newCostPrice: next.costPrice as number,
-            version: nextVersion,
-          },
-        });
+    if (name === '') return respondJson(res, 400, { error: 'name is required' });
+    const taken = sku === undefined ? undefined : getProductBySku(db, sku.trim());
+    if (taken && taken.product_id !== productId) return respondJson(res, 409, { error: skuTaken(taken) });
+    const row = transaction(db, () => {
+      // A partial edit keeps the fields it doesn't name. What is wrong with a number, updateProduct says.
+      const changed = updateProduct(db, {
+        deviceId: session.deviceId,
+        productId,
+        version: body.version as number | undefined,
+        sku,
+        name,
+        unitPrice: body.unitPrice as number | undefined,
+        costPrice: body.costPrice as number | undefined,
+        taxRateBp: body.taxRateBp as number | undefined,
+        lowStockThreshold: body.lowStockThreshold as number | undefined,
+        isActive: body.isActive as boolean | undefined,
       });
-      const row = get<ProductRow>(db, 'SELECT * FROM products WHERE product_id = ?', productId)!;
-      return respondJson(res, 200, {
-        productId: row.product_id,
-        sku: row.sku,
-        name: row.name,
-        unit_price: row.unit_price,
-        cost_price: row.cost_price,
-        tax_rate_bp: row.tax_rate_bp,
-        low_stock_threshold: row.low_stock_threshold,
-        is_active: row.is_active,
-        version: row.version,
+      if (changed.version === existing.version) return changed; // it was like that already
+      appendAudit(db, {
+        deviceId: session.deviceId,
+        actorId: session.userId,
+        action: 'product.updated',
+        entityType: 'product',
+        entityId: productId,
+        occurredAt: changed.updated_at,
+        details: {
+          sku: changed.sku,
+          oldPrice: existing.unit_price,
+          newPrice: changed.unit_price,
+          oldCostPrice: existing.cost_price,
+          newCostPrice: changed.cost_price,
+          version: changed.version,
+          ...(changed.is_active === existing.is_active ? {} : { isActive: { from: existing.is_active === 1, to: changed.is_active === 1 } }),
+        },
       });
-    } catch (error: any) {
-      if (error.message?.includes('stale edit')) return respondJson(res, 409, { error: error.message });
-      if (error.message?.includes('unitPrice') || error.message?.includes('costPrice') || error.message?.includes('taxRateBp') || error.message?.includes('lowStockThreshold') || error.message?.includes('sku')) return respondJson(res, 400, { error: error.message });
-      throw error;
-    }
+      return changed;
+    });
+    return respondJson(res, 200, productFor(session.role, row));
   }
 
   // ---- Shop setup from inside the till ----------------------------------
+
+  if (url === '/api/staff' && (method === 'GET' || method === 'POST')) {
+    if (!can(session.role, 'user.manage')) return respondJson(res, 403, { error: 'only an admin can see or change staff' });
+    if (method === 'GET') return respondJson(res, 200, { staff: listStaff(db) }, { 'cache-control': 'no-store' });
+    const body = await readJson(req);
+    const change = { userId: optionalString(body, 'userId') ?? '', by: session };
+    if (body.isActive !== undefined) {
+      if (typeof body.isActive !== 'boolean') return respondJson(res, 400, { error: 'isActive must be true or false' });
+      return respondJson(res, 200, setStaffActive(db, { ...change, isActive: body.isActive }));
+    }
+    const pin = optionalString(body, 'pin');
+    if (pin === undefined) return respondJson(res, 400, { error: 'send isActive or pin' });
+    const person = setStaffPin(db, { ...change, pin });
+    // `authenticate` ends every login that was made with the old PIN. An admin's own window here stays as it is.
+    if (person.userId === session.userId) session.pinHash = getUser(db, person.userId)?.pin_hash ?? null;
+    return respondJson(res, 200, person);
+  }
 
   if (method === 'POST' && url === '/api/users') {
     if (!can(session.role, 'user.manage')) return respondJson(res, 403, { error: 'only an admin can add staff' });
@@ -514,7 +534,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (role !== 'cashier' && role !== 'manager' && role !== 'admin') {
       return respondJson(res, 400, { error: 'role must be cashier, manager or admin' });
     }
-    if (!/^\d{4,8}$/.test(pin)) return respondJson(res, 400, { error: 'the PIN must be 4 to 8 digits' });
+    if (!isPin(pin)) return respondJson(res, 400, { error: PIN_RULE });
     const user = transaction(db, () => {
       // Shop-wide: staff can log in at any of the shop's tills.
       const created = createUser(db, { fullName, role, pin, emittedByDevice: session.deviceId });
@@ -538,7 +558,8 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const name = (optionalString(body, 'name') ?? '').trim();
     if (!sku || sku.length > 40) return respondJson(res, 400, { error: 'sku is required (at most 40 characters)' });
     if (!name || name.length > 80) return respondJson(res, 400, { error: 'name is required (at most 80 characters)' });
-    if (getProductBySku(db, sku)) return respondJson(res, 409, { error: `a product with SKU ${sku} already exists` });
+    const taken = getProductBySku(db, sku);
+    if (taken) return respondJson(res, 409, { error: skuTaken(taken) });
     const unitPrice = optionalNumber(body, 'unitPrice');
     if (unitPrice === undefined) return respondJson(res, 400, { error: 'unitPrice is required (pesewas)' });
     const costPrice = optionalNumber(body, 'costPrice');
@@ -812,88 +833,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (!can(session.role, 'report.sales')) {
       return respondJson(res, 403, { error: 'only a manager or admin can view the sales report' });
     }
-    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
-    const conditions: string[] = [];
-    const params: string[] = [];
-    const from = query.get('from');
-    const to = query.get('to');
-    const cashier = query.get('cashier');
-    const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
-    if (from) {
-      if (!isDate(from)) return respondJson(res, 400, { error: 'from must be a date like 2027-01-31' });
-      conditions.push('s.created_at >= ?');
-      params.push(`${from}T00:00:00.000Z`);
-    }
-    if (to) {
-      if (!isDate(to)) return respondJson(res, 400, { error: 'to must be a date like 2027-01-31' });
-      // `to` includes the whole day: everything before the next midnight (UTC, which is Ghana time).
-      const next = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString();
-      conditions.push('s.created_at < ?');
-      params.push(next);
-    }
-    if (cashier) {
-      conditions.push('s.cashier_id = ?');
-      params.push(cashier);
-    }
-    const sales = db
-      .prepare(
-        `SELECT s.sale_id, s.receipt_number, s.cashier_id, s.currency, s.subtotal, s.discount_total, s.tax_total,
-                s.total, s.created_at, s.status, s.kind, o.receipt_number AS refund_of, u.full_name AS cashier_name,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed' AND p.method = 'cash') AS received_cash,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'confirmed') AS received,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'pending') AS unconfirmed,
-                (SELECT COALESCE(SUM(amount), 0) FROM payments p WHERE p.sale_id = s.sale_id AND p.status = 'failed') AS not_received
-           FROM sales s LEFT JOIN users u ON s.cashier_id = u.user_id
-           LEFT JOIN sales o ON o.sale_id = s.original_sale_id
-          ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
-          ORDER BY s.created_at DESC`,
-      )
-      .all(...params) as Array<Record<string, any>>;
-    const rows = sales.map((s) => ({
-      kind: (s.kind === 'sale' ? 'sale' : 'refund') as 'sale' | 'refund',
-      ...(s.refund_of ? { refundOf: s.refund_of } : {}),
-      receivedCash: s.received_cash,
-      saleId: s.sale_id,
-      receiptNumber: s.receipt_number,
-      date: s.created_at,
-      cashierId: s.cashier_id,
-      cashierName: s.cashier_name || 'Unknown',
-      currency: s.currency,
-      subtotal: s.subtotal,
-      discountTotal: s.discount_total,
-      taxTotal: s.tax_total,
-      total: s.total,
-      status: s.status,
-      // Money actually received vs MoMo still waiting to be confirmed: never mixed.
-      received: s.received,
-      unconfirmed: s.unconfirmed,
-      // Still owed by the customer: MoMo marked "not received" (never paid).
-      outstanding: Math.max(0, s.total - s.received - s.unconfirmed),
-      notReceived: s.not_received,
-    }))
-      .map((row) =>
-        row.kind === 'refund'
-          ? // A refund is money going OUT: never counted as a sale or as money received.
-            { ...row, outstanding: 0, unconfirmed: 0, paymentState: 'refund' }
-          : { ...row, paymentState: row.outstanding > 0 ? 'outstanding' : row.unconfirmed > 0 ? 'unconfirmed' : 'paid' },
-      );
-    const salesRows = rows.filter((row) => row.kind === 'sale');
-    const refundRows = rows.filter((row) => row.kind === 'refund');
-    const add = (list: typeof rows, pick: (row: (typeof rows)[number]) => number) => list.reduce((total, row) => total + pick(row), 0);
-    const salesTotal = add(salesRows, (row) => row.total);
-    const refundsTotal = add(refundRows, (row) => row.total);
-    return respondJson(res, 200, {
-      sales: rows,
-      totals: {
-        sales: salesTotal,
-        refunds: refundsTotal,
-        net: salesTotal - refundsTotal,
-        received: add(salesRows, (row) => row.received),
-        refundedCash: add(refundRows, (row) => row.receivedCash),
-        unconfirmed: add(salesRows, (row) => row.unconfirmed),
-        outstanding: add(salesRows, (row) => row.outstanding),
-      },
-    });
+    return respondJson(res, 200, salesReport(db, queryOf(req)));
   }
 
   if (method === 'POST' && url === '/api/quote') {
@@ -929,6 +869,12 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       if (context.givenUpCheckouts.has(checkoutKey)) {
         return respondJson(res, 409, { code: 'given_up', error: 'the till was told that this sale is not saved: press Sell again' });
       }
+    }
+
+    // The cash of a sale without a shift would be missing from every cash-up.
+    const shift = openShiftForDevice(db, session.deviceId);
+    if (!shift) {
+      return respondJson(res, 409, { code: 'no_shift', error: 'No shift is open on this till, so nothing was sold. Open the shift, then press Sell again.' });
     }
 
     // 2. Price the cart (writes nothing) to learn which approvals it needs.
@@ -967,7 +913,6 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 
     // 4. Approvals, sale, stock and payments in ONE transaction: any failure
     //    (a short payment, an oversell, a bad approver) leaves nothing behind.
-    const shift = openShiftForDevice(db, session.deviceId);
     let outcome;
     try {
       outcome = transaction(db, () => {
@@ -986,7 +931,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
         const result = checkout(db, {
           deviceId: session.deviceId,
           cashierId: session.userId,
-          shiftId: shift?.shift_id,
+          shiftId: shift.shift_id,
           lines,
           approvalIds,
           rejectOversell: true,
@@ -1111,6 +1056,11 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   // A refund (or voiding a completed sale, which refunds whatever is left)
   // needs a manager's PIN and a reason, puts the stock back, and records how
   // the money went back. Voiding a cart that was never sold needs no PIN.
+
+  // Everybody's sales for managers and admins, a cashier's own for a cashier.
+  if (method === 'GET' && url === '/api/sales/history') {
+    return respondJson(res, 200, salesHistory(db, session, queryOf(req)), { 'cache-control': 'no-store' });
+  }
 
   if (method === 'GET' && url === '/api/sales/find') {
     const q = (new URL(req.url ?? '/', 'http://localhost').searchParams.get('q') ?? '').trim();
@@ -1684,6 +1634,8 @@ function handleDomainError(res: ServerResponse, error: unknown): void {
  */
 class BadRequestError extends DomainError {}
 
+const queryOf = (req: IncomingMessage) => new URL(req.url ?? '/', 'http://localhost').searchParams;
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -1842,8 +1794,28 @@ function identifyTill(context: RouteContext, req: IncomingMessage, address: stri
   return undefined;
 }
 
-/** A live session, used from the till it was opened on. Idle sessions end. */
-function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId: string): Session | undefined {
+/** A product as this person may see it: what it cost is for those who set prices. */
+function productFor(role: Role, product: ProductRow): Record<string, unknown> {
+  return {
+    productId: product.product_id,
+    sku: product.sku,
+    name: product.name,
+    unit_price: product.unit_price,
+    ...(can(role, 'price.override') ? { cost_price: product.cost_price } : {}),
+    tax_rate_bp: product.tax_rate_bp,
+    low_stock_threshold: product.low_stock_threshold,
+    is_active: product.is_active,
+    version: product.version,
+  };
+}
+
+const skuTaken = (product: ProductRow): string =>
+  product.is_active
+    ? `a product with SKU ${product.sku} already exists`
+    : `${product.sku} is the code of ${product.name}, which is turned off. Turn it on again instead of adding it.`;
+
+/** A live session, used from the till it was opened on, of somebody who isn't turned off. Idle sessions end. */
+function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId: string): Session | 'ended' | undefined {
   const token = bearer(req);
   if (!token) return undefined;
   const session = context.sessions.get(token);
@@ -1854,6 +1826,9 @@ function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId:
     return undefined;
   }
   if (session.deviceId !== tillDeviceId) return undefined;
+  // From the database each time: another till server on it may have turned them off, or changed their PIN.
+  const user = getUser(context.db, session.userId);
+  if (!user?.is_active || user.pin_hash !== session.pinHash || timesTurnedOff(context.db, session.userId) !== session.timesTurnedOff) return 'ended';
   session.lastSeenAt = now;
   return session;
 }
