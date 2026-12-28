@@ -128,17 +128,34 @@ describe('activity log', () => {
   it('every action that the till records has its words here', () => {
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
       entry.isDirectory() ? (entry.name === 'static' ? [] : files(join(dir, entry.name))) : entry.name.endsWith('.ts') ? [join(dir, entry.name)] : []);
-    const recorded = new Set<string>();
-    for (const file of [...files('src'), 'scripts/till-setup.ts']) {
-      for (const [, call] of readFileSync(file, 'utf8').matchAll(/appendAudit\((?:db|this\.db), \{([\s\S]*?)\n\s*\}\);/g)) {
-        const action = /action: '([a-z_.]+)'/.exec(call!)?.[1];
+    // The action isn't written out in these calls, so their actions are listed here.
+    const byHand: Record<string, string[]> = {
+      'src/domain/inventory.ts': ['stock.adjustment', 'stock.disbursement', 'stock.transfer_in', 'stock.transfer_out', 'stock.stocktake', 'stock.refund', 'stock.void'],
+      'src/domain/payments.ts': ['payment.confirmed', 'payment.failed'],
+      'src/domain/suppliers.ts': ['supplier.created', 'supplier.changed'],
+      'src/ui/shop-desk.ts': ['hp.list_opened', 'payroll.list_opened', 'customer.list_opened'],
+    };
+    const recorded = new Set(Object.values(byHand).flat());
+    const unread: string[] = [];
+    for (const file of [...files('src'), 'scripts/till-setup.ts'].map((name) => name.replaceAll('\\', '/'))) {
+      // Each call up to the next one: its own action comes first.
+      for (const call of readFileSync(file, 'utf8').split(/(?<!function )appendAudit\(/).slice(1)) {
+        const action = /^[^;]*?\baction: '([a-z_.]+)'/.exec(call)?.[1];
         if (action) recorded.add(action);
+        else unread.push(file);
       }
     }
-    // Put together from parts, so not to be found by looking.
-    for (const action of ['supplier.created', 'supplier.changed', 'payment.confirmed', 'payment.failed', 'stock.adjustment', 'stock.disbursement', 'stock.transfer_in', 'stock.transfer_out', 'stock.stocktake', 'stock.refund', 'stock.void']) recorded.add(action);
-    expect(recorded.size).toBeGreaterThan(25);
+    expect(unread.sort()).toEqual(Object.keys(byHand));
+    expect(recorded.size).toBeGreaterThan(30);
     expect([...recorded].filter((action) => !(action in ACTIONS))).toEqual([]);
+  });
+
+  it('says who opened the lists with customers in them, and how many were shown', async () => {
+    for (const action of ['customer.list_opened', 'hp.list_opened', 'payroll.list_opened']) log(action, { shown: 12, names: 'SECRET' }, { actorId: shop.manager.user_id });
+    const shown = [{ label: 'Customers shown', text: '12' }, { label: 'Contracts shown', text: '12' }, { label: 'Deductions shown', text: '12' }];
+    expect((await entries({ type: 'customers' })).map((entry) => [entry.what, entry.details])).toEqual([
+      ['Payroll deductions opened', [shown[2]]], ['Hire purchase list opened', [shown[1]]], ['Customer list opened', [shown[0]]],
+    ]);
   });
 
   it('is narrowed down by day, person and type', async () => {
