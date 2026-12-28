@@ -103,7 +103,7 @@ export const TYPES = {
   products: 'Products and prices',
   stock: 'Stock and deliveries',
   suppliers: 'Suppliers',
-  customers: 'Customer details',
+  customers: 'Customers, hire purchase and payroll',
   staff: 'Staff and tills',
   settings: 'Settings, imports and backups',
   other: 'Other',
@@ -168,6 +168,9 @@ export const ACTIONS: Record<string, { type: Type; what: string; whatBack?: stri
     type: 'suppliers', what: 'Supplier changed',
     shows: [field('Supplier', '$entity', (value, names) => names.supplier(value)), changedIn('Name', 'name'), changedIn('Telephone', 'phone'), changedIn('E-mail', 'email')],
   },
+  'customer.list_opened': { type: 'customers', what: 'Customer list opened', shows: [field('Customers shown', 'shown', number)] },
+  'hp.list_opened': { type: 'customers', what: 'Hire purchase list opened', shows: [field('Contracts shown', 'shown', number)] },
+  'payroll.list_opened': { type: 'customers', what: 'Payroll deductions opened', shows: [field('Deductions shown', 'shown', number)] },
   'customer.details_typed': {
     type: 'customers', what: 'Customer details typed in',
     shows: [
