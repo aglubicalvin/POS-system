@@ -30,7 +30,9 @@ describe('products: turned off, taxed and costed', () => {
     const off = await edit({ isActive: false });
     expect([off.status, off.body.is_active]).toEqual([200, 0]);
     expect(await skus()).not.toContain('WATER');
-    expect((await sell()).status).toBe(400);
+    const refused = await sell();
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('WATER is not sold any more: take it out of the cart');
     const on = await edit({ isActive: true });
     expect([on.status, on.body.is_active]).toEqual([200, 1]);
     expect(await skus()).toContain('WATER');
@@ -102,6 +104,12 @@ describe('products: turned off, taxed and costed', () => {
     expect((await edit({ unitPrice: 175 })).status).toBe(200);
     expect((await edit({ isActive: false })).status).toBe(200);
     expect(row()).toMatchObject({ is_active: 0, unit_price: 175, tax_rate_bp: 100_000 });
+    // A full edit that sends the same high rate back is accepted; raising it further is not.
+    const full = await edit({ sku: 'WATER', name: 'WATER', unitPrice: 175, costPrice: 75, taxRateBp: 100_000, lowStockThreshold: 0, isActive: false, version: row().version });
+    expect([full.status, full.body.tax_rate_bp]).toEqual([200, 100_000]);
+    const raised = await edit({ taxRateBp: 100_001 });
+    expect([raised.status, raised.body.error]).toEqual([400, 'taxRateBp must be between 0 and 10000 basis points']);
+    expect(row().tax_rate_bp).toBe(100_000);
   });
 
   it('what goods cost is for managers and admins', async () => {

@@ -452,8 +452,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     }
     const productId = url.slice('/api/products/'.length);
     const body = await readJson(req);
-    const existing = getProduct(db, productId);
-    if (!existing) return respondJson(res, 404, { error: 'product not found' });
+    if (!getProduct(db, productId)) return respondJson(res, 404, { error: 'product not found' });
     const sku = optionalString(body, 'sku');
     const name = optionalString(body, 'name')?.trim();
     if (body.version !== undefined && !Number.isInteger(body.version)) {
@@ -466,6 +465,9 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const taken = sku === undefined ? undefined : getProductBySku(db, sku.trim());
     if (taken && taken.product_id !== productId) return respondJson(res, 409, { error: skuTaken(taken) });
     const row = transaction(db, () => {
+      // Read inside the transaction, so the audit's old values are the ones this edit replaced.
+      const existing = getProduct(db, productId);
+      if (!existing) return null;
       // A partial edit keeps the fields it doesn't name. What is wrong with a number, updateProduct says.
       const changed = updateProduct(db, {
         deviceId: session.deviceId,
@@ -499,6 +501,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       });
       return changed;
     });
+    if (!row) return respondJson(res, 404, { error: 'product not found' });
     return respondJson(res, 200, productFor(session.role, row));
   }
 

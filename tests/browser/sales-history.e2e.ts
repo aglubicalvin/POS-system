@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { createPayment } from '../../src/domain/payments.ts';
 import { voidSale } from '../../src/domain/sales.ts';
-import { apiToken, domainSale, expect, login, PIN, test, type Till } from './fixture.ts';
+import { apiToken, domainSale, expect, login, openTill, PIN, test, type Till } from './fixture.ts';
 
 /**
  * The Sales history tab of the new look. Who may see which sale, and the figures, are in
@@ -91,6 +91,7 @@ test('a row opens Find sale with that sale, and a refund shows in the list after
   const saleId = sold(till, till.cashier.user_id);
   sold(till, till.cashier.user_id);
   const voided = sold(till, till.cashier.user_id);
+  openTill(till);
   voidSale(till.db, { deviceId: till.deviceId, saleId: voided, userId: till.manager.user_id, reason: 'rung up twice' });
   await login(page, till, 'Kofi Manager', PIN.manager);
   await openHistory(page);

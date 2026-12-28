@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { refundSale, voidSale } from '../src/domain/sales.ts';
+import { expectedCash } from '../src/domain/shifts.ts';
 import { count, PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
 
 /** Every sale belongs to a shift: otherwise its cash is missing from what the drawer should hold. */
@@ -59,5 +61,45 @@ describe('a sale needs an open shift', () => {
     const again = await sell(body);
     expect([again.status, again.body.saleId]).toEqual([200, sold.body.saleId]);
     expect(count(shop.db, 'sales')).toBe(1);
+  });
+
+  it('a refund against a shift that closed in the gap is refused and writes nothing', async () => {
+    await open();
+    const saleId = (await sell()).body.saleId;
+    const shiftId = (await cashier.call('GET', '/api/shift')).body.shiftId;
+    const { items } = (await cashier.call('GET', `/api/sales/${saleId}`)).body;
+    await cashier.call('POST', '/api/shift/close', { cashCount: 5_300 });
+    const before = rows();
+    expect(() =>
+      refundSale(shop.db, {
+        deviceId: shop.tills[0]!.deviceId,
+        saleId,
+        userId: shop.manager.user_id,
+        reason: 'brought back',
+        lines: [{ itemId: items[0].itemId, quantity: 1 }],
+        refundMethod: { method: 'cash' },
+        shiftId,
+      }),
+    ).toThrow(/closed shift/);
+    expect(rows()).toEqual(before);
+    expect(expectedCash(shop.db, shiftId)).toBe(5_300);
+  });
+
+  it('a void needs an open shift, lands on that shift, and leaves the sale and its old shift alone', async () => {
+    await open();
+    const saleId = (await sell()).body.saleId;
+    const firstShift = (await cashier.call('GET', '/api/shift')).body.shiftId;
+    await cashier.call('POST', '/api/shift/close', { cashCount: 5_300 });
+    const other = await new TillClient(shop.base, shop.tills[1]!.credential).login(shop.tills[1]!.cashier.user_id, PINS.cashier[1]);
+    const before = rows();
+    const body = { saleId, userId: shop.manager.user_id, reason: 'rung up twice' };
+    expect(() => voidSale(shop.db, { ...body, deviceId: shop.tills[0]!.deviceId })).toThrow(/open a shift/);
+    expect(rows()).toEqual(before);
+    await open(other);
+    const secondShift = (await other.call('GET', '/api/shift')).body.shiftId;
+    const voidRow = voidSale(shop.db, { ...body, deviceId: shop.tills[1]!.deviceId });
+    expect(voidRow).toMatchObject({ kind: 'void', shift_id: secondShift, original_sale_id: saleId });
+    expect(shop.db.prepare('SELECT shift_id, status FROM sales WHERE sale_id = ?').get(saleId)).toEqual({ shift_id: firstShift, status: 'voided' });
+    expect(expectedCash(shop.db, firstShift)).toBe(5_300);
   });
 });
