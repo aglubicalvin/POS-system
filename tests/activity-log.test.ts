@@ -169,6 +169,18 @@ describe('activity log', () => {
     ]);
   });
 
+  it('customer details typed in say which fields were filled, by the names the audit entry records, and never their values', async () => {
+    log('customer.details_typed', {
+      approved_by: shop.manager.user_id, new_customer: true,
+      fields: ['full_name', 'staff_number', 'company', 'phone', 'ghana_card', 'district_station', 'witness_full_name', 'witness_phone', 'witness_ghana_card', 'witness_address', 'witness_form_signed_on', 'SECRET'],
+    });
+    expect((await newest('Customer details typed in')).details).toEqual([
+      { label: 'Customer', text: 'new' },
+      { label: 'Details', text: "name, staff number, company, telephone, Ghana card number, district or station, witness's name, witness's telephone, witness's Ghana card number, witness's address, witness's form signed on" },
+      { label: 'Approved by', text: 'Kofi Manager' },
+    ]);
+  });
+
   it('is narrowed down by day, person and type', async () => {
     const at = '2026-01-05T23:59:59.999Z';
     log('user.created', { fullName: 'Yaw New', role: 'cashier' }, { actorId: shop.admin.user_id, at });

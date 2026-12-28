@@ -80,10 +80,10 @@ const cartLine: Format = (value, names) => {
   return name && quantity ? `${quantity} × ${name}` : null;
 };
 
-/** Which details were typed in, never what they say. */
+/** Which details were typed in, never what they say. The keys are the ones the audit entry records. */
 const customerField = oneOf({
-  fullName: 'name', staffNumber: 'staff number', company: 'company', phone: 'telephone', ghanaCard: 'Ghana card number', districtStation: 'district or station',
-  witness_fullName: "witness's name", witness_phone: "witness's telephone", witness_ghanaCard: "witness's Ghana card number", witness_address: "witness's address",
+  full_name: 'name', staff_number: 'staff number', company: 'company', phone: 'telephone', ghana_card: 'Ghana card number', district_station: 'district or station',
+  witness_full_name: "witness's name", witness_phone: "witness's telephone", witness_ghana_card: "witness's Ghana card number", witness_address: "witness's address", witness_form_signed_on: "witness's form signed on",
 });
 
 /** What the two limits were and are. */
