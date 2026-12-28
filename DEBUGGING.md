@@ -86,7 +86,8 @@ requires `denial_reason`.
 | --- | --- | --- |
 | Till shows login after refresh | session kept in memory for the shift | log in again; device token persists |
 | Cart totals look wrong | UI computing totals | totals must come from `domain.checkout` |
-| Checkout button stays disabled | empty cart or shift not open | open a shift, add items |
+| Checkout button stays disabled | empty cart, or payments that don't match the total | add items, put the payments right |
+| Sell says that no shift is open | every sale belongs to a shift (`no_shift`) | open the shift, then press Sell again: the cart is kept |
 | Receipt dialog empty | sale rejected (see error line) | read `#checkout-error` |
 | Admin app blank | missing `EXPO_PUBLIC_*` env | create `admin-mobile/.env` |
 | Admin app bounces to login | gate: profile inactive/not admin | check `profiles` |

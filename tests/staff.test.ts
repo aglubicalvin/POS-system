@@ -47,7 +47,10 @@ describe('staff: turning somebody off, and a new PIN', () => {
     const elsewhere = await till(1).login(ama, PINS.cashier[0]);
     const answer = await change(admin, { userId: ama, isActive: false });
     expect([answer.status, answer.body]).toEqual([200, { userId: ama, fullName: 'Cashier 1', role: 'cashier', isActive: false }]);
-    for (const client of [cashier, elsewhere]) expect((await client.call('GET', '/api/products')).status).toBe(401);
+    for (const client of [cashier, elsewhere]) {
+      const out = await client.call('GET', '/api/products');
+      expect([out.status, out.body.code]).toEqual([401, 'login_ended']);
+    }
     expect((await loginAs(ama, PINS.cashier[0])).body).toEqual({ ok: false, reason: 'inactive' });
     expect((await till().call('GET', '/api/users')).body.map((u: any) => u.userId)).not.toContain(ama);
     expect(await listed(ama)).toMatchObject({ isActive: false });
@@ -73,6 +76,7 @@ describe('staff: turning somebody off, and a new PIN', () => {
   it('turned on again, the same PIN works, and the log has both', async () => {
     await change(admin, { userId: ama, isActive: false });
     await change(admin, { userId: ama, isActive: true });
+    expect((await cashier.call('GET', '/api/products')).status, 'the login from before stays ended').toBe(401);
     expect((await loginAs(ama, PINS.cashier[0])).status).toBe(200);
     expect(logged()).toEqual([
       { action: 'user.turned_off', actor_id: shop.admin.user_id, entity_id: ama, details: { fullName: 'Cashier 1', role: 'cashier' } },

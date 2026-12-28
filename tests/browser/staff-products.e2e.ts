@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addToCart, count, expect, login, openForm, PIN, test } from './fixture.ts';
+import { addToCart, api, apiToken, count, expect, login, openForm, openTill, PIN, test } from './fixture.ts';
 
 /**
  * The lists under Staff & PINs and Products, and what Sell says without a shift. What the
@@ -49,6 +49,30 @@ test('an admin gives a new PIN: the old one stops working', async ({ page, till 
   expect(await tryLogin(page, till.cashier.user_id, PIN.cashier)).toBe(401);
   expect(await tryLogin(page, till.cashier.user_id, '97531')).toBe(200);
 });
+
+for (const [what, change, looks] of [
+  ['turned off', { isActive: false }, 'press Sell'],
+  ['given a new PIN', { pin: '97531' }, 'open a window'],
+] as const) {
+  test(`a cashier who is ${what} while selling comes to the login page with the next thing they do: ${looks}`, async ({ page, till }) => {
+    openTill(till);
+    await login(page, till, 'Ama Cashier', PIN.cashier);
+    await addToCart(page, 'Sachet Water 500ml');
+    if (looks === 'open a window') await page.locator('#find-sale').dispatchEvent('click');
+    const admin = await apiToken(till, till.admin.user_id, PIN.admin);
+    expect((await api(till, admin, '/api/staff', { userId: till.cashier.user_id, ...change })).status).toBe(200);
+    if (looks === 'press Sell') await page.click('#checkout');
+    else {
+      await page.fill('#sale-search', '0001');
+      await page.click('#sale-search-form button[type=submit]');
+    }
+    await expect(page.locator('#login-view')).toBeVisible();
+    await expect(page.locator('#login-error')).toHaveText('An admin has ended your login: you were turned off, or your PIN is a new one.');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    await expect(page.locator('#till-view')).toBeHidden();
+    expect(count(till.db, 'SELECT COUNT(*) AS n FROM sales')).toBe(0);
+  });
+}
 
 test('a new member of staff is in the list at once', async ({ page, till }) => {
   await login(page, till, 'Esi Admin', PIN.admin);

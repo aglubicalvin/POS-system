@@ -87,6 +87,7 @@ export async function api(path, options = {}) {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (body.code === 'device_not_paired') showPairing();
+    if (body.code === 'login_ended' && state.token) showLoginEnded(body.error);
     throw Object.assign(new Error(body.error ?? 'request failed'), { status: response.status, body });
   }
   return body;
@@ -137,6 +138,13 @@ async function initSession() {
   } catch {
     showLogin();
   }
+}
+
+/** An admin has ended this login. A window left open would lie over the login page. */
+function showLoginEnded(why) {
+  showLogin();
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  $('login-error').textContent = why;
 }
 
 function showLogin() {

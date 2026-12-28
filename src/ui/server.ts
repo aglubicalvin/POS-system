@@ -164,6 +164,8 @@ interface Session {
   role: Role;
   deviceId: string;
   lastSeenAt: number;
+  /** An admin turned this person off, or gave them a new PIN: this login is over for good. */
+  ended?: boolean;
 }
 
 const DEFAULT_LOOPBACK = ['127.0.0.1', '::1', '::ffff:127.0.0.1'] as const;
@@ -375,6 +377,9 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   if (method === 'GET' && url === '/api/shop/status') return respondJson(res, 200, context.desk.status());
 
   const session = authenticate(context, req, tillDeviceId);
+  if (session === 'ended') {
+    return respondJson(res, 401, { code: 'login_ended', error: 'An admin has ended your login: you were turned off, or your PIN is a new one.' });
+  }
   if (!session) return respondJson(res, 401, { error: 'log in first' });
 
   if (url.startsWith('/api/shop/')) {
@@ -497,14 +502,15 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const change = { userId: optionalString(body, 'userId') ?? '', by: session };
     if (body.isActive !== undefined) {
       if (typeof body.isActive !== 'boolean') return respondJson(res, 400, { error: 'isActive must be true or false' });
-      // Whoever is turned off is out with their next request: `authenticate` looks.
-      return respondJson(res, 200, setStaffActive(db, { ...change, isActive: body.isActive }));
+      const person = setStaffActive(db, { ...change, isActive: body.isActive });
+      if (!person.isActive) endLogins(context, person.userId);
+      return respondJson(res, 200, person);
     }
     const pin = optionalString(body, 'pin');
     if (pin === undefined) return respondJson(res, 400, { error: 'send isActive or pin' });
     const person = setStaffPin(db, { ...change, pin });
     // Somebody may be logged in with the old PIN. An admin's own window here stays as it is.
-    for (const [token, other] of sessions) if (other.userId === person.userId && other !== session) sessions.delete(token);
+    endLogins(context, person.userId, session);
     return respondJson(res, 200, person);
   }
 
@@ -1867,7 +1873,7 @@ const skuTaken = (product: ProductRow): string =>
     : `${product.sku} is the code of ${product.name}, which is turned off. Turn it on again instead of adding it.`;
 
 /** A live session, used from the till it was opened on, of somebody who isn't turned off. Idle sessions end. */
-function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId: string): Session | undefined {
+function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId: string): Session | 'ended' | undefined {
   const token = bearer(req);
   if (!token) return undefined;
   const session = context.sessions.get(token);
@@ -1878,12 +1884,15 @@ function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId:
     return undefined;
   }
   if (session.deviceId !== tillDeviceId) return undefined;
-  if (!getUser(context.db, session.userId)?.is_active) {
-    context.sessions.delete(token);
-    return undefined;
-  }
+  // Another till server on this database may have turned them off.
+  if (session.ended || !getUser(context.db, session.userId)?.is_active) return 'ended';
   session.lastSeenAt = now;
   return session;
+}
+
+/** Every login of this person is over, but for the one to `keep`. Each till hears why with its next request. */
+function endLogins(context: RouteContext, userId: string, keep?: Session): void {
+  for (const session of context.sessions.values()) if (session.userId === userId && session !== keep) session.ended = true;
 }
 
 function bearer(req: IncomingMessage): string | undefined {
