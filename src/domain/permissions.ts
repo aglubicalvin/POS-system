@@ -27,6 +27,8 @@ export type Capability =
   | 'report.view'
   /** The till's sales report: every cashier's sales and the money received. */
   | 'report.sales'
+  /** Read the till server's activity log. */
+  | 'activity.view'
   | 'user.manage'
   | 'device.register'
   /** Change the cashier discount limit (a till setting). */
@@ -42,14 +44,14 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     'sale.create', 'sale.void', 'sale.refund', 'sale.discount', 'sale.discount.any',
     'price.override', 'stock.adjust', 'stock.disburse', 'grn.receive', 'supplier.manage',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
-    'report.view', 'report.sales', 'device.register', 'settings.discount',
+    'report.view', 'report.sales', 'activity.view', 'device.register', 'settings.discount',
     'office.view', 'customer.details',
   ],
   admin: [
     'sale.create', 'sale.void', 'sale.refund', 'sale.discount', 'sale.discount.any',
     'price.override', 'stock.adjust', 'stock.adjust.large', 'stock.disburse', 'grn.receive', 'supplier.manage',
     'shift.open', 'shift.close', 'shift.approve', 'payment.reconcile',
-    'report.view', 'report.sales', 'user.manage', 'device.register', 'settings.discount',
+    'report.view', 'report.sales', 'activity.view', 'user.manage', 'device.register', 'settings.discount',
     'office.view', 'customer.details',
   ],
 };

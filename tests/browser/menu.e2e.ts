@@ -147,7 +147,6 @@ test('37. every existing screen opens from the menu, and tabs with no backend sa
   await expect(menu(page)).toContainText('Not connected to the office');
 
   for (const [tabName, title] of [
-    ['Activity log', 'Activity log'],
     ['Tills & devices', 'Tills & devices'],
   ] as const) {
     await tab(page, tabName).click();

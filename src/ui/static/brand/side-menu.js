@@ -159,12 +159,11 @@ export function initials(name) {
 /* ------------------------------------------------------------------ pages */
 
 /** Pages that tabs/ draws. "sync" opens from the "Last synced" line at the foot of the menu. */
-const TAB_PAGES = new Set(['customers', 'hire', 'payroll', 'suppliers', 'history', 'sync']);
+const TAB_PAGES = new Set(['activity', 'customers', 'hire', 'payroll', 'suppliers', 'history', 'sync']);
 const SYNC_ASKED_EVERY_MS = 60_000;
 
 const NOT_YET = 'Not available in the till yet';
 const PAGES = {
-  activity: { title: 'Activity log', text: 'The till records changes, but there is no screen to read them here yet.' },
   tills: { title: 'Tills & devices', text: 'A new till is paired once from its own login screen by an admin.' },
 };
 
