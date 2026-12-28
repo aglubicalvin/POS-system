@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkout } from '../src/domain/checkout.ts';
 import { voidSale } from '../src/domain/sales.ts';
+import { salesHistory } from '../src/reports/sales.ts';
 import { PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
 
 /**
@@ -198,7 +199,8 @@ describe('sales history', () => {
       const took: number[] = [];
       for (let i = 0; i < 3 && !(Math.min(...took) < 2_500); i += 1) {
         const started = performance.now();
-        expect((await history(first, query)).body.sales).toHaveLength(50);
+        // Without the network: filling the table takes so long that an idle connection is closed.
+        expect(salesHistory(db, { userId: tills[0]!.cashier.user_id, role: 'cashier' }, new URLSearchParams(query)).sales).toHaveLength(50);
         took.push(performance.now() - started);
       }
       // It was 7 seconds, and is a fraction of one. The best of three: a busy PC is no fault of the query.
