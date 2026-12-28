@@ -26,7 +26,7 @@ import {
 import { createProduct, getProduct, getProductBySku, listProducts, updateProduct, type ProductRow } from '../domain/products.ts';
 import { isUuid } from '../domain/ids.ts';
 import { receiveGoods } from '../domain/inventory.ts';
-import { isPin, listStaff, PIN_RULE, setStaffActive, setStaffPin } from '../domain/staff.ts';
+import { isPin, listStaff, PIN_RULE, setStaffActive, setStaffPin, timesTurnedOff } from '../domain/staff.ts';
 import { listSuppliers, saveSupplier, supplierOfDelivery } from '../domain/suppliers.ts';
 import { BackupError, type BackupService } from '../ops/backup.ts';
 import { buildReceiptView, type PrintService } from '../print/print-service.ts';
@@ -166,8 +166,8 @@ interface Session {
   lastSeenAt: number;
   /** The hash of the PIN that this login was made with. With another one in the database, the login is over. */
   pinHash: string | null;
-  /** An admin turned this person off: this login stays over when they are turned on again. */
-  ended?: boolean;
+  /** How often this person had been turned off by then. One more, and the login is over, also when they are on again. */
+  timesTurnedOff: number;
 }
 
 const DEFAULT_LOOPBACK = ['127.0.0.1', '::1', '::ffff:127.0.0.1'] as const;
@@ -347,7 +347,9 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const body = await readJson(req);
     const deviceId = tillDeviceId;
     if (context.pins.blocked(address)) return respondJson(res, 429, TOO_MANY);
-    const result = verifyPin(db, optionalString(body, 'userId') ?? '', optionalString(body, 'pin') ?? '', deviceId);
+    const userId = optionalString(body, 'userId') ?? '';
+    const turnedOff = timesTurnedOff(db, userId); // before the PIN: who is turned off meanwhile is out
+    const result = verifyPin(db, userId, optionalString(body, 'pin') ?? '', deviceId);
     if (!result.ok || !result.user) {
       if (result.reason === 'bad-pin' || result.reason === 'unknown-user' || result.reason === 'no-pin') context.pins.fail(address);
       return respondJson(res, 401, { ok: false, reason: result.reason });
@@ -360,6 +362,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       deviceId,
       lastSeenAt: Date.now(),
       pinHash: result.user.pin_hash,
+      timesTurnedOff: turnedOff,
     });
     return respondJson(res, 200, {
       token,
@@ -505,9 +508,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const change = { userId: optionalString(body, 'userId') ?? '', by: session };
     if (body.isActive !== undefined) {
       if (typeof body.isActive !== 'boolean') return respondJson(res, 400, { error: 'isActive must be true or false' });
-      const person = setStaffActive(db, { ...change, isActive: body.isActive });
-      if (!person.isActive) endLogins(context, person.userId);
-      return respondJson(res, 200, person);
+      return respondJson(res, 200, setStaffActive(db, { ...change, isActive: body.isActive }));
     }
     const pin = optionalString(body, 'pin');
     if (pin === undefined) return respondJson(res, 400, { error: 'send isActive or pin' });
@@ -1889,14 +1890,9 @@ function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId:
   if (session.deviceId !== tillDeviceId) return undefined;
   // From the database each time: another till server on it may have turned them off, or changed their PIN.
   const user = getUser(context.db, session.userId);
-  if (session.ended || !user?.is_active || user.pin_hash !== session.pinHash) return 'ended';
+  if (!user?.is_active || user.pin_hash !== session.pinHash || timesTurnedOff(context.db, session.userId) !== session.timesTurnedOff) return 'ended';
   session.lastSeenAt = now;
   return session;
-}
-
-/** Every login of this person is over. Each till hears why with its next request. */
-function endLogins(context: RouteContext, userId: string): void {
-  for (const session of context.sessions.values()) if (session.userId === userId) session.ended = true;
 }
 
 function bearer(req: IncomingMessage): string | undefined {

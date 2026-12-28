@@ -127,4 +127,19 @@ describe('three till processes on one database file', () => {
     }
     await new TillClient(tills[1]!.base, undefined).login(second!.cashier.user_id, '97531');
   }, 60_000);
+
+  it('turned off and on again before the other process hears anything: the login from before stays ended', async () => {
+    const { cashier } = seeded.tills[2]!;
+    const admin = await new TillClient(tills[0]!.base, undefined).login(seeded.admin.user_id, PINS.admin);
+    const turn = async (isActive: boolean) => (await admin.call('POST', '/api/staff', { userId: cashier.user_id, isActive })).status;
+    const login = () => new TillClient(tills[2]!.base, undefined).login(cashier.user_id, PINS.cashier[2]!);
+    expect(await turn(true)).toBe(200);
+    const before = await login();
+    expect((await before.call('GET', '/api/products')).status).toBe(200);
+
+    expect([await turn(false), await turn(true)]).toEqual([200, 200]);
+    const out = await before.call('GET', '/api/products');
+    expect([out.status, out.body.code]).toEqual([401, 'login_ended']);
+    expect((await (await login()).call('GET', '/api/products')).status).toBe(200);
+  }, 60_000);
 });

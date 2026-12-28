@@ -1,4 +1,4 @@
-import { all, nowIso, run, transaction, type Db } from '../db/db.ts';
+import { all, nowIso, run, scalar, transaction, type Db } from '../db/db.ts';
 import { appendAudit } from './audit.ts';
 import { DomainError } from './errors.ts';
 import { queueRows } from './outbox-rows.ts';
@@ -70,6 +70,10 @@ function log(db: Db, { by }: Change, action: string, who: StaffMember): void {
   });
 }
 
+/** How often this person was turned off. A login from before the last time is over. */
+export const timesTurnedOff = (db: Db, userId: string): number =>
+  Number(scalar(db, 'SELECT times FROM staff_turned_off WHERE user_id = ?', userId) ?? 0);
+
 /** Turns somebody off or on. Turned off, they can't log in or approve anything. */
 export function setStaffActive(db: Db, change: Change & { isActive: boolean }): StaffMember {
   const { userId, by, isActive } = change;
@@ -79,6 +83,7 @@ export function setStaffActive(db: Db, change: Change & { isActive: boolean }): 
     if (!isActive && userId === by.userId) throw new TurnsOffThemselvesError("You can't turn yourself off. Ask another admin.");
     if (now.isActive === isActive) return now;
     run(db, 'UPDATE users SET is_active = ?, updated_at = ? WHERE user_id = ?', isActive ? 1 : 0, nowIso(), userId);
+    if (!isActive) run(db, 'INSERT INTO staff_turned_off (user_id, times) VALUES (?, 1) ON CONFLICT (user_id) DO UPDATE SET times = times + 1', userId);
     log(db, change, isActive ? 'user.turned_on' : 'user.turned_off', now);
     queueRows(db, 'user', by.deviceId, userId);
     return { ...now, isActive };

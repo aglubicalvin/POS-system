@@ -258,6 +258,19 @@ export const MIGRATIONS: readonly Migration[] = [
                 WHERE event_type = 'user.upserted'`);
     },
   },
+  {
+    // How often an admin has turned each person off. A login remembers the number, so it
+    // stays over when the person is turned on again, on every server process. Device-only.
+    version: '0011',
+    name: 'staff_turned_off',
+    needed: (db) => tableSql(db, 'staff_turned_off') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE staff_turned_off (
+                 user_id TEXT PRIMARY KEY REFERENCES users(user_id),
+                 times   INTEGER NOT NULL CHECK (times > 0)
+               ) WITHOUT ROWID`);
+    },
+  },
 ];
 
 /**

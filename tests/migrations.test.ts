@@ -149,3 +149,32 @@ describe('migration 0010: a till that never sent anything can start', () => {
     }
   });
 });
+
+describe('migration 0011: a login ends for good when somebody is turned off', () => {
+  it('an older till gets the table once, and keeps what is in it', () => {
+    mkdirSync(DIR, { recursive: true });
+    const file = resolve(DIR, `before-logins-${process.pid}-${Date.now()}.db`);
+    const open = (use: (db: DatabaseSync) => void) => {
+      const db = openDb(file);
+      try {
+        use(db);
+      } finally {
+        db.close();
+      }
+    };
+    try {
+      open((old) => {
+        old.exec("DROP TABLE IF EXISTS staff_turned_off; DELETE FROM schema_migrations WHERE version = '0011'");
+        old.exec(`INSERT INTO users (user_id, full_name, role, created_at, updated_at)
+                  VALUES ('u-1', 'Old Cashier', 'cashier', '2026-12-01T08:00:00.000Z', '2026-12-01T08:00:00.000Z')`);
+      });
+      open((db) => db.exec("INSERT INTO staff_turned_off (user_id, times) VALUES ('u-1', 2)"));
+      open((db) => {
+        expect(db.prepare('SELECT * FROM staff_turned_off').all()).toEqual([{ user_id: 'u-1', times: 2 }]);
+        expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migrations WHERE version = '0011'").get()).toEqual({ n: 1 });
+      });
+    } finally {
+      for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
+    }
+  });
+});
