@@ -30,6 +30,7 @@ const amount: Format = (value) => (isWhole(value) ? money(value) : null);
 const number: Format = (value) => (isWhole(value) ? String(value) : null);
 const change: Format = (value) => (isWhole(value) ? `${value > 0 ? '+' : ''}${value}` : null);
 const percent: Format = (value) => (isWhole(value) ? `${value / 100}%` : null);
+const yesNo: Format = (value) => (typeof value === 'boolean' ? (value ? 'yes' : 'no') : null);
 const person: Format = (value, names) => names.person(value);
 const oneOf = (words: Record<string, string>): Format => (value) => (typeof value === 'string' && Object.hasOwn(words, value) ? words[value]! : null);
 const listOf = (each: Format): Format => (value, names) => {
@@ -52,15 +53,15 @@ const oldAndNew = (label: string, from: unknown, to: unknown, format: Format, na
 const changed = (label: string, fromKey: string, toKey: string, format: Format): Show => (details, names) =>
   oldAndNew(label, part(details, fromKey), part(details, toKey), format, names);
 /** A value that changed, recorded as { from, to }. */
-const changedIn = (label: string, key: string): Show => (details, names) =>
-  oldAndNew(label, part(part(details, key), 'from'), part(part(details, key), 'to'), text, names);
+const changedIn = (label: string, key: string, format: Format = text): Show => (details, names) =>
+  oldAndNew(label, part(part(details, key), 'from'), part(part(details, key), 'to'), format, names);
 
 const RECEIPT = field('Receipt', 'receiptNumber');
 const RECEIPT_OF_SALE = field('Receipt', 'saleId', (value, names) => names.receipt(value));
 const PRODUCT_CODE = field('Product', 'sku');
 const PRODUCT = field('Product', 'productId', (value, names) => names.product(value));
 const REASON = field('Reason', 'reason');
-const ROLE = oneOf({ cashier: 'Cashier', manager: 'Manager', admin: 'Admin' });
+const STAFF = [field('Name', 'fullName'), field('Role', 'role', oneOf({ cashier: 'Cashier', manager: 'Manager', admin: 'Admin' }))];
 
 const paidWith: Format = (value) => (typeof value === 'string' ? paymentLabel(value, null) : null);
 const PAYMENT = [RECEIPT_OF_SALE, field('Paid by', 'method', paidWith), field('Amount', 'amount', amount), field('Reference', 'providerRef')];
@@ -149,7 +150,7 @@ export const ACTIONS: Record<string, { type: Type; what: string; whatBack?: stri
   },
   'product.updated': {
     type: 'products', what: 'Product changed',
-    shows: [PRODUCT_CODE, changed('Price', 'oldPrice', 'newPrice', amount), changed('Cost', 'oldCostPrice', 'newCostPrice', amount)],
+    shows: [PRODUCT_CODE, changed('Price', 'oldPrice', 'newPrice', amount), changed('Cost', 'oldCostPrice', 'newCostPrice', amount), changedIn('On sale', 'isActive', yesNo)],
   },
   'product.price_from_office': { type: 'products', what: 'Price set in the office', shows: [PRODUCT_CODE, changed('Price', 'oldPrice', 'newPrice', amount)] },
   'goods_received.created': {
@@ -180,7 +181,10 @@ export const ACTIONS: Record<string, { type: Type; what: string; whatBack?: stri
     ],
   },
   'sync.record_removed': { type: 'customers', what: 'Customer details taken out of the sync', shows: [field('Records', 'records', number)] },
-  'user.created': { type: 'staff', what: 'Staff member added', shows: [field('Name', 'fullName'), field('Role', 'role', ROLE)] },
+  'user.created': { type: 'staff', what: 'Staff member added', shows: STAFF },
+  'user.turned_on': { type: 'staff', what: 'Staff member turned on', shows: STAFF },
+  'user.turned_off': { type: 'staff', what: 'Staff member turned off', shows: STAFF },
+  'user.pin_changed': { type: 'staff', what: 'New PIN given', shows: STAFF },
   'device.paired': { type: 'staff', what: 'Till paired', shows: [field('Till', 'name')] },
   'shop.setup': { type: 'staff', what: 'Shop set up', shows: [field('Shop', 'shopName'), field('Till', 'tillName')] },
   'setting.changed': { type: 'settings', what: 'Setting changed', shows: [setting] },

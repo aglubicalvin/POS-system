@@ -17,6 +17,9 @@ const LOG = '**/api/activity*';
 async function openLog(page: Page): Promise<void> {
   const folded = page.locator('.brand-menu-button[aria-expanded="false"]');
   if ((await folded.count()) > 0) await folded.click();
+  // On a till where nobody opened the whole section yet, it is behind "Show 2 more".
+  const more = page.locator('nav.till-menu [data-more="records"][aria-expanded="false"]');
+  if ((await more.count()) > 0) await more.click();
   await page.locator('nav.till-menu').getByRole('button', { name: 'Activity log', exact: true }).click();
   await expect(tillPage(page).locator('h1')).toHaveText('Activity log');
 }
