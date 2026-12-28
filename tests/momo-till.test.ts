@@ -11,6 +11,7 @@ import {
 } from '../src/domain/momo.ts';
 import { startTillUi, type TillUiHandle } from '../src/ui/server.ts';
 import { run } from '../src/db/db.ts';
+import { openShift } from '../src/domain/shifts.ts';
 import { seedStore, type SeededStore } from './helpers.ts';
 import { verifyChain } from '../src/domain/audit.ts';
 
@@ -30,6 +31,7 @@ describe('till mobile-money flow over real http', () => {
 
   beforeAll(async () => {
     store = seedStore();
+    openShift(store.db, { deviceId: store.deviceId, userId: store.cashier.user_id, openingFloat: 0 });
     receiveGoods(store.db, {
       deviceId: store.deviceId,
       supplierId: store.supplier.supplier_id,

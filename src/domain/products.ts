@@ -32,6 +32,20 @@ export class ProductError extends DomainError {
   override name = 'ProductError';
 }
 
+/** Somebody else has changed the product since: nothing was saved. */
+export class StaleProductError extends ProductError {
+  override readonly status = 409;
+}
+
+/** 100%. Products from before this limit may have more, and keep it until their tax is changed. */
+export const MAX_TAX_RATE_BP = 10_000;
+
+function checkTaxRate(taxRateBp: number | undefined): void {
+  if (taxRateBp !== undefined && (!Number.isInteger(taxRateBp) || taxRateBp < 0 || taxRateBp > MAX_TAX_RATE_BP)) {
+    throw new ProductError(`taxRateBp must be between 0 and ${MAX_TAX_RATE_BP} basis points`);
+  }
+}
+
 export function createProduct(db: Db, input: CreateProductInput, productId: string = newUuid()): ProductRow {
   if (!input.sku.trim()) throw new ProductError('sku is required');
   if (!Number.isInteger(input.unitPrice) || input.unitPrice < 0) {
@@ -40,12 +54,7 @@ export function createProduct(db: Db, input: CreateProductInput, productId: stri
   if (input.costPrice !== undefined && (!Number.isInteger(input.costPrice) || input.costPrice < 0)) {
     throw new ProductError('costPrice must be a non-negative integer in minor units');
   }
-  if (
-    input.taxRateBp !== undefined &&
-    (!Number.isInteger(input.taxRateBp) || input.taxRateBp < 0 || input.taxRateBp > 100_000)
-  ) {
-    throw new ProductError('taxRateBp must be between 0 and 10000 basis points');
-  }
+  checkTaxRate(input.taxRateBp);
   return transaction(db, () => {
     const at = nowIso();
     run(
@@ -89,7 +98,7 @@ export function listProducts(db: Db, includeInactive = false): ProductRow[] {
 export function requireActiveProduct(db: Db, productId: string): ProductRow {
   const product = getProduct(db, productId);
   if (!product) throw new ProductError(`product ${productId} not found`);
-  if (!product.is_active) throw new ProductError(`product ${product.sku} is not active`);
+  if (!product.is_active) throw new ProductError(`${product.name} is not sold any more: take it out of the cart`);
   return product;
 }
 
@@ -105,11 +114,13 @@ export interface UpdateProductInput {
   costPrice?: number;
   taxRateBp?: number;
   lowStockThreshold?: number;
+  /** false: the shop doesn't sell it any more. Its old sales can still be refunded. */
   isActive?: boolean;
 }
 
 /**
- * Edit an existing catalog row and emit `product.upserted` for it. The product's
+ * Edit an existing catalog row and emit `product.upserted` for it. An edit that changes
+ * nothing, such as one that is sent again, leaves the row and its version alone. The product's
  * `device_id` (where the row was first created) is kept; the edit event itself is
  * attributed to the editing device, which is the identity the server will see on
  * upload.
@@ -121,12 +132,7 @@ export function updateProduct(db: Db, input: UpdateProductInput): ProductRow {
   if (input.costPrice !== undefined && (!Number.isInteger(input.costPrice) || input.costPrice < 0)) {
     throw new ProductError('costPrice must be a non-negative integer in minor units');
   }
-  if (
-    input.taxRateBp !== undefined &&
-    (!Number.isInteger(input.taxRateBp) || input.taxRateBp < 0 || input.taxRateBp > 100_000)
-  ) {
-    throw new ProductError('taxRateBp must be between 0 and 10000 basis points');
-  }
+  checkTaxRate(input.taxRateBp);
   if (input.lowStockThreshold !== undefined && (!Number.isInteger(input.lowStockThreshold) || input.lowStockThreshold < 0)) {
     throw new ProductError('lowStockThreshold must be a non-negative integer');
   }
@@ -135,11 +141,21 @@ export function updateProduct(db: Db, input: UpdateProductInput): ProductRow {
   return transaction(db, () => {
     const existing = getProduct(db, input.productId);
     if (!existing) throw new ProductError(`product ${input.productId} not found`);
+    const next = {
+      sku: input.sku?.trim() ?? existing.sku,
+      name: input.name ?? existing.name,
+      unit_price: input.unitPrice ?? existing.unit_price,
+      cost_price: input.costPrice ?? existing.cost_price,
+      tax_rate_bp: input.taxRateBp ?? existing.tax_rate_bp,
+      low_stock_threshold: input.lowStockThreshold ?? existing.low_stock_threshold,
+      is_active: input.isActive === undefined ? existing.is_active : Number(input.isActive),
+    };
+    if ((Object.keys(next) as Array<keyof typeof next>).every((column) => next[column] === existing[column])) return existing;
     // Stale-edit guard: if the client's cached version != DB version, reject.
     // The UI should always read the latest version before editing; this prevents
     // two managers from overwriting each other's changes.
     if (input.version !== undefined && input.version !== existing.version) {
-      throw new ProductError(`stale edit: product version is now ${existing.version}; please reload and resubmit`);
+      throw new StaleProductError(`stale edit: product version is now ${existing.version}; please reload and resubmit`);
     }
     const at = nowIso();
     // Increment version on every successful edit.
@@ -150,13 +166,13 @@ export function updateProduct(db: Db, input: UpdateProductInput): ProductRow {
          sku = ?, name = ?, unit_price = ?, cost_price = ?, tax_rate_bp = ?,
          low_stock_threshold = ?, is_active = ?, version = ?, updated_at = ?
        WHERE product_id = ?`,
-      input.sku?.trim() ?? existing.sku,
-      input.name ?? existing.name,
-      input.unitPrice ?? existing.unit_price,
-      input.costPrice ?? existing.cost_price,
-      input.taxRateBp ?? existing.tax_rate_bp,
-      input.lowStockThreshold ?? existing.low_stock_threshold,
-      existing.is_active,
+      next.sku,
+      next.name,
+      next.unit_price,
+      next.cost_price,
+      next.tax_rate_bp,
+      next.low_stock_threshold,
+      next.is_active,
       nextVersion,
       at,
       input.productId,

@@ -6,6 +6,7 @@ import { registerDevice } from '../../src/domain/devices.ts';
 import { createSupplier, receiveGoods } from '../../src/domain/inventory.ts';
 import { pairDevice } from '../../src/domain/pairing.ts';
 import { createProduct, type ProductRow } from '../../src/domain/products.ts';
+import { openShift } from '../../src/domain/shifts.ts';
 import { createUser, type UserRow } from '../../src/domain/users.ts';
 import { BackupService } from '../../src/ops/backup.ts';
 import type { PrinterConfig } from '../../src/print/printers.ts';
@@ -69,6 +70,11 @@ export function seedShopDb(dbPath: string): Omit<Shop, 'server' | 'base' | 'clos
     ],
   });
   return { db, admin, manager, tills, products };
+}
+
+/** Opens a shift on every till, by its own cashier and with an empty drawer: without one nothing is sold. */
+export function openShifts(shop: Pick<Shop, 'db' | 'tills'>): void {
+  for (const till of shop.tills) openShift(shop.db, { deviceId: till.deviceId, userId: till.cashier.user_id, openingFloat: 0 });
 }
 
 export interface ShopExtras {

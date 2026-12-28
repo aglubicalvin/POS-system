@@ -87,49 +87,48 @@ export interface ReceivedVsSoldRow {
   name: string;
   received: number;
   sold: number;
+  /** What came back with refunds and voided sales. */
+  returned: number;
   adjusted: number;
+  /** What is there now, whatever days the report is for. */
   onHand: number;
-  /** sold + adjusted + onHand should equal received for a healthy product. */
+  /** Whether everything that ever moved adds up to what is there now. */
   balances: boolean;
 }
 
 /**
  * Reconcile what came in against what went out, using stock_movements as the
- * source of truth. `balances` is the shrink/theft check: for every product the
- * inflows must equal the outflows plus what is left on the shelf.
+ * source of truth, for the days from `fromDay` to `toDay` (both count) or for
+ * all of them. `balances` is the shrink/theft check: for every product the
+ * inflows must equal the outflows plus what is left on the shelf. It always looks
+ * at every movement, because what is there now came from all of them.
  */
 export function receivedVsSold(db: Db, fromDay?: string, toDay?: string): ReceivedVsSoldRow[] {
-  const clauses: string[] = [];
-  const params: string[] = [];
-  if (fromDay) {
-    clauses.push('substr(occurred_at, 1, 10) >= ?');
-    params.push(fromDay);
-  }
-  if (toDay) {
-    clauses.push('substr(occurred_at, 1, 10) <= ?');
-    params.push(toDay);
-  }
-  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-
   const rows = all<{
     product_id: string;
     sku: string;
     name: string;
     received: number;
     sold: number;
+    returned: number;
     adjusted: number;
+    moved: number;
   }>(
     db,
     `SELECT p.product_id, p.sku, p.name,
-            COALESCE(SUM(CASE WHEN m.reason_code = 'goods_received' THEN m.quantity_delta ELSE 0 END), 0) AS received,
-            COALESCE(SUM(CASE WHEN m.reason_code = 'sale' THEN -m.quantity_delta ELSE 0 END), 0) AS sold,
-            COALESCE(SUM(CASE WHEN m.reason_code IN ('adjustment', 'disbursement', 'stocktake', 'transfer_out', 'transfer_in')
-                              THEN m.quantity_delta ELSE 0 END), 0) AS adjusted
+            COALESCE(SUM(m.quantity_delta) FILTER (WHERE m.in_days AND m.reason_code = 'goods_received'), 0) AS received,
+            COALESCE(-SUM(m.quantity_delta) FILTER (WHERE m.in_days AND m.reason_code = 'sale'), 0) AS sold,
+            COALESCE(SUM(m.quantity_delta) FILTER (WHERE m.in_days AND m.reason_code IN ('refund', 'void')), 0) AS returned,
+            COALESCE(SUM(m.quantity_delta) FILTER (WHERE m.in_days AND m.reason_code NOT IN ('goods_received', 'sale', 'refund', 'void')), 0) AS adjusted,
+            COALESCE(SUM(m.quantity_delta), 0) AS moved
        FROM products p
-       LEFT JOIN stock_movements m ON m.product_id = p.product_id ${where ? `AND ${where.replace(/\boccurred_at\b/g, 'm.occurred_at')}` : ''}
+       LEFT JOIN (SELECT product_id, quantity_delta, reason_code,
+                         substr(occurred_at, 1, 10) BETWEEN ? AND ? AS in_days
+                    FROM stock_movements) m ON m.product_id = p.product_id
       GROUP BY p.product_id, p.sku, p.name
       ORDER BY p.name`,
-    ...params,
+    fromDay || '0000-01-01',
+    toDay || '9999-12-31',
   );
 
   return rows.map((row) => {
@@ -141,9 +140,10 @@ export function receivedVsSold(db: Db, fromDay?: string, toDay?: string): Receiv
       name: row.name,
       received: row.received,
       sold: row.sold,
+      returned: row.returned,
       adjusted: row.adjusted,
       onHand,
-      balances: row.received - row.sold + row.adjusted === onHand,
+      balances: row.moved === onHand,
     };
   });
 }

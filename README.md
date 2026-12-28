@@ -101,8 +101,9 @@ Then open <http://127.0.0.1:8787> on the server PC. The admin adds managers,
 cashiers, products and stock with **Staff & PINs**, **Products** and **Goods
 received** in the menu (all under **Manage** in the old look). If a delivery gets no answer,
 press **Receive** again on the same till: it is recorded only once. Before you
-enter it on another till, look at the stock. Cashiers open and close their
-shift with **Open shift** / **Close shift** (a blind count; a difference over
+enter it on another till, look at the stock. A till sells only while its shift
+is open. Cashiers open and close it
+with **Open shift** / **Close shift** (a blind count; a difference over
 GHS 5.00 needs a manager's PIN).
 
 **Other tills in the shop** (setup answered *y* to the shop network): on each

@@ -1,5 +1,7 @@
 import { addToCart, api, apiToken, count, expect, login, PIN, selectByText, setPayment, test, type Till } from './fixture.ts';
 
+test.use({ shiftOpen: true });
+
 /**
  * PR #9 follow-ups: reference reuse, MoMo that never arrived, the receipt's
  * sync claim, and the cashier discount limit as a setting.

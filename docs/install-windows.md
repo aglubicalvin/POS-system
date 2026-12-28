@@ -180,7 +180,7 @@ Get-Service BusinessStoreTill
 ```
 
 Press **F5** once on every till: a page that was already open still runs the
-old version. Then sell one item before the shop opens. If the till will not start,
+old version. Then open a shift and sell one item before the shop opens. If the till will not start,
 see the logs, and to go back: stop the service, put the old code back, and
 restore the backup from step 2 (below).
 
