@@ -164,7 +164,9 @@ interface Session {
   role: Role;
   deviceId: string;
   lastSeenAt: number;
-  /** An admin turned this person off, or gave them a new PIN: this login is over for good. */
+  /** The hash of the PIN that this login was made with. With another one in the database, the login is over. */
+  pinHash: string | null;
+  /** An admin turned this person off: this login stays over when they are turned on again. */
   ended?: boolean;
 }
 
@@ -357,6 +359,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
       role: result.user.role,
       deviceId,
       lastSeenAt: Date.now(),
+      pinHash: result.user.pin_hash,
     });
     return respondJson(res, 200, {
       token,
@@ -509,8 +512,8 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     const pin = optionalString(body, 'pin');
     if (pin === undefined) return respondJson(res, 400, { error: 'send isActive or pin' });
     const person = setStaffPin(db, { ...change, pin });
-    // Somebody may be logged in with the old PIN. An admin's own window here stays as it is.
-    endLogins(context, person.userId, session);
+    // `authenticate` ends every login that was made with the old PIN. An admin's own window here stays as it is.
+    if (person.userId === session.userId) session.pinHash = getUser(db, person.userId)?.pin_hash ?? null;
     return respondJson(res, 200, person);
   }
 
@@ -1884,15 +1887,16 @@ function authenticate(context: RouteContext, req: IncomingMessage, tillDeviceId:
     return undefined;
   }
   if (session.deviceId !== tillDeviceId) return undefined;
-  // Another till server on this database may have turned them off.
-  if (session.ended || !getUser(context.db, session.userId)?.is_active) return 'ended';
+  // From the database each time: another till server on it may have turned them off, or changed their PIN.
+  const user = getUser(context.db, session.userId);
+  if (session.ended || !user?.is_active || user.pin_hash !== session.pinHash) return 'ended';
   session.lastSeenAt = now;
   return session;
 }
 
-/** Every login of this person is over, but for the one to `keep`. Each till hears why with its next request. */
-function endLogins(context: RouteContext, userId: string, keep?: Session): void {
-  for (const session of context.sessions.values()) if (session.userId === userId && session !== keep) session.ended = true;
+/** Every login of this person is over. Each till hears why with its next request. */
+function endLogins(context: RouteContext, userId: string): void {
+  for (const session of context.sessions.values()) if (session.userId === userId) session.ended = true;
 }
 
 function bearer(req: IncomingMessage): string | undefined {

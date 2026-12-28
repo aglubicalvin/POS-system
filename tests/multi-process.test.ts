@@ -112,4 +112,19 @@ describe('three till processes on one database file', () => {
       db.close();
     }
   }, 60_000);
+
+  it('a new PIN, or being turned off, ends a login on the other processes too', async () => {
+    const [, second, third] = seeded.tills;
+    const admin = await new TillClient(tills[0]!.base, undefined).login(seeded.admin.user_id, PINS.admin);
+    const works = async (till: TillClient) => (await till.call('GET', '/api/products')).status;
+    expect([await works(tills[1]!), await works(tills[2]!)]).toEqual([200, 200]);
+
+    expect((await admin.call('POST', '/api/staff', { userId: second!.cashier.user_id, pin: '97531' })).status).toBe(200);
+    expect((await admin.call('POST', '/api/staff', { userId: third!.cashier.user_id, isActive: false })).status).toBe(200);
+    for (const till of [tills[1]!, tills[2]!]) {
+      const out = await till.call('GET', '/api/products');
+      expect([out.status, out.body.code]).toEqual([401, 'login_ended']);
+    }
+    await new TillClient(tills[1]!.base, undefined).login(second!.cashier.user_id, '97531');
+  }, 60_000);
 });
