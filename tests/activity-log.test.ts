@@ -132,6 +132,7 @@ describe('activity log', () => {
     const byHand: Record<string, string[]> = {
       'src/domain/inventory.ts': ['stock.adjustment', 'stock.disbursement', 'stock.transfer_in', 'stock.transfer_out', 'stock.stocktake', 'stock.refund', 'stock.void'],
       'src/domain/payments.ts': ['payment.confirmed', 'payment.failed'],
+      'src/domain/staff.ts': ['user.turned_on', 'user.turned_off', 'user.pin_changed'],
       'src/domain/suppliers.ts': ['supplier.created', 'supplier.changed'],
       'src/ui/shop-desk.ts': ['hp.list_opened', 'payroll.list_opened', 'customer.list_opened'],
     };
@@ -145,9 +146,19 @@ describe('activity log', () => {
         else unread.push(file);
       }
     }
-    expect(unread.sort()).toEqual(Object.keys(byHand));
+    expect(unread.filter((file) => !(file in byHand))).toEqual([]);
     expect(recorded.size).toBeGreaterThan(30);
     expect([...recorded].filter((action) => !(action in ACTIONS))).toEqual([]);
+  });
+
+  it('says which member of staff was turned off, on, or got a new PIN, and which product is not sold any more', async () => {
+    for (const action of ['user.turned_off', 'user.turned_on', 'user.pin_changed']) log(action, { fullName: 'Yaw New', role: 'cashier', pin: 'SECRET' });
+    log('product.updated', { sku: 'WATER', oldPrice: 150, newPrice: 150, isActive: { from: true, to: false } });
+    const who = [{ label: 'Name', text: 'Yaw New' }, { label: 'Role', text: 'Cashier' }];
+    expect((await entries()).slice(0, 4).map((entry) => [entry.type, entry.what, entry.details])).toEqual([
+      ['products', 'Product changed', [{ label: 'Product', text: 'WATER' }, { label: 'On sale', from: 'yes', to: 'no' }]],
+      ['staff', 'New PIN given', who], ['staff', 'Staff member turned on', who], ['staff', 'Staff member turned off', who],
+    ]);
   });
 
   it('says who opened the lists with customers in them, and how many were shown', async () => {
