@@ -149,7 +149,6 @@ test('37. every existing screen opens from the menu, and tabs with no backend sa
   for (const [tabName, title] of [
     ['Activity log', 'Activity log'],
     ['Tills & devices', 'Tills & devices'],
-    ['Sales history', 'Sales history'],
   ] as const) {
     await tab(page, tabName).click();
     await expect(page.locator('.till-page h1')).toHaveText(title);

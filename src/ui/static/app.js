@@ -1400,13 +1400,14 @@ const REFUND_LABELS = {
   momo_at: 'Back to AT Money',
 };
 
-async function openFindSale() {
-  $('sale-search').value = '';
+/** Find sale & refunds: at the latest sales, or at this one. */
+export async function openFindSale(sale) {
+  $('sale-search').value = sale?.receiptNumber ?? '';
   $('sale-detail').hidden = true;
   $('sale-message').textContent = '';
   $('sale-error').textContent = '';
   $('sale-dialog').showModal();
-  await searchSales();
+  await Promise.all([searchSales(), sale && showSale(sale.saleId)]);
 }
 
 async function searchSales(event) {
@@ -1734,7 +1735,7 @@ $('receipt-close').addEventListener('click', () => $('receipt').close());
 // However the receipt closes (button or Esc), the next scan goes in the box.
 $('receipt').addEventListener('close', focusScan);
 $('receipt-print-retry').addEventListener('click', () => printReceipt(state.lastSaleId));
-$('find-sale').addEventListener('click', openFindSale);
+$('find-sale').addEventListener('click', () => openFindSale());
 $('cashup-rows').addEventListener('input', updateCashupTotal);
 $('cashup-form').addEventListener('submit', submitCashup);
 $('cashup-cancel').addEventListener('click', () => $('cashup-dialog').close());
