@@ -223,7 +223,9 @@ test('no request has a typed name or telephone in its address', async ({ page, t
     await list.getByLabel('Search', { exact: true }).fill('0244000111');
   }
   expect(addresses.length).toBeGreaterThan(10);
-  expect(addresses.filter((each) => /akosua|serwaa|0244|000111|0209|999222/i.test(each))).toEqual([]);
+  // The port and a sale's own ID are random, and may hold any digits by chance.
+  const read = addresses.map((each) => each.replace(/^https?:\/\/[^/]+/, '').replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, 'ID'));
+  expect(read.filter((each) => /akosua|serwaa|0244|000111|0209|999222/i.test(each))).toEqual([]);
 });
 
 base.describe('a till without a shop key', () => {
