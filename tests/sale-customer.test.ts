@@ -81,13 +81,22 @@ describe('a customer on a sale', () => {
     await sell(cashier, { fullName: 'Ama Mensah', phone: '0244 000 111' });
     const [ama] = await find(other, 'mensah');
     expect(ama).toEqual({ customerId: expect.any(String), number: 'C-0002', name: 'Ama Mensah', phone: '*******111', staffNumber: null });
-    for (const text of ['0244000111', '000 111', 'c-0002', 'C-2']) expect(await find(other, text), text).toEqual([ama]);
+    for (const text of ['0244000111', '+233 24 400 0111', '111', 'c-0002', 'C-2']) expect(await find(other, text), text).toEqual([ama]);
     await sell(other, { customerId: ama.customerId });
     expect(await history(manager)).toMatchObject({ customers: 1, sales: [{ customer: { number: 'C-0002' } }, { customer: { number: 'C-0002' } }] });
     // The office's customers are there too, though the till knows the end of their telephone only.
     expect((await find(cashier, '0244123456')).map((c: any) => c.name)).toEqual(['Esi Addo']);
     expect(await find(cashier, 'nobody')).toEqual([]);
     expect(await find(cashier, ' ')).toEqual([]);
+  });
+
+  it('nobody can work out a telephone by searching for parts of it', async () => {
+    await sell(cashier, { fullName: 'Ama Mensah', phone: '0244000111' });
+    for (const part of ['024', '0244', '02440001', '44000', '0111', '000111', '24400011']) {
+      expect(await find(cashier, part), part).toEqual([]);
+      expect(await history(cashier, { customer: part }), part).toMatchObject({ count: 0, sales: [] });
+    }
+    expect(await find(cashier, '0244000112'), 'another whole number').toEqual([]);
   });
 
   it('the same sale sent twice makes one sale and one customer; another customer is another cart', async () => {
