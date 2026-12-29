@@ -169,6 +169,31 @@ test('the sales history shows who bought what and how they paid, and finds a cus
   expect(await list.getByRole('region', { name: 'Sales', exact: true }).evaluate((node: any) => node.scrollWidth - node.clientWidth)).toBe(0);
 });
 
+test('the sales history fits a till screen with a wide font and a long name, and cuts nothing off on a phone', async ({ page, till }) => {
+  await page.addInitScript(() => localStorage.setItem('till-ui', 'new'));
+  await login(page, till, 'Ama Cashier', PIN.cashier);
+  await addToCart(page, SOAP);
+  await name(page).fill('Akosua Serwaa Owusu-Ansah');
+  await sell(page);
+  await page.locator('nav.till-menu').getByRole('button', { name: 'Sales history', exact: true }).click();
+  await page.addStyleTag({ content: '* { font-family: Verdana, "DejaVu Sans" !important }' });
+  const list = page.getByRole('region', { name: 'Sales', exact: true });
+  await expect(list.locator('th')).toHaveText(['Time and receipt', 'Customer', 'Items', 'Total', 'Paid by', 'Received', 'Cashier']);
+  const cutOff = () => list.locator('td, td *').evaluateAll((all: any[]) => all.filter((each) => each.scrollWidth > each.clientWidth + 1 && each.clientWidth > 0).map((each) => each.textContent));
+  const idLines = () => list.getByText('C-0002', { exact: true }).evaluate((node: any) => { const range = node.ownerDocument.createRange(); range.selectNodeContents(node); return range.getClientRects().length; });
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(list.locator('tbody tr')).toContainText('Akosua Serwaa Owusu-Ansah');
+    expect(await cutOff(), `${width} px`).toEqual([]);
+    expect(await idLines(), 'the ID stays on one line').toBe(1);
+    expect(await page.evaluate<number>('document.documentElement.scrollWidth'), 'the page itself').toBe(width);
+    if (width === 1280) expect(await list.evaluate((node: any) => node.scrollWidth - node.clientWidth)).toBe(0);
+  }
+  // The table itself scrolls on a phone, up to its last column.
+  await list.evaluate((node: any) => node.scrollTo(node.scrollWidth, 0));
+  await expect(list.locator('td').last()).toBeInViewport({ ratio: 0.99 }); // its edge falls between two pixels
+});
+
 base.describe('a till without a shop key', () => {
   base.use({ shiftOpen: true });
   base('has no box, and sells as before', async ({ page, till }) => {
