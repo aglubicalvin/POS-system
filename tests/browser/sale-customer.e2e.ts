@@ -194,6 +194,38 @@ test('the sales history fits a till screen with a wide font and a long name, and
   await expect(list.locator('td').last()).toBeInViewport({ ratio: 0.99 }); // its edge falls between two pixels
 });
 
+test('no request has a typed name or telephone in its address', async ({ page, till }) => {
+  await page.addInitScript(() => localStorage.setItem('till-ui', 'new'));
+  const addresses: string[] = [];
+  page.on('request', (request) => addresses.push(decodeURIComponent(request.url().replaceAll('+', ' '))));
+  const open = (tab: string) => page.locator('nav.till-menu').getByRole('button', { name: tab, exact: true }).click();
+  await login(page, till, 'Kofi Manager', PIN.manager);
+
+  // At Sell: looking somebody up, and somebody new.
+  await addToCart(page, SOAP);
+  await name(page).fill('0244000111');
+  await expect.poll(() => addresses.some((each) => each.endsWith('/api/shop/customers/find'))).toBe(true);
+  await name(page).fill('Akosua Serwaa');
+  await phone(page).fill('0244000111');
+  await sell(page);
+
+  const list = page.locator('.till-page');
+  await open('Sales history');
+  await expect(list.locator('tbody tr')).toHaveCount(1);
+  for (const typed of ['Akosua', '0244000111', '0209999222']) {
+    await list.getByLabel('Customer', { exact: true }).fill(typed);
+    await list.getByRole('button', { name: 'Search', exact: true }).click();
+    await expect(list.locator('tbody tr')).toHaveText(typed === '0209999222' ? 'No sales match.' : /Akosua Serwaa/);
+  }
+  for (const tab of ['Customers', 'Hire purchase']) {
+    await open(tab);
+    await list.getByLabel('Search', { exact: true }).fill('Akosua');
+    await list.getByLabel('Search', { exact: true }).fill('0244000111');
+  }
+  expect(addresses.length).toBeGreaterThan(10);
+  expect(addresses.filter((each) => /akosua|serwaa|0244|000111|0209|999222/i.test(each))).toEqual([]);
+});
+
 base.describe('a till without a shop key', () => {
   base.use({ shiftOpen: true });
   base('has no box, and sells as before', async ({ page, till }) => {

@@ -56,7 +56,7 @@ const sell = async (client: TillClient, customer?: unknown) => {
   expect(sold.status, JSON.stringify(sold.body)).toBe(201);
   return sold.body;
 };
-const history = async (client: TillClient, query: Record<string, string> = {}) => (await client.call('GET', `/api/sales/history?${new URLSearchParams(query)}`)).body;
+const history = async (client: TillClient, query: Record<string, string> = {}) => (await client.call('POST', '/api/sales/history', query)).body;
 const find = async (client: TillClient, text: string) => (await client.call('POST', '/api/shop/customers/find', { text })).body.customers;
 const sales = () => get<{ n: number }>(shop.db, "SELECT COUNT(*) AS n FROM sales WHERE kind = 'sale'")!.n;
 
@@ -106,7 +106,7 @@ describe('a customer on a sale', () => {
     const tries = Array.from({ length: 60 }, (_, i) => String(i).padStart(4, '0'));
     for (const four of tries) expect((await cashier.call('POST', '/api/shop/customers/find', { text: `020${four}111` })).status).toBe(200);
     expect(await cashier.call('POST', '/api/shop/customers/find', { text: '0244 000 111' })).toEqual({ status: 429, body: { error: 'Too many telephones were looked up. Search by name or customer ID.' } });
-    expect((await cashier.call('GET', '/api/sales/history?customer=0244000111')).status, 'nor in the sales history').toBe(429);
+    expect((await cashier.call('POST', '/api/sales/history', { customer: '0244000111' })).status, 'nor in the sales history').toBe(429);
     expect(await find(cashier, 'ama')).toHaveLength(1);
     expect(await find(other, '0244000111'), 'each person for themselves').toHaveLength(1);
     const hidden = `${'0244000111'.padEnd(120)}x`;
@@ -115,7 +115,7 @@ describe('a customer on a sale', () => {
 
   it('ordinary work does not use up the 60: one telephone counts once, and not while it is being typed', async () => {
     await sell(cashier, { fullName: 'Ama Mensah', phone: '0244000111' });
-    for (let i = 0; i < 61; i += 1) expect((await cashier.call('GET', '/api/sales/history?customer=0244000111')).status, `time ${i + 1}`).toBe(200);
+    for (let i = 0; i < 61; i += 1) expect((await cashier.call('POST', '/api/sales/history', { customer: '0244000111' })).status, `time ${i + 1}`).toBe(200);
     for (let i = 10; i < 68; i += 1) {
       for (const typed of [`+2332440${i}1`, `+2332440${i}11`, `+2332440${i}111`]) expect((await cashier.call('POST', '/api/shop/customers/find', { text: typed })).status, typed).toBe(200);
     }
@@ -127,10 +127,18 @@ describe('a customer on a sale', () => {
   it('a search never shows up in the till server\'s log', async () => {
     const said = [vi.spyOn(console, 'error').mockImplementation(() => {}), vi.spyOn(console, 'warn').mockImplementation(() => {})];
     shop.db.exec('ALTER TABLE shop_customers RENAME TO gone');
-    expect((await cashier.call('GET', '/api/sales/history?customer=0244000111')).status).toBe(500);
+    expect((await cashier.call('POST', '/api/sales/history', { customer: '0244000111' })).status).toBe(500);
     expect(said[0]).toHaveBeenCalled();
     expect(JSON.stringify(said.map((spy) => spy.mock.calls.map((call) => call.map(String))))).not.toContain('0244000111');
     vi.restoreAllMocks();
+  });
+
+  it('a name or telephone is only taken from the body of a request, never from its address', async () => {
+    await sell(cashier, { fullName: 'Ama Mensah', phone: '0244000111' });
+    for (const path of ['/api/sales/history?customer=Mensah', '/api/shop/customers/find?text=Mensah']) expect((await cashier.call('GET', path)).status, path).toBe(404);
+    expect(await history(cashier, { customer: 'mensah' })).toMatchObject({ count: 1 });
+    expect((await cashier.call('POST', '/api/sales/history?customer=nobody', {})).body.count, 'the address is not read').toBe(1);
+    for (const customer of [5, ['Ama'], { name: 'Ama' }, true]) expect((await cashier.call('POST', '/api/sales/history', { customer })).status, JSON.stringify(customer)).toBe(400);
   });
 
   it('a mistyped ID is never taken for a name', async () => {
@@ -293,7 +301,7 @@ describe('the sales history by customer', () => {
       expect(await history(cashier, { customer: text }), text).toMatchObject({ count: 1, customers: 1, withoutCustomer: 0, sales: [{ customer: { name: 'Ama Mensah' } }] });
     }
     expect(await history(cashier, { customer: 'nobody' })).toMatchObject({ count: 0, sales: [] });
-    expect((await cashier.call('GET', `/api/sales/history?customer=${'a'.repeat(65)}`)).status).toBe(400);
+    expect((await cashier.call('POST', '/api/sales/history', { customer: 'a'.repeat(65) })).status).toBe(400);
   });
 
   it('a cashier who asks for a customer still gets their own sales only', async () => {
@@ -314,7 +322,7 @@ describe('a till that is not connected to the office', () => {
       const refused = await client.call('POST', '/api/checkout', { ...cart, customer: { fullName: 'Ama' } });
       expect([refused.status, refused.body.error]).toEqual([409, "This till isn't connected to the office yet, so it can't keep a customer. Take the customer off and press Sell again."]);
       expect((await client.call('POST', '/api/checkout', cart)).status).toBe(201);
-      expect((await client.call('GET', '/api/sales/history')).body.sales).toMatchObject([{ customer: null }]);
+      expect((await client.call('POST', '/api/sales/history', {})).body.sales).toMatchObject([{ customer: null }]);
     } finally {
       await alone.close();
     }
