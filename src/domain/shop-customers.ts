@@ -163,11 +163,13 @@ export function customersById(db: Db, sealer: Sealer | undefined, ids: string[])
 
 const phoneDigits = (phone: string) => phone.replace(/\D/g, '').replace(/^233(?=\d{9}$)/, '0');
 
+/** Only a whole number or the end that everybody sees: with other parts, the hidden digits could be tried out one by one. */
 function samePhone(phone: string | null, digits: string): boolean {
-  if (!phone || digits.length < 3) return false;
-  const own = phoneDigits(phone);
-  if (!phone.includes('*')) return own.includes(digits);
-  return own !== '' && digits.length >= WHOLE_PHONE && digits.endsWith(own); // only its end is known here
+  if (!phone || digits === '') return false;
+  const end = phoneDigits(phone.includes('*') ? phone : masked.phone(phone));
+  if (end === '') return false;
+  if (digits.length < WHOLE_PHONE) return digits === end;
+  return phone.includes('*') ? digits.endsWith(end) : phoneDigits(phone) === digits;
 }
 
 const lock = (sealer: Sealer, details: Details) => sealer.seal({ ...details }).sealed;
