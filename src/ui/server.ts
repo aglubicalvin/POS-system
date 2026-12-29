@@ -1065,8 +1065,11 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     return respondJson(res, 200, salesHistory(db, session, queryOf(req)), { 'cache-control': 'no-store' });
   }
 
-  if (method === 'GET' && url === '/api/sales/find') {
-    const q = (new URL(req.url ?? '/', 'http://localhost').searchParams.get('q') ?? '').trim();
+  if (method === 'POST' && url === '/api/sales/find') {
+    // A POST that saves nothing: what somebody types doesn't belong in an address, which browsers and logs keep.
+    const { q: typed = '' } = await readJson(req);
+    if (typeof typed !== 'string') return respondJson(res, 400, { error: 'q must be text' });
+    const q = typed.trim();
     if (q.length > 64) return respondJson(res, 400, { error: 'search for at most 64 characters of a receipt number' });
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}`;
     const rows = db

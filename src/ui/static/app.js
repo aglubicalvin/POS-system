@@ -1416,7 +1416,7 @@ async function searchSales(event) {
   $('sale-error').textContent = '';
   try {
     const q = $('sale-search').value.trim();
-    const rows = await api(`/api/sales/find${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    const rows = await api('/api/sales/find', { method: 'POST', body: JSON.stringify({ q }) });
     $('sale-results').innerHTML = rows.length
       ? rows
           .map(
