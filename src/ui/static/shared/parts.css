@@ -279,6 +279,20 @@
   white-space: normal;
 }
 
+.till-table td.is-narrow {
+  min-width: 16ch;
+}
+
+/* A long name goes on over the next line. A customer ID never does. */
+.till-table td.is-name {
+  min-width: 9ch;
+  white-space: normal;
+}
+
+.till-table td.is-name .till-muted {
+  white-space: nowrap;
+}
+
 .till-table .office-buttons {
   flex-wrap: nowrap;
 }
