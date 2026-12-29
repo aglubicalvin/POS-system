@@ -172,7 +172,17 @@ function samePhone(phone: string | null, digits: string): boolean {
 
 const lock = (sealer: Sealer, details: Details) => sealer.seal({ ...details }).sealed;
 
-const open = (sealer: Sealer | undefined, row: Row) => (sealer?.open({ sealed: row.sealed }) ?? null) as Details | null;
+/** What was opened before, in memory only: a search looks at every customer while the tills wait. */
+const opened = new WeakMap<Sealer, Map<string, Details>>();
+
+function open(sealer: Sealer | undefined, { sealed }: Row): Details | null {
+  if (!sealer) return null;
+  let known = opened.get(sealer);
+  if (!known) opened.set(sealer, (known = new Map()));
+  const details = known.get(sealed) ?? (sealer.open({ sealed }) as Details | null);
+  if (details) known.set(sealed, details);
+  return details;
+}
 
 function shown(sealer: Sealer | undefined, row: Row): KnownCustomer {
   const own = open(sealer, row);
