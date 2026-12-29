@@ -83,7 +83,7 @@ test('somebody who comes back is chosen from the list and keeps the number', asy
 test('a telephone or a number alone makes no customer: the till asks for the name', async ({ page, till }) => {
   await login(page, till, 'Ama Cashier', PIN.cashier);
   await addToCart(page, SOAP);
-  for (const text of ['0244 999 888', 'C-0099']) {
+  for (const text of ['0244 999 888', 'C-0099', 'C 0099']) {
     await name(page).fill(text);
     await expect(phone(page)).toHaveCount(0);
     await page.click('#checkout');
