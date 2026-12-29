@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, get, run } from '../src/db/db.ts';
 import { newUuid } from '../src/domain/ids.ts';
 import { Sealer } from '../src/domain/sealed-payload.ts';
+import { leaveNumbersOut } from '../src/domain/shop-customers.ts';
 import { ShopSync } from '../src/sync/shop-sync.ts';
 import { FakeSupabase, SHOP_KEY } from './helpers/fake-supabase.ts';
 import { PINS, startShop, TillClient, type Shop } from './helpers/shop.ts';
@@ -99,6 +101,62 @@ describe('a customer on a sale', () => {
     expect(await find(cashier, '0244000112'), 'another whole number').toEqual([]);
   });
 
+  it('nobody can try out whole telephones either: after 60 in an hour the till says no', async () => {
+    await sell(cashier, { fullName: 'Ama Mensah', phone: '0244000111' });
+    const tries = Array.from({ length: 60 }, (_, i) => String(i).padStart(4, '0'));
+    for (const four of tries) expect((await cashier.call('POST', '/api/shop/customers/find', { text: `020${four}111` })).status).toBe(200);
+    expect(await cashier.call('POST', '/api/shop/customers/find', { text: '0244 000 111' })).toEqual({ status: 429, body: { error: 'Too many telephones were looked up. Search by name or customer ID.' } });
+    expect((await cashier.call('GET', '/api/sales/history?customer=0244000111')).status, 'nor in the sales history').toBe(429);
+    expect(await find(cashier, 'ama')).toHaveLength(1);
+    expect(await find(other, '0244000111'), 'each person for themselves').toHaveLength(1);
+  });
+
+  it('a search never shows up in the till server\'s log', async () => {
+    const said = [vi.spyOn(console, 'error').mockImplementation(() => {}), vi.spyOn(console, 'warn').mockImplementation(() => {})];
+    shop.db.exec('ALTER TABLE shop_customers RENAME TO gone');
+    expect((await cashier.call('GET', '/api/sales/history?customer=0244000111')).status).toBe(500);
+    expect(said[0]).toHaveBeenCalled();
+    expect(JSON.stringify(said.map((spy) => spy.mock.calls.map((call) => call.map(String))))).not.toContain('0244000111');
+    vi.restoreAllMocks();
+  });
+
+  it('a mistyped ID is never taken for a name', async () => {
+    for (const fullName of ['C 0048', 'c-0048', 'C - 48', '0244000111']) expect((await cashier.call('POST', '/api/checkout', order({ fullName }))).status, fullName).toBe(400);
+    await sell(cashier, { fullName: 'Ama' });
+    expect(await find(cashier, 'C 0002')).toMatchObject([{ name: 'Ama' }]);
+  });
+
+  it('whom a manager takes out of the sync can\'t be chosen again, but their sales keep the name and the number', async () => {
+    supabase.judge = (event) => (event.eventType === 'customer.added' ? { status: 'refused', reason: 'no' } : undefined);
+    await sell(cashier, { fullName: 'Ama' });
+    await sync.syncNow();
+    const [ama] = await find(cashier, 'ama');
+    const [problem] = (await manager.call('GET', '/api/shop/problems')).body;
+    expect((await manager.call('POST', '/api/shop/problems/remove', { eventId: problem.eventId })).body.removed).toBe(1);
+    expect(await find(cashier, 'ama')).toEqual([]);
+    expect(await find(cashier, 'C-0002')).toEqual([]);
+    expect((await cashier.call('POST', '/api/checkout', order({ customerId: ama.customerId }))).status).toBe(400);
+    expect(await history(cashier, { customer: 'ama' })).toMatchObject({ count: 1, sales: [{ customer: { number: 'C-0002', name: 'Ama' } }] });
+    expect((await sell(cashier, { fullName: 'Kofi' })).customer.number, 'the number is never given again').toBe('C-0003');
+  });
+
+  it('new customers of the office arrive also when saving them failed the first time', async () => {
+    supabase.copy.customers.push({ customer_id: newUuid(), staff_number: null, full_name: 'Yaw New', company: null, phone: null, is_active: true });
+    shop.db.exec("CREATE TRIGGER trouble BEFORE INSERT ON shop_customers BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    await sync.syncNow();
+    expect(sync.status().problem).not.toBeNull();
+    shop.db.exec('DROP TRIGGER trouble');
+    await sync.syncNow();
+    expect(await find(cashier, 'yaw')).toMatchObject([{ number: 'C-0002' }]);
+  });
+
+  it('after an older backup is put back, numbers given out since are not given to somebody else', async () => {
+    await sell(cashier, { fullName: 'Ama' });
+    leaveNumbersOut(shop.db); // what till:restore does
+    expect((await sell(cashier, { fullName: 'Kofi' })).customer.number).toBe('C-0503');
+    expect((await sell(cashier, { fullName: 'Casey' })).customer.number).toBe('C-0504');
+  });
+
   it('the same sale sent twice makes one sale and one customer; another customer is another cart', async () => {
     const body = order({ fullName: 'Ama', phone: '0244000111' }, { checkoutKey: 'cart-ama-0001' });
     const [once, again] = [await cashier.call('POST', '/api/checkout', body), await cashier.call('POST', '/api/checkout', body)];
@@ -130,6 +188,19 @@ describe('a customer on a sale', () => {
     expect(rows()).not.toMatch(/Mensah|0244000111|Esi Addo/);
     await sync.syncNow();
     expect(rows()).not.toMatch(/Mensah|0244000111|Esi Addo/);
+  });
+
+  it('the name can\'t be guessed from the mark of the sale either', async () => {
+    const customer = { fullName: 'Ama Mensah', phone: '0244000111' };
+    const body = order(customer, { checkoutKey: 'cart-guess-01' });
+    expect((await cashier.call('POST', '/api/checkout', body)).status).toBe(201);
+    const { request_hash: kept } = get<{ request_hash: string }>(shop.db, 'SELECT request_hash FROM checkout_requests')!;
+    const guess = (more: object) => createHash('sha256').update(JSON.stringify({ lines: [{ productId: shop.products.water.product_id, quantity: 1, discount: 0 }], plan: [{ method: 'cash', amount: 150 }], ...more })).digest('hex');
+    // Without a customer the mark is this one, so a guess with the right name would be right as well.
+    const plain = await cashier.call('POST', '/api/checkout', order(undefined, { checkoutKey: 'cart-guess-02' }));
+    expect(plain.status).toBe(201);
+    expect(get<{ request_hash: string }>(shop.db, "SELECT request_hash FROM checkout_requests WHERE checkout_key = 'cart-guess-02'")!.request_hash).toBe(guess({}));
+    expect(kept).not.toBe(guess({ customer }));
   });
 
   it('the office gets the customer and the sale with the customer\'s ID, with who typed it and who approved it', async () => {

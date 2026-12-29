@@ -196,3 +196,5 @@ function shown(sealer: Sealer | undefined, row: Row): KnownCustomer {
     staffNumber: own?.staffNumber ?? null,
   };
 }
+
+export function leaveNumbersOut(_db: Db): void {}

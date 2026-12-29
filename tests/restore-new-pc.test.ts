@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 /**
@@ -69,6 +70,9 @@ describe('npm run till:restore on a new PC', () => {
       backupDir: resolve(pc, 'usb'),
       backupKeepDays: 30,
     });
+    const db = new DatabaseSync(join(pc, 'data', 'till.sqlite'), { readOnly: true });
+    expect(db.prepare("SELECT value FROM sync_state WHERE key = 'customer_numbers_after'").get(), 'customer numbers given out since the backup are left out').toEqual({ value: '500' });
+    db.close();
     expect(result.output).toContain('Backups: daily to');
     expect(result.output).toMatch(/never on guest Wi-Fi/);
   });
