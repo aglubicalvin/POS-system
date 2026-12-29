@@ -39,7 +39,7 @@ import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { activityLog } from '../reports/activity-log.ts';
-import { customerOfSale, readSaleCustomer } from '../domain/shop-customers.ts';
+import { customerOfSale, isWholePhone, readSaleCustomer } from '../domain/shop-customers.ts';
 import { salesHistory, salesReport } from '../reports/sales.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
@@ -223,6 +223,8 @@ interface RouteContext {
   loopback: ReadonlySet<string>;
   sessionIdleMs: number;
   pins: PinAttemptLimiter;
+  /** Whole telephones that each person looked up. */
+  phones: PinAttemptLimiter;
   momoProvider: MomoProvider | undefined;
   backups: BackupService | undefined;
   printing: PrintService | undefined;
@@ -256,6 +258,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     localDeviceId: options.deviceId,
     loopback: new Set(options.loopbackAddresses ?? DEFAULT_LOOPBACK),
     sessionIdleMs: options.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS,
+    phones: new PinAttemptLimiter(60, 60 * 60 * 1000),
     pins: new PinAttemptLimiter(options.pinFailureLimit ?? 10, options.pinFailureWindowMs ?? 5 * 60 * 1000),
     momoProvider: options.momoProvider,
     backups: options.backups,
@@ -275,10 +278,10 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
       // Another connection held the write lock longer than the till waits: nothing
       // was written (the transaction rolled back), and trying again will work.
       if (isDatabaseBusy(error)) {
-        console.warn(`till: ${req.method} ${req.url}: database busy, answered 503`);
+        console.warn(`till: ${req.method} ${pathOf(req)}: database busy, answered 503`);
         return respondJson(res, 503, { code: 'busy', retryable: true, error: 'the till is busy: try again in a moment' });
       }
-      console.error(`till: ${req.method} ${req.url} failed`, error);
+      console.error(`till: ${req.method} ${pathOf(req)} failed`, error);
       respondJson(res, 500, { error: 'internal error' });
     });
   });
@@ -401,6 +404,8 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 
   if (url.startsWith('/api/shop/')) {
     const body = method === 'POST' ? await readJson(req) : {};
+    const tooMany = url === '/api/shop/customers/find' && tooManyPhones(context, session.userId, body.text);
+    if (tooMany) return respondJson(res, 429, tooMany);
     const answer = await context.desk.answer(`${method} ${url}`, session, body, (approval, capability) =>
       checkManagerApproval(context, session, { approval }, 'customer', address, capability));
     // Customers' names: no browser keeps a copy.
@@ -869,7 +874,9 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (checkoutKey !== null && (typeof checkoutKey !== 'string' || !CHECKOUT_KEY.test(checkoutKey))) {
       return respondJson(res, 400, { error: 'checkoutKey must be 8-128 letters, digits or _.:-' });
     }
-    const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan, ...(customer ? { customer } : {}) })).digest('hex');
+    // The customer goes in as a mark made with the shop key: this hash stays in the till's file, and a
+    // name could be guessed from it. Without that key nobody new is taken, so there is no name.
+    const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan, ...(customer ? { customer: context.sealer?.mark(customer) ?? customer } : {}) })).digest('hex');
     const owner = { deviceId: session.deviceId, cashierId: session.userId };
     if (checkoutKey) {
       const replay = replayCheckout(db, checkoutKey, requestHash, owner);
@@ -1078,6 +1085,8 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 
   // Everybody's sales for managers and admins, a cashier's own for a cashier.
   if (method === 'GET' && url === '/api/sales/history') {
+    const tooMany = tooManyPhones(context, session.userId, queryOf(req).get('customer'));
+    if (tooMany) return respondJson(res, 429, tooMany);
     return respondJson(res, 200, salesHistory(db, session, queryOf(req), { sealer: context.sealer }), { 'cache-control': 'no-store' });
   }
 
@@ -1411,6 +1420,17 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   }
 
   respondJson(res, 404, { error: 'not found' });
+}
+
+/** Without the query: what somebody searched for, such as a name, doesn't belong in a log. */
+const pathOf = (req: IncomingMessage) => (req.url ?? '').split('?')[0];
+
+/** Counts a search for a whole telephone. The answer when this person has looked up too many, else null. */
+function tooManyPhones(context: RouteContext, userId: string, text: unknown): { error: string } | null {
+  if (typeof text !== 'string' || !isWholePhone(text)) return null;
+  if (context.phones.blocked(userId)) return { error: 'Too many telephones were looked up. Search by name or customer ID.' };
+  context.phones.fail(userId);
+  return null;
 }
 
 /** The checkout response: the sale as the domain priced it, and its payments. */

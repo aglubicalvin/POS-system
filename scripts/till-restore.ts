@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { configPath, DEFAULTS, loadTillConfig, TillConfigError, writeConfigFile } from '../src/config/till-config.ts';
 import { openDb, type Db } from '../src/db/db.ts';
 import { verifyChain } from '../src/domain/audit.ts';
+import { leaveNumbersOut } from '../src/domain/shop-customers.ts';
 import { verifyStockCache } from '../src/domain/stock.ts';
 import { integrityOf } from '../src/ops/backup.ts';
 
@@ -203,7 +204,9 @@ if (existsSync(dbPath)) {
 }
 copyFileSync(file, dbPath);
 // Bring an older backup up to this version's schema, then check it again.
-openDb(dbPath).close();
+const restored = openDb(dbPath);
+leaveNumbersOut(restored);
+restored.close();
 const after = checkBackup(dbPath);
 if (after.sales !== checked.sales || after.payments !== checked.payments || after.audit !== checked.audit) {
   stop(`The restored copy at ${dbPath} does not match the backup. Do not start the till; ask for help.`);

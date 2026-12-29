@@ -280,16 +280,17 @@ export class ShopSync {
     const asked = Date.now();
     const answer = await this.#shop.pull(since, this.#copy?.id ?? null, this.#stop.signal);
     this.#clockAheadMs = (asked + Date.now()) / 2 - Date.parse(answer.at);
-    if (answer.copy) this.#copy = { id: answer.copyId, at: answer.at, data: answer.copy };
-    else if (this.#copy) this.#copy = { ...this.#copy, at: answer.at };
+    const copy = answer.copy ? { id: answer.copyId, at: answer.at, data: answer.copy } : this.#copy && { ...this.#copy, at: answer.at };
     transaction(this.#db, () => {
       for (const change of answer.stock) applyOfficeStock(this.#db, change);
-      followOfficePrices(this.#db, this.#copy?.data.prices ?? [], this.#deviceId);
+      followOfficePrices(this.#db, copy?.data.prices ?? [], this.#deviceId);
       if (answer.copy && this.#sealer) followOfficeCustomers(this.#db, this.#sealer, answer.copy.customers);
       forgetSentEntries(this.#db);
       this.#keep('first_pull_at', first ?? answer.at);
       this.#keep('last_pull_at', answer.at);
     });
+    // Only now: with the ID of a copy that wasn't saved, the office wouldn't send it again.
+    this.#copy = copy;
   }
 
   #kept(key: string): string | null {

@@ -211,7 +211,9 @@ npm run till:restore
   **Sales history** shows the customer of each sale, finds one, and counts them.
   A name and a telephone need no manager; everything else about a customer does.
   The till server gives out the IDs. They are only in its own file, so they come back
-  with a backup of it, not from the office.
+  with a backup of it, not from the office. After a restore the next ID skips 500, so
+  that an ID given out since that backup never belongs to two people; whoever got
+  one since then gets a new one.
 - **A sale without an answer** (the network or the server PC drops out after
   **Sell**): the till asks the till server what became of it before it sells
   anything else, also after F5 or when another cashier logs in. It shows the

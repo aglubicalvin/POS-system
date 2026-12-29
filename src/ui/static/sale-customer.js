@@ -3,7 +3,7 @@ import { el, fill } from './shared/dom.js';
 const WAIT_MS = 200;
 const HAS_LETTER = /\p{L}/u;
 /** A customer number such as C-0048: to find somebody by, never a name. */
-const NUMBER = /^c-?\d+$/i;
+const NUMBER = /^c[\s-]*\d+$/i;
 
 /**
  * The customer of the sale, on the Sell page: chosen from the shop's customers, or somebody
@@ -33,8 +33,14 @@ export function customerBox({ holder, find, onChange }) {
     if (!name.value.trim()) return;
     timer = setTimeout(async () => {
       // Without an answer somebody new can still be typed in.
-      const customers = await find(name.value).catch(() => []);
-      if (mine === asked) suggest(customers);
+      let why = '';
+      const customers = await find(name.value).catch((error) => {
+        if (error.status === 429) why = error.message;
+        return [];
+      });
+      if (mine !== asked) return;
+      suggest(customers);
+      if (why) fill(found, el('p', null, why));
     }, WAIT_MS);
   }
 

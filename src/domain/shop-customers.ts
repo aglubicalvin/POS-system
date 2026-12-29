@@ -9,8 +9,8 @@ import type { Sealer } from './sealed-payload.ts';
 /**
  * The customers this shop's tills can put on a sale, each with a short number such as C-0048.
  *
- * The till server gives out the numbers, so it works without internet, and a number never
- * changes hands. Name and telephone are kept locked with the shop key: neither the till's file
+ * The till server gives out the numbers, so it works without internet, and never gives one to
+ * two people (after a backup is put back: see `leaveNumbersOut`). Name and telephone are kept locked with the shop key: neither the till's file
  * nor a copy of it on a USB drive gives them away. The sale itself only holds the customer's ID.
  */
 export interface KnownCustomer {
@@ -44,8 +44,10 @@ interface Details {
 }
 
 const FOUND_AT_MOST = 8;
-const NUMBER = /^c-?0*(\d{1,9})$/i;
-const WHOLE_PHONE = 9;
+const NUMBER = /^c[\s-]*0*(\d{1,9})$/i;
+const WHOLE_PHONE = 10;
+/** More customers than a shop adds between two backups. */
+const LEFT_OUT = 500;
 
 const numberText = (number: number) => `C-${String(number).padStart(4, '0')}`;
 
@@ -60,6 +62,7 @@ export function readSaleCustomer(typed: unknown): SaleCustomer | null {
   }
   const name = short(fullName, "The customer's name", 120);
   if (!name) throw new CustomerDetailsError("Enter the customer's name, or take the customer off the sale.");
+  if (!/\p{L}/u.test(name) || NUMBER.test(name)) throw new CustomerDetailsError("Type the customer's name, not a number.");
   return { fullName: name, phone: short(phone, "The customer's telephone", 40) };
 }
 
@@ -82,7 +85,7 @@ export function customerOfSale(
   by: { deviceId: string; userId: string; approvedBy: string | null },
 ): { customerId: string; number: string } {
   if ('customerId' in customer) {
-    const known = get<Row>(db, 'SELECT * FROM shop_customers WHERE customer_id = ?', customer.customerId);
+    const known = get<Row>(db, 'SELECT * FROM shop_customers WHERE customer_id = ? AND removed_at IS NULL', customer.customerId);
     if (!known) throw new CustomerDetailsError("This customer isn't in the list any more. Choose the customer again.");
     return { customerId: known.customer_id, number: numberText(known.number) };
   }
@@ -114,7 +117,11 @@ export function customerOfSale(
 /** Gives somebody new the next number. Returns it as people read it. */
 export function rememberCustomer(db: Db, sealer: Sealer, customerId: string, details: Details): string {
   return transaction(db, () => {
-    const number = get<{ next: number }>(db, 'SELECT COALESCE(MAX(number), 0) + 1 AS next FROM shop_customers')!.next;
+    const number = get<{ next: number }>(
+      db,
+      `SELECT 1 + MAX(COALESCE((SELECT MAX(number) FROM shop_customers), 0),
+                      COALESCE((SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = 'customer_numbers_after'), 0)) AS next`,
+    )!.next;
     run(db, 'INSERT INTO shop_customers (customer_id, number, sealed, created_at) VALUES (?, ?, ?, ?)', customerId, number, lock(sealer, details), nowIso());
     return numberText(number);
   });
@@ -122,6 +129,8 @@ export function rememberCustomer(db: Db, sealer: Sealer, customerId: string, det
 
 /** Takes over the office's customers: new ones get a number, and names it changed are the new ones. */
 export function followOfficeCustomers(db: Db, sealer: Sealer, customers: ReadonlyArray<Record<string, unknown>>): void {
+  // The office has them after all, so they can be chosen again.
+  run(db, 'UPDATE shop_customers SET removed_at = NULL WHERE removed_at IS NOT NULL AND customer_id IN (SELECT value FROM json_each(?))', JSON.stringify(customers.map((row) => row.customer_id)));
   const known = new Map(all<Row>(db, 'SELECT * FROM shop_customers').map((row) => [row.customer_id, open(sealer, row)]));
   for (const row of customers) {
     const id = String(row.customer_id);
@@ -138,18 +147,29 @@ export function followOfficeCustomers(db: Db, sealer: Sealer, customers: Readonl
   }
 }
 
-/** The customers this fits: part of a name, a telephone, a staff number, or a number like C-0048. */
-export function findCustomers(db: Db, sealer: Sealer | undefined, text: string, most = FOUND_AT_MOST): KnownCustomer[] {
+/** The customers for a sale that this fits: part of a name, a telephone, a staff number, or a number like C-0048. */
+export function findCustomers(db: Db, sealer: Sealer | undefined, text: string): KnownCustomer[] {
+  return search(db, sealer, text, 'removed_at IS NULL').slice(0, FOUND_AT_MOST);
+}
+
+/** The same for past sales: everybody, also who was taken out of the sync since. */
+export function findBuyers(db: Db, sealer: Sealer | undefined, text: string): KnownCustomer[] {
+  return search(db, sealer, text, '1');
+}
+
+/** Whether this looks up one whole telephone. Its last digits are on the screen, so the others could be tried out. */
+export const isWholePhone = (text: string) => PHONE.test(text.trim()) && phoneDigits(text).length >= WHOLE_PHONE;
+
+function search(db: Db, sealer: Sealer | undefined, text: string, who: 'removed_at IS NULL' | '1'): KnownCustomer[] {
   const wanted = text.trim().toLowerCase();
   if (!wanted) return [];
   const number = NUMBER.exec(wanted)?.[1];
-  if (number) return all<Row>(db, 'SELECT * FROM shop_customers WHERE number = ?', Number(number)).map((row) => shown(sealer, row));
-  const digits = /^[\d\s+()-]+$/.test(wanted) ? phoneDigits(wanted) : '';
-  return all<Row>(db, 'SELECT * FROM shop_customers')
+  if (number) return all<Row>(db, `SELECT * FROM shop_customers WHERE number = ? AND ${who}`, Number(number)).map((row) => shown(sealer, row));
+  const digits = PHONE.test(wanted) ? phoneDigits(wanted) : '';
+  return all<Row>(db, `SELECT * FROM shop_customers WHERE ${who}`)
     .map((row) => ({ row, own: open(sealer, row) }))
     .filter(({ own }) => own && (own.name.toLowerCase().includes(wanted) || own.staffNumber?.toLowerCase() === wanted || samePhone(own.phone, digits)))
     .sort((a, b) => a.own!.name.localeCompare(b.own!.name) || a.row.number - b.row.number)
-    .slice(0, most)
     .map(({ row }) => shown(sealer, row));
 }
 
@@ -161,6 +181,7 @@ export function customersById(db: Db, sealer: Sealer | undefined, ids: string[])
   );
 }
 
+const PHONE = /^[\d\s+()-]+$/;
 const phoneDigits = (phone: string) => phone.replace(/\D/g, '').replace(/^233(?=\d{9}$)/, '0');
 
 /** Only a whole number or the end that everybody sees: with other parts, the hidden digits could be tried out one by one. */
@@ -197,4 +218,14 @@ function shown(sealer: Sealer | undefined, row: Row): KnownCustomer {
   };
 }
 
-export function leaveNumbersOut(_db: Db): void {}
+/**
+ * For a till that starts again from a backup: numbers that were given out after it aren't in it,
+ * and somebody may have been told theirs. So the next ones start well after them.
+ */
+export function leaveNumbersOut(db: Db): void {
+  run(
+    db,
+    `INSERT INTO sync_state (key, value) SELECT 'customer_numbers_after', CAST(COALESCE(MAX(number), 0) + ${LEFT_OUT} AS TEXT) FROM shop_customers WHERE true
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+  );
+}

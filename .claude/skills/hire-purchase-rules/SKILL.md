@@ -70,6 +70,7 @@ again once it is less than two months late.
 | Writes a note on a payroll line | — | yes | yes |
 | Opens private details in full (office pages only) | — | yes | yes |
 | Types in a customer, a Ghana card or a witness at the till | with a manager's PIN | yes | yes |
+| Adds a customer's name and telephone, nothing else, at Sell (owner, 29 December 2026) | yes | yes | yes |
 
 - The database decides this (`is_admin()`, `is_manager()`, row level security), not the page. The
   till's Hire purchase and Payroll deductions tabs only read a copy.
