@@ -1683,7 +1683,7 @@ const queryOf = (req: IncomingMessage) => new URL(req.url ?? '/', 'http://localh
 function filtersOf(body: Record<string, unknown>): URLSearchParams {
   const filters = new URLSearchParams();
   for (const [name, value] of Object.entries(body)) {
-    if (typeof value !== 'string') throw new BadRequestError(`${name} must be text`);
+    if (typeof value !== 'string') throw new BadRequestError('each filter must be text');
     filters.set(name, value);
   }
   return filters;

@@ -154,7 +154,7 @@ export function findBuyers(db: Db, sealer: Sealer | undefined, text: string): Kn
 }
 
 /** What is searched for. Cut here only, so that what is counted is what is looked up. */
-export const searchText = (typed: unknown): string => (typeof typed === 'string' ? typed.slice(0, 120).trim() : '');
+export const searchText = (typed: unknown): string => (typeof typed === 'string' ? typed.trim().slice(0, 120).trim() : '');
 
 /** The digits when this looks up one whole telephone, else null: also for a +233 number that is still being typed. */
 export function wholePhone(text: string): string | null {

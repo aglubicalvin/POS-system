@@ -3,7 +3,7 @@ import { listSaleItems } from '../domain/checkout.ts';
 import { can, PermissionError, type Role } from '../domain/permissions.ts';
 import { refundsOf } from '../domain/sales.ts';
 import type { Sealer } from '../domain/sealed-payload.ts';
-import { customersById, findBuyers } from '../domain/shop-customers.ts';
+import { customersById, findBuyers, searchText } from '../domain/shop-customers.ts';
 import { paymentLabel } from '../print/print-service.ts';
 import { dayOf, daysOf, endOf, ListQueryError, startOf } from './days.ts';
 
@@ -147,7 +147,7 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
   if (receipt.length > 64) throw new ListQueryError('search for at most 64 characters of a receipt number');
   const method = query.get('method') || undefined;
   if (method && !METHODS.includes(method)) throw new ListQueryError(`unknown payment method '${method}'`);
-  const customer = (query.get('customer') ?? '').trim();
+  const customer = searchText(query.get('customer'));
   if (customer.length > 64) throw new ListQueryError('search for at most 64 characters of a customer');
   const customerIds = customer ? findBuyers(db, sealer, customer).map((each) => each.customerId) : undefined;
   const filter = { from, to, receipt, method, customerIds, cashierId: everybody ? asked : viewer.userId, salesOnly: true };
