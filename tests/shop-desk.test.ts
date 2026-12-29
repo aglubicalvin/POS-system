@@ -128,7 +128,7 @@ describe('customers at a till', () => {
     const { status, body } = await cashier.call('GET', '/api/shop/customers');
     expect(status).toBe(200);
     expect(body.customers).toEqual([{
-      customerId: ESI, fullName: 'Esi Addo', staffNumber: '00123', company: 'GES', phone: '*******456', isActive: true, waiting: false,
+      customerId: ESI, number: 'C-0001', fullName: 'Esi Addo', staffNumber: '00123', company: 'GES', phone: '*******456', isActive: true, waiting: false,
       ghanaCard: 'GHA-*******89-0', hasDistrictStation: true,
       witnesses: [{ fullName: 'K*** M***', phone: '*******654', ghanaCard: null, hasAddress: true, formSignedOn: '2026-12-20', formCheckedBy: 'Kofi Manager' }],
     }]);
@@ -156,7 +156,7 @@ describe('customers at a till', () => {
     const more = { requestId: newUuid(), customerId, witness: { fullName: 'Ama Serwaa' } };
     expect((await cashier.call('POST', '/api/shop/customers', { ...more, approvalId: await approved(customerId) })).status).toBe(201);
     expect((await cashier.call('GET', '/api/shop/customers')).body.customers).toContainEqual({
-      customerId, fullName: 'Yaw Boateng', staffNumber: '777', company: null, phone: '*******321', isActive: true, waiting: true,
+      customerId, number: 'C-0002', fullName: 'Yaw Boateng', staffNumber: '777', company: null, phone: '*******321', isActive: true, waiting: true,
       ghanaCard: 'GHA-*******33-4', hasDistrictStation: true,
       witnesses: [{ fullName: 'A*** S***', phone: null, ghanaCard: null, hasAddress: false, formSignedOn: null, formCheckedBy: null }],
     });

@@ -93,7 +93,7 @@ describe('a customer on a sale', () => {
   it('the same sale sent twice makes one sale and one customer; another customer is another cart', async () => {
     const body = order({ fullName: 'Ama', phone: '0244000111' }, { checkoutKey: 'cart-ama-0001' });
     const [once, again] = [await cashier.call('POST', '/api/checkout', body), await cashier.call('POST', '/api/checkout', body)];
-    expect(again.body).toEqual(once.body);
+    expect(again.body).toEqual({ ...once.body, replayed: true });
     expect([sales(), (await find(cashier, 'ama')).length]).toEqual([1, 1]);
     expect((await cashier.call('POST', '/api/checkout', { ...body, customer: { fullName: 'Casey' } })).status).toBe(409);
     expect(sales()).toBe(1);

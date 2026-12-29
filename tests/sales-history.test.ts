@@ -57,6 +57,7 @@ describe('sales history', () => {
       saleId: sale.saleId,
       receiptNumber: sale.receiptNumber,
       createdAt: expect.stringContaining(today()),
+      customer: null,
       items: [{ name: 'WATER', quantity: 2 }],
       total: 300,
       received: 300,
