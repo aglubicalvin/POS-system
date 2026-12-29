@@ -205,7 +205,7 @@ holds them all, and running an old one again would bring its old rules back.
 
 ### One migration at a time
 
-To apply migrations `0001`-`0015` after the baseline (deliberate, separate step):
+To apply migrations `0001`-`0016` after the baseline (deliberate, separate step):
 
 ```bash
 supabase projects list
@@ -215,7 +215,7 @@ supabase projects list
          0008_authorize_admin_policies 0009_phase47_faults \
          0010_lock_open_tables 0011_hire_purchase_rules \
          0012_payroll_deductions 0013_private_details 0014_till_sync \
-         0015_payroll_take_back; do
+         0015_payroll_take_back 0016_customer_at_sale; do
   supabase db query --project-ref <ref> --linked --file "supabase/migrations/$f.sql" || exit 1
 done)
 ```
@@ -355,6 +355,7 @@ the office hasn't got yet, and why.
 - If the PC is stolen or sold, an admin cancels its key. It stops working at once.
 - Before you change the shop key, look that nothing waits to be sent. Customer details typed
   at a till wait locked with that key: with another one they have to be typed in again.
+  The names of the customers known already come back with the next sync.
 - To stop sending, take `sync` out of `till.config.json` and restart the till server.
 
 ### The office pages
