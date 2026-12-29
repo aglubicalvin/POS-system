@@ -77,6 +77,22 @@ describe('npm run till:restore on a new PC', () => {
     expect(result.output).toMatch(/never on guest Wi-Fi/);
   });
 
+  it('the same backup put back twice: customer numbers given out in between are left out too', () => {
+    const pc = freshDir();
+    expect(restore(pc, [backup, join(pc, 'data'), 'n', '']).status).toBe(0);
+    // Not the port of a till that may be running on this PC.
+    writeFileSync(join(pc, 'till.config.json'), JSON.stringify({ ...configOf(pc), port: 48_787 }));
+    const file = join(pc, 'data', 'till.sqlite');
+    const till = new DatabaseSync(file);
+    till.exec("INSERT INTO shop_customers (customer_id, number, sealed, created_at) VALUES ('00000000-0000-4000-8000-000000000502', 502, 'x', '2026-12-29')");
+    till.close();
+    const again = restore(pc, [backup, 'RESTORE']);
+    expect(again.status, again.output).toBe(0);
+    const db = new DatabaseSync(file, { readOnly: true });
+    expect(db.prepare("SELECT value FROM sync_state WHERE key = 'customer_numbers_after'").get()).toEqual({ value: '1002' });
+    db.close();
+  });
+
   it('this PC only and no backup folder, when that is the answer', () => {
     const pc = freshDir();
     const result = restore(pc, [backup, join(pc, 'data'), 'n', '']);

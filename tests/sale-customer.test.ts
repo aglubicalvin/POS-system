@@ -109,6 +109,19 @@ describe('a customer on a sale', () => {
     expect((await cashier.call('GET', '/api/sales/history?customer=0244000111')).status, 'nor in the sales history').toBe(429);
     expect(await find(cashier, 'ama')).toHaveLength(1);
     expect(await find(other, '0244000111'), 'each person for themselves').toHaveLength(1);
+    const hidden = `${'0244000111'.padEnd(120)}x`;
+    expect(await find(cashier, hidden), 'nor behind more text').not.toMatchObject([{ name: 'Ama Mensah' }]);
+  });
+
+  it('ordinary work does not use up the 60: one telephone counts once, and not while it is being typed', async () => {
+    await sell(cashier, { fullName: 'Ama Mensah', phone: '0244000111' });
+    for (let i = 0; i < 61; i += 1) expect((await cashier.call('GET', '/api/sales/history?customer=0244000111')).status, `time ${i + 1}`).toBe(200);
+    for (let i = 10; i < 68; i += 1) {
+      for (const typed of [`+2332440${i}1`, `+2332440${i}11`, `+2332440${i}111`]) expect((await cashier.call('POST', '/api/shop/customers/find', { text: typed })).status, typed).toBe(200);
+    }
+    // 59 different ones so far: one more is fine, the one after it is not.
+    expect(await find(cashier, '0209999222')).toEqual([]);
+    expect((await cashier.call('POST', '/api/shop/customers/find', { text: '0209999223' })).status).toBe(429);
   });
 
   it('a search never shows up in the till server\'s log', async () => {
@@ -140,6 +153,18 @@ describe('a customer on a sale', () => {
     expect((await sell(cashier, { fullName: 'Kofi' })).customer.number, 'the number is never given again').toBe('C-0003');
   });
 
+  it('a customer the office has after all can be chosen again, also when its copy came before the removal', async () => {
+    supabase.judge = (event) => (event.eventType === 'customer.added' ? { status: 'refused', reason: 'no' } : undefined);
+    await sell(cashier, { fullName: 'Ama' });
+    const [ama] = await find(cashier, 'ama');
+    supabase.copy.customers.push({ customer_id: ama.customerId, staff_number: null, full_name: 'Ama', company: null, phone: null, is_active: true });
+    await sync.syncNow();
+    const [problem] = (await manager.call('GET', '/api/shop/problems')).body;
+    expect((await manager.call('POST', '/api/shop/problems/remove', { eventId: problem.eventId })).body.removed).toBe(1);
+    await sync.syncNow();
+    expect(await find(cashier, 'ama')).toEqual([ama]);
+  });
+
   it('new customers of the office arrive also when saving them failed the first time', async () => {
     supabase.copy.customers.push({ customer_id: newUuid(), staff_number: null, full_name: 'Yaw New', company: null, phone: null, is_active: true });
     shop.db.exec("CREATE TRIGGER trouble BEFORE INSERT ON shop_customers BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
@@ -155,6 +180,12 @@ describe('a customer on a sale', () => {
     leaveNumbersOut(shop.db); // what till:restore does
     expect((await sell(cashier, { fullName: 'Kofi' })).customer.number).toBe('C-0503');
     expect((await sell(cashier, { fullName: 'Casey' })).customer.number).toBe('C-0504');
+  });
+
+  it('also when a backup from after the last restore is put back', async () => {
+    leaveNumbersOut(shop.db);
+    leaveNumbersOut(shop.db); // nobody new in between
+    expect((await sell(cashier, { fullName: 'Kofi' })).customer.number).toBe('C-1002');
   });
 
   it('the same sale sent twice makes one sale and one customer; another customer is another cart', async () => {
