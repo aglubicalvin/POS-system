@@ -85,6 +85,8 @@ test('a day at the tills arrives once, with the till\'s own books', async () => 
     payments: `select method, status, count(*), sum(amount)
                  from public.payments group by method, status order by method collate "C", status collate "C"`,
     stock: 'select product_id, quantity from public.stock_on_hand order by product_id collate "C"',
+    buyers: `select c.full_name, c.phone, count(*), sum(s.total)
+               from public.sales s join public.customers c on c.customer_id::text = s.customer_ref group by 1, 2`,
     people: `select c.full_name, c.staff_number, p.ghana_card, p.district_station, w.full_name as witness, w.address, w.form_signed_on::text, w.form_checked_by
                from public.customers c join public.customer_private_details p using (customer_id) join public.hire_purchase_witnesses w using (customer_id)`,
   };
@@ -235,12 +237,16 @@ test.describe('the shop\'s till', () => {
     const before = await sales();
     openTill(till);
     await addToCart(page, 'Sachet Water', 2);
+    await page.getByLabel('Customer (optional)', { exact: true }).fill('Casey Walkin');
     await page.click('#checkout');
     await expect(page.locator('#receipt-totals')).toContainText('Total GHS 3.00');
+    await expect(page.locator('#receipt-customer')).toHaveText(/^Customer C-\d{4}$/);
     await sync.syncNow();
     await sync.syncNow();
     expect(sync.problems()).toEqual([]);
     expect(await sales()).toBe(before + 1);
+    expect(await table(`select s.total, c.staff_number from public.sales s join public.customers c on c.customer_id::text = s.customer_ref
+      where c.full_name = 'Casey Walkin'`), 'a cashier added them, without a manager').toEqual([['300', null]]);
   });
 });
 

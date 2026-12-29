@@ -387,7 +387,7 @@ class TillSyncTest {
                 "refused: a Ghana card number has three letters and ten digits, like GHA-123456789-0",
             ),
             push(
-                event("customer.added", "customerId" to witness, "fullName" to "Kofi", *byYaw(approver = null)),
+                event("customer.added", "customerId" to witness, "staffNumber" to "7", "fullName" to "Kofi", *byYaw(approver = null)),
                 event("customer.added", "customerId" to witness, "fullName" to "Kofi", *byYaw(approver = "yaw")),
                 event("customer.added", "customerId" to witness, "fullName" to "Kofi", *byYaw(approver = "nobody")),
                 event("customer.private_saved", "customerId" to witness, "ghanaCard" to "GHA1234567890", *byYaw()),
@@ -405,6 +405,42 @@ class TillSyncTest {
             office.row("SELECT actor_id, details->>'approved_by' FROM audit_log ORDER BY seq DESC LIMIT 1"),
             "the next change is not Yaw's",
         )
+    }
+
+    @Test
+    fun `a cashier adds a customer at a sale with a name and a telephone alone, and nothing more without a manager`() {
+        push(*morning())
+        office.run("TRUNCATE audit_log")
+        val (ama, other) = UUID.randomUUID() to UUID.randomUUID()
+        fun byYaw(vararg more: Pair<String, Any?>) = arrayOf("enteredBy" to "yaw", "approvedBy" to null, *more)
+        val added = event(
+            "customer.added", "customerId" to ama, "staffNumber" to null, "fullName" to " Ama ", "company" to null,
+            "phone" to "0244000111", "email" to null, *byYaw(),
+        )
+        assertEquals(listOf("applied"), push(added))
+        assertEquals(listOf("duplicate"), push(added))
+        assertEquals(listOf("Ama", "0244000111", null, null), office.row("SELECT full_name, phone, staff_number, company FROM customers"))
+        assertEquals(
+            listOf("customer.added", "yaw", null), office.row("SELECT action, actor_id, details->>'approved_by' FROM audit_log"),
+            "the log names the cashier, and no manager who never saw it",
+        )
+        assertEquals("0", office.value("SELECT count(*) FROM audit_log t WHERE t::text ~* '0244000111'"))
+
+        val refused = "refused: a manager has to approve this"
+        assertEquals(
+            listOf(refused, refused, refused, refused, refused, refused, "waiting: waiting for the member of staff", refused),
+            push(
+                event("customer.added", "customerId" to other, "fullName" to "Kofi", *byYaw("staffNumber" to "7")),
+                event("customer.added", "customerId" to other, "fullName" to "Kofi", *byYaw("company" to "GES")),
+                event("customer.added", "customerId" to other, "fullName" to "Kofi", *byYaw("email" to "kofi@example.com")),
+                event("customer.private_saved", "customerId" to ama, "ghanaCard" to "GHA1234567890", *byYaw()),
+                event("hp.witness_saved", "witnessId" to other, "customerId" to ama, "fullName" to "Kwame", *byYaw()),
+                event("customer.added", "customerId" to other, "fullName" to "Kofi", "enteredBy" to "yaw", "approvedBy" to "yaw"),
+                event("customer.added", "customerId" to other, "fullName" to "Kofi", "enteredBy" to "nobody", "approvedBy" to null),
+                event("customer.added", "customerId" to other, "fullName" to "Kofi", "enteredBy" to null, "approvedBy" to null),
+            ),
+        )
+        assertEquals("1", office.value("SELECT count(*) FROM customers"))
     }
 
     // ------------------------------------------------------------------
@@ -547,6 +583,8 @@ class TillSyncTest {
         same("stock", """SELECT product_id, quantity FROM stock_on_hand ORDER BY product_id COLLATE "C" """)
         same("people", """SELECT c.full_name, c.staff_number, p.ghana_card, p.district_station, w.full_name, w.address, w.form_signed_on, w.form_checked_by
                             FROM customers c JOIN customer_private_details p USING (customer_id) JOIN hire_purchase_witnesses w USING (customer_id)""")
+        same("buyers", """SELECT c.full_name, c.phone, count(*), sum(s.total)
+                              FROM sales s JOIN customers c ON c.customer_id::text = s.customer_ref GROUP BY 1, 2""")
     }
 
     // ------------------------------------------------------------------
