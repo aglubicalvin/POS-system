@@ -9,10 +9,11 @@ import { ask, managerApproval } from './till.js';
  */
 export async function customersPage(app) {
   const { at, customers } = await ask('/api/shop/customers');
-  const search = input('search', { placeholder: 'Name, staff no., company' });
+  const search = input('search', { placeholder: 'Name, ID, staff no., company' });
   const holder = el('div');
   const show = () => fill(holder, table('Customers', [
     { title: 'Name', cell: (c) => c.fullName },
+    { title: 'Customer ID', cell: (c) => c.number },
     { title: 'Staff no.', cell: (c) => c.staffNumber },
     { title: 'Company', cell: (c) => c.company },
     { title: 'Telephone', cell: (c) => c.phone },
@@ -21,7 +22,7 @@ export async function customersPage(app) {
     { title: 'Witness', cell: (c) => c.witnesses.map(witnessText).join('; ') || 'Not yet' },
     { title: '', cell: (c) => (c.waiting ? 'Waiting to be sent' : !c.isActive && 'No new contracts') },
     { title: '', cell: (c) => el('button', { type: 'button', class: 'is-small', 'aria-label': `Add details: ${c.fullName}`, onclick: () => start(c) }, 'Add details') },
-  ], customers.filter((c) => matches(search.value, [c.fullName, c.staffNumber, c.company])), customers.length ? 'No customer matches.' : 'No customers yet.'));
+  ], customers.filter((c) => matches(search.value, [c.fullName, c.number, c.staffNumber, c.company])), customers.length ? 'No customer matches.' : 'No customers yet.'));
   search.addEventListener('input', show);
   show();
 

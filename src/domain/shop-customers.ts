@@ -1,0 +1,186 @@
+import { all, get, nowIso, run, transaction, type Db } from '../db/db.ts';
+import { appendAudit } from './audit.ts';
+import { CustomerDetailsError, masked } from './customer-details.ts';
+import { DomainError } from './errors.ts';
+import { isUuid, newUuid } from './ids.ts';
+import { enqueue } from './outbox.ts';
+import type { Sealer } from './sealed-payload.ts';
+
+/**
+ * The customers this shop's tills can put on a sale, each with a short number such as C-0048.
+ *
+ * The till server gives out the numbers, so it works without internet, and a number never
+ * changes hands. Name and telephone are kept locked with the shop key: neither the till's file
+ * nor a copy of it on a USB drive gives them away. The sale itself only holds the customer's ID.
+ */
+export interface KnownCustomer {
+  customerId: string;
+  number: string;
+  /** null when an earlier shop key locked it; the office's next copy brings it back. */
+  name: string | null;
+  /** Masked, to tell two people with one name apart. */
+  phone: string | null;
+  staffNumber: string | null;
+}
+
+/** Who buys: somebody the till knows, or somebody new with a name and perhaps a telephone. */
+export type SaleCustomer = { customerId: string } | { fullName: string; phone: string | null };
+
+export class NoShopKeyError extends DomainError {
+  override name = 'NoShopKeyError';
+  override readonly status = 409;
+}
+
+interface Row {
+  customer_id: string;
+  number: number;
+  sealed: string;
+}
+
+interface Details {
+  name: string;
+  phone: string | null;
+  staffNumber: string | null;
+}
+
+const FOUND_AT_MOST = 8;
+const NUMBER = /^c-?0*(\d{1,9})$/i;
+const WHOLE_PHONE = 9;
+
+const numberText = (number: number) => `C-${String(number).padStart(4, '0')}`;
+
+/** What the page sent, put right. null: nobody was named. */
+export function readSaleCustomer(typed: unknown): SaleCustomer | null {
+  if (typed === undefined || typed === null) return null;
+  const { customerId, fullName, phone, ...more } = typeof typed === 'object' && !Array.isArray(typed) ? (typed as Record<string, unknown>) : { typed };
+  if (Object.keys(more).length > 0) throw new CustomerDetailsError('At a sale, only a name and a telephone are taken.');
+  if (customerId !== undefined) {
+    if (typeof customerId !== 'string' || !isUuid(customerId)) throw new CustomerDetailsError('Choose the customer again.');
+    return { customerId };
+  }
+  const name = short(fullName, "The customer's name", 120);
+  if (!name) throw new CustomerDetailsError("Enter the customer's name, or take the customer off the sale.");
+  return { fullName: name, phone: short(phone, "The customer's telephone", 40) };
+}
+
+function short(value: unknown, what: string, longest: number): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new CustomerDetailsError(`${what} must be text.`);
+  const text = value.trim();
+  if (text.length > longest) throw new CustomerDetailsError(`${what} is too long (at most ${longest} characters).`);
+  return text || null;
+}
+
+/**
+ * The customer of a sale, in the sale's own transaction: somebody new is only kept when the
+ * sale is, and goes to the office with it. `approvedBy` is null for a cashier's entry.
+ */
+export function customerOfSale(
+  db: Db,
+  sealer: Sealer | undefined,
+  customer: SaleCustomer,
+  by: { deviceId: string; userId: string; approvedBy: string | null },
+): { customerId: string; number: string } {
+  if ('customerId' in customer) {
+    const known = get<Row>(db, 'SELECT * FROM shop_customers WHERE customer_id = ?', customer.customerId);
+    if (!known) throw new CustomerDetailsError("This customer isn't in the list any more. Choose the customer again.");
+    return { customerId: known.customer_id, number: numberText(known.number) };
+  }
+  if (!sealer) {
+    throw new NoShopKeyError("This till isn't connected to the office yet, so it can't keep a customer. Take the customer off and press Sell again.");
+  }
+  const customerId = newUuid();
+  const { fullName, phone } = customer;
+  const number = rememberCustomer(db, sealer, customerId, { name: fullName, phone, staffNumber: null });
+  enqueue(db, {
+    deviceId: by.deviceId,
+    eventType: 'customer.added',
+    aggregateType: 'customer',
+    aggregateId: customerId,
+    payload: sealer.seal({ customerId, staffNumber: null, fullName, company: null, phone, email: null, enteredBy: by.userId, approvedBy: by.approvedBy }),
+    idempotencyKey: `customer:${customerId}:sale`,
+  });
+  appendAudit(db, {
+    deviceId: by.deviceId,
+    actorId: by.userId,
+    action: 'customer.added_at_sale',
+    entityType: 'customer',
+    entityId: customerId,
+    details: { number, fields: ['full_name', ...(phone ? ['phone'] : [])] },
+  });
+  return { customerId, number };
+}
+
+/** Gives somebody new the next number. Returns it as people read it. */
+export function rememberCustomer(db: Db, sealer: Sealer, customerId: string, details: Details): string {
+  return transaction(db, () => {
+    const number = get<{ next: number }>(db, 'SELECT COALESCE(MAX(number), 0) + 1 AS next FROM shop_customers')!.next;
+    run(db, 'INSERT INTO shop_customers (customer_id, number, sealed, created_at) VALUES (?, ?, ?, ?)', customerId, number, lock(sealer, details), nowIso());
+    return numberText(number);
+  });
+}
+
+/** Takes over the office's customers: new ones get a number, and names it changed are the new ones. */
+export function followOfficeCustomers(db: Db, sealer: Sealer, customers: ReadonlyArray<Record<string, unknown>>): void {
+  const known = new Map(all<Row>(db, 'SELECT * FROM shop_customers').map((row) => [row.customer_id, open(sealer, row)]));
+  for (const row of customers) {
+    const id = String(row.customer_id);
+    const office: Details = { name: String(row.full_name), phone: (row.phone as string | null) ?? null, staffNumber: (row.staff_number as string | null) ?? null };
+    if (!known.has(id)) {
+      rememberCustomer(db, sealer, id, office);
+      continue;
+    }
+    const own = known.get(id);
+    // The office only sends the end of a telephone. A whole one that was typed here stays while it is the same.
+    if (own?.phone && masked.phone(own.phone) === office.phone) office.phone = own.phone;
+    if (own?.name === office.name && own.phone === office.phone && own.staffNumber === office.staffNumber) continue;
+    run(db, 'UPDATE shop_customers SET sealed = ? WHERE customer_id = ?', lock(sealer, office), id);
+  }
+}
+
+/** The customers this fits: part of a name, a telephone, a staff number, or a number like C-0048. */
+export function findCustomers(db: Db, sealer: Sealer | undefined, text: string, most = FOUND_AT_MOST): KnownCustomer[] {
+  const wanted = text.trim().toLowerCase();
+  if (!wanted) return [];
+  const number = NUMBER.exec(wanted)?.[1];
+  if (number) return all<Row>(db, 'SELECT * FROM shop_customers WHERE number = ?', Number(number)).map((row) => shown(sealer, row));
+  const digits = /^[\d\s+()-]+$/.test(wanted) ? phoneDigits(wanted) : '';
+  return all<Row>(db, 'SELECT * FROM shop_customers')
+    .map((row) => ({ row, own: open(sealer, row) }))
+    .filter(({ own }) => own && (own.name.toLowerCase().includes(wanted) || own.staffNumber?.toLowerCase() === wanted || samePhone(own.phone, digits)))
+    .sort((a, b) => a.own!.name.localeCompare(b.own!.name) || a.row.number - b.row.number)
+    .slice(0, most)
+    .map(({ row }) => shown(sealer, row));
+}
+
+/** Number and name of these customers, by ID. */
+export function customersById(db: Db, sealer: Sealer | undefined, ids: string[]): Map<string, KnownCustomer> {
+  return new Map(
+    all<Row>(db, 'SELECT * FROM shop_customers WHERE customer_id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))
+      .map((row) => [row.customer_id, shown(sealer, row)]),
+  );
+}
+
+const phoneDigits = (phone: string) => phone.replace(/\D/g, '').replace(/^233(?=\d{9}$)/, '0');
+
+function samePhone(phone: string | null, digits: string): boolean {
+  if (!phone || digits.length < 3) return false;
+  const own = phoneDigits(phone);
+  if (!phone.includes('*')) return own.includes(digits);
+  return own !== '' && digits.length >= WHOLE_PHONE && digits.endsWith(own); // only its end is known here
+}
+
+const lock = (sealer: Sealer, details: Details) => sealer.seal({ ...details }).sealed;
+
+const open = (sealer: Sealer | undefined, row: Row) => (sealer?.open({ sealed: row.sealed }) ?? null) as Details | null;
+
+function shown(sealer: Sealer | undefined, row: Row): KnownCustomer {
+  const own = open(sealer, row);
+  return {
+    customerId: row.customer_id,
+    number: numberText(row.number),
+    name: own?.name ?? null,
+    phone: own?.phone ? (own.phone.includes('*') ? own.phone : masked.phone(own.phone)) : null,
+    staffNumber: own?.staffNumber ?? null,
+  };
+}

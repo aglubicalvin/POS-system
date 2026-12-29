@@ -33,11 +33,13 @@ import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
 import { loadBrand, type LoadedBrand } from '../brand/loader.ts';
 import { serveOffice, type OfficeDatabase } from './office-page.ts';
+import type { Sealer } from '../domain/sealed-payload.ts';
 import { ShopDesk, type ShopConnectionParts } from './shop-desk.ts';
 import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { activityLog } from '../reports/activity-log.ts';
+import { customerOfSale, readSaleCustomer } from '../domain/shop-customers.ts';
 import { salesHistory, salesReport } from '../reports/sales.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
@@ -227,6 +229,8 @@ interface RouteContext {
   brand: LoadedBrand;
   office: OfficeDatabase | undefined;
   desk: ShopDesk;
+  /** Opens the customers' names. Absent while the till has no shop key. */
+  sealer: Sealer | undefined;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -259,6 +263,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     brand: loadBrand({ packsDir: options.brandsDir ?? join(STATIC_DIR, 'brands'), id: options.brand }),
     office: options.office,
     desk: new ShopDesk(db, options.shop),
+    sealer: options.shop?.sealer,
   };
 
   const server = createServer((req, res) => {
@@ -851,6 +856,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   if (method === 'POST' && url === '/api/checkout') {
     const body = await readJson(req);
     const lines = parseLines(body.lines);
+    const customer = readSaleCustomer(body.customer);
 
     // 1. Payment lines: known methods only, whole pesewas, references where needed.
     const plan = parsePayments(body, Boolean(momoProvider));
@@ -863,7 +869,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (checkoutKey !== null && (typeof checkoutKey !== 'string' || !CHECKOUT_KEY.test(checkoutKey))) {
       return respondJson(res, 400, { error: 'checkoutKey must be 8-128 letters, digits or _.:-' });
     }
-    const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan })).digest('hex');
+    const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan, ...(customer ? { customer } : {}) })).digest('hex');
     const owner = { deviceId: session.deviceId, cashierId: session.userId };
     if (checkoutKey) {
       const replay = replayCheckout(db, checkoutKey, requestHash, owner);
@@ -931,8 +937,14 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
             reason: approver!.reason,
           }).approval_id;
         }
+        const buyer = customer && customerOfSale(db, context.sealer, customer, {
+          deviceId: session.deviceId,
+          userId: session.userId,
+          approvedBy: can(session.role, 'customer.details') ? session.userId : null,
+        });
         const result = checkout(db, {
           deviceId: session.deviceId,
+          customerRef: buyer?.customerId ?? null,
           cashierId: session.userId,
           shiftId: shift.shift_id,
           lines,
@@ -978,7 +990,11 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
             tender.change,
           );
         }
-        const response = checkoutResponse(result, payments, tender);
+        const response = {
+          ...checkoutResponse(result, payments, tender),
+          // Only the number: this answer is kept in the till's file, where no name may be read.
+          customer: buyer && { number: buyer.number },
+        };
         // Stored with the sale, in the same transaction: a retry returns it.
         if (checkoutKey) {
           run(
@@ -1062,7 +1078,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 
   // Everybody's sales for managers and admins, a cashier's own for a cashier.
   if (method === 'GET' && url === '/api/sales/history') {
-    return respondJson(res, 200, salesHistory(db, session, queryOf(req)), { 'cache-control': 'no-store' });
+    return respondJson(res, 200, salesHistory(db, session, queryOf(req), { sealer: context.sealer }), { 'cache-control': 'no-store' });
   }
 
   if (method === 'GET' && url === '/api/sales/find') {

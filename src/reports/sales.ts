@@ -2,6 +2,8 @@ import { get, type Db } from '../db/db.ts';
 import { listSaleItems } from '../domain/checkout.ts';
 import { can, PermissionError, type Role } from '../domain/permissions.ts';
 import { refundsOf } from '../domain/sales.ts';
+import type { Sealer } from '../domain/sealed-payload.ts';
+import { customersById, findCustomers } from '../domain/shop-customers.ts';
 import { paymentLabel } from '../print/print-service.ts';
 import { dayOf, daysOf, endOf, ListQueryError, startOf } from './days.ts';
 
@@ -21,6 +23,8 @@ interface SalesFilter {
   receipt?: string | undefined;
   /** Sales paid this way, wholly or in part. */
   method?: string | undefined;
+  /** Sales to one of these customers, by ID. */
+  customerIds?: string[] | undefined;
 }
 
 type Params = Array<string | number>;
@@ -38,6 +42,7 @@ function where(filter: SalesFilter): { sql: string; params: Params } {
   if (filter.salesOnly) add("s.kind = 'sale'");
   if (filter.receipt) add("s.receipt_number LIKE ? ESCAPE '\\'", `%${filter.receipt.replace(/[\\%_]/g, (c) => `\\${c}`)}`);
   if (filter.method) add('EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = s.sale_id AND p.method = ?)', filter.method);
+  if (filter.customerIds) add('s.customer_ref IN (SELECT value FROM json_each(?))', JSON.stringify(filter.customerIds));
   return { sql: conditions.length ? conditions.join(' AND ') : '1', params };
 }
 
@@ -133,7 +138,7 @@ function stateOf(status: string, sold: number, refunded: number): 'completed' | 
  * One page of the sales history, today's unless the query names days. Whoever may not see
  * the sales report gets their own sales only, whatever the query asks for.
  */
-export function salesHistory(db: Db, viewer: { userId: string; role: Role }, query: URLSearchParams, now = new Date()) {
+export function salesHistory(db: Db, viewer: { userId: string; role: Role }, query: URLSearchParams, { sealer, now = new Date() }: { sealer?: Sealer | undefined; now?: Date } = {}) {
   const everybody = can(viewer.role, 'report.sales');
   const asked = query.get('cashier') || undefined;
   if (!everybody && asked && asked !== viewer.userId) throw new PermissionError("only a manager or admin can see another cashier's sales");
@@ -142,7 +147,10 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
   if (receipt.length > 64) throw new ListQueryError('search for at most 64 characters of a receipt number');
   const method = query.get('method') || undefined;
   if (method && !METHODS.includes(method)) throw new ListQueryError(`unknown payment method '${method}'`);
-  const filter = { from, to, receipt, method, cashierId: everybody ? asked : viewer.userId, salesOnly: true };
+  const customer = (query.get('customer') ?? '').trim();
+  if (customer.length > 64) throw new ListQueryError('search for at most 64 characters of a customer');
+  const customerIds = customer ? findCustomers(db, sealer, customer, Infinity).map((each) => each.customerId) : undefined;
+  const filter = { from, to, receipt, method, customerIds, cashierId: everybody ? asked : viewer.userId, salesOnly: true };
 
   const { sql, params } = where(filter);
   const after = query.get('after');
@@ -153,11 +161,22 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
   const page = found.slice(0, PAGE);
   const refunds = refundsOf(db, page.filter((sale) => sale.status === 'refunded').map((sale) => sale.saleId));
   const paymentsOf = db.prepare('SELECT method, provider, amount, status FROM payments WHERE sale_id = ? ORDER BY created_at, rowid');
+  const counts = get<{ count: number; named: number; customers: number }>(
+    db,
+    `SELECT COUNT(*) AS count, COUNT(s.customer_ref) AS named, COUNT(DISTINCT s.customer_ref) AS customers FROM sales s WHERE ${sql}`,
+    ...params,
+  )!;
+  const customerOf = db.prepare('SELECT customer_ref AS id FROM sales WHERE sale_id = ?');
+  const buyers = new Map(page.map(({ saleId }) => [saleId, (customerOf.get(saleId) as { id: string | null }).id]));
+  const known = customersById(db, sealer, [...buyers.values()].filter((id) => id !== null));
   return {
     today,
     from,
     to,
-    count: get<{ n: number }>(db, `SELECT COUNT(*) AS n FROM sales s WHERE ${sql}`, ...params)!.n,
+    count: counts.count,
+    // How many different customers these sales are of, and how many sales name nobody.
+    customers: counts.customers,
+    withoutCustomer: counts.count - counts.named,
     more: found.length > PAGE,
     ...(everybody
       ? {
@@ -168,10 +187,12 @@ export function salesHistory(db: Db, viewer: { userId: string; role: Role }, que
     sales: page.map((sale) => {
       const items = listSaleItems(db, sale.saleId);
       const { givenBack, units } = refunds.get(sale.saleId) ?? { givenBack: 0, units: 0 };
+      const buyer = known.get(buyers.get(sale.saleId) ?? '');
       return {
         saleId: sale.saleId,
         receiptNumber: sale.receiptNumber,
         createdAt: sale.date,
+        customer: buyer ? { number: buyer.number, name: buyer.name } : null,
         items: items.map((item) => ({ name: item.name, quantity: item.quantity })),
         total: sale.total,
         received: sale.received,

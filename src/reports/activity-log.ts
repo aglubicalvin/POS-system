@@ -180,6 +180,7 @@ export const ACTIONS: Record<string, { type: Type; what: string; whatBack?: stri
       field('Approved by', 'approved_by', person),
     ],
   },
+  'customer.added_at_sale': { type: 'customers', what: 'Customer added at a sale', shows: [field('Customer', 'number'), field('Details', 'fields', listOf(customerField))] },
   'sync.record_removed': { type: 'customers', what: 'Customer details taken out of the sync', shows: [field('Records', 'records', number)] },
   'user.created': { type: 'staff', what: 'Staff member added', shows: STAFF },
   'user.turned_on': { type: 'staff', what: 'Staff member turned on', shows: STAFF },

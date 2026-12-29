@@ -34,11 +34,12 @@ const receipt = (page: Page) => page.locator('#receipt');
 const customers = (till: Till) => count(till.db, 'SELECT COUNT(*) AS n FROM shop_customers');
 const sales = (till: Till) => count(till.db, "SELECT COUNT(*) AS n FROM sales WHERE kind = 'sale'");
 
-async function sell(page: Page, number?: string): Promise<void> {
+/** `number`: whose the receipt must be; null: nobody's. */
+async function sell(page: Page, number?: string | null): Promise<void> {
   await page.click('#checkout');
   await expect(receipt(page)).toBeVisible();
   if (number) await expect(page.locator('#receipt-customer')).toHaveText(`Customer ${number}`);
-  else await expect(page.locator('#receipt-customer')).toBeHidden();
+  if (number === null) await expect(page.locator('#receipt-customer')).toBeHidden();
   await page.click('#receipt-close');
 }
 
@@ -53,7 +54,7 @@ test('Ama buys soap and pays cash: she gets a number, and the next customer star
   await expect(phone(page)).toHaveCount(0);
 
   await addToCart(page, SOAP); // somebody who gives no name
-  await sell(page);
+  await sell(page, null);
   expect([sales(till), customers(till)]).toEqual([2, 2]);
 });
 
@@ -90,7 +91,7 @@ test('a telephone or a number alone makes no customer: the till asks for the nam
   }
   expect([sales(till), customers(till)]).toEqual([0, 1]);
   await name(page).fill('');
-  await sell(page);
+  await sell(page, null);
 });
 
 test('a lost answer makes one sale and one customer; another customer in the box is asked about', async ({ page, till }) => {
@@ -136,7 +137,7 @@ test('on a phone the box fits, and the names are only text', async ({ page, till
   await addToCart(page, SOAP);
   await name(page).fill('mensah');
   await expect(box(page).getByRole('button')).toContainText('<b>Ama</b>');
-  expect(await page.evaluate(() => (document as any).documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  expect(await page.evaluate('document.documentElement.scrollWidth')).toBeLessThanOrEqual(360);
 });
 
 test('the sales history shows who bought what and how they paid, and finds a customer', async ({ page, till }) => {
@@ -153,7 +154,7 @@ test('the sales history shows who bought what and how they paid, and finds a cus
   const rows = list.locator('tbody tr');
   await expect(list).toContainText('2 different customers, and 1 sale without a name');
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText('No name');
+  await expect(rows.nth(0)).toContainText('Walk-in');
   await expect(rows.nth(1)).toContainText('Casey');
   await expect(rows.nth(1)).toContainText('C-0003');
   await expect(rows.nth(1)).toContainText(`1 × ${SOAP}`);

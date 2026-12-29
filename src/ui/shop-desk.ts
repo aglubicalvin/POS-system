@@ -13,6 +13,7 @@ import {
 } from '../domain/customer-details.ts';
 import { assertCan, can, PermissionError, type Capability, type Role } from '../domain/permissions.ts';
 import type { Sealer } from '../domain/sealed-payload.ts';
+import { customersById, findCustomers, rememberCustomer } from '../domain/shop-customers.ts';
 import type { ShopSync } from '../sync/shop-sync.ts';
 import { staffKey } from './static/shared/staff-number.js';
 
@@ -27,6 +28,7 @@ import { staffKey } from './static/shared/staff-number.js';
  *   POST /api/shop/problems/retry     managers and admins: try all of it again now
  *   POST /api/shop/problems/remove    managers and admins: take out customer details
  *   GET  /api/shop/customers          everyone: masked, and nothing about contracts
+ *   POST /api/shop/customers/find     everyone: a few customers for a sale, by name, telephone or number
  *   POST /api/shop/customers/approve  a manager's PIN, for one customer in the next 15 minutes
  *   POST /api/shop/customers          a new customer, private details or a witness
  */
@@ -62,6 +64,8 @@ type Row = Record<string, any>;
 
 interface CustomerForTill {
   customerId: string;
+  /** Such as C-0048. */
+  number: string | null;
   fullName: string;
   staffNumber: string | null;
   company: string | null;
@@ -107,11 +111,15 @@ export class ShopDesk {
         return ok({ removed, ...this.#sync() });
       }
       case 'GET /api/shop/customers': {
-        const { sync } = this.#connected();
-        const customers = this.#customers();
+        const { sync, sealer } = this.#connected();
+        const list = this.#customers();
+        const known = customersById(this.#db, sealer, list.map((each) => each.customerId));
+        const customers = list.map((each) => ({ ...each, number: known.get(each.customerId)?.number ?? null }));
         this.#log(person, 'customer.list_opened', customers.length);
         return ok({ at: sync.copy()?.at ?? null, customers });
       }
+      case 'POST /api/shop/customers/find':
+        return ok({ customers: findCustomers(this.#db, this.#connected().sealer, typeof body.text === 'string' ? body.text.slice(0, 120) : '') });
       case 'POST /api/shop/customers/approve':
         this.#connected();
         return this.#approve(person, readCustomerId(body), checkManager(body, 'customer.details'));
@@ -144,11 +152,11 @@ export class ShopDesk {
   }
 
   /** The office's customers, with what was typed in here since. Never more than a mask of a private value. */
-  #customers(): CustomerForTill[] {
+  #customers(): Array<Omit<CustomerForTill, 'number'>> {
     const { sync, sealer } = this.#connected();
     const copy = sync.copy()?.data;
     const details = new Map((copy?.private ?? []).map((row) => [row.customer_id, row as Row]));
-    const list = new Map<string, CustomerForTill>();
+    const list = new Map<string, Omit<CustomerForTill, 'number'>>();
     for (const row of (copy?.customers ?? []) as Row[]) {
       const own = details.get(row.customer_id);
       list.set(row.customer_id, {
@@ -212,6 +220,7 @@ export class ShopDesk {
         const id = queueCustomerEntry(this.#db, sealer, {
           entry, deviceId: person.deviceId, enteredBy: person.userId, approvedBy: approval?.approved_by ?? person.userId,
         });
+        if (entry.customerId === null) rememberCustomer(this.#db, sealer, id, { name: entry.fullName!, phone: entry.phone, staffNumber: entry.staffNumber });
         // Used now, and never again.
         if (approval) run(this.#db, "UPDATE approvals SET entity_type = 'customer', entity_id = ? WHERE approval_id = ?", id, approval.approval_id);
         return id;

@@ -1,5 +1,6 @@
 import { all, get, nowIso, run, transaction, type Db, type SqlValue } from '../db/db.ts';
 import { forgetSentEntries, isCustomerRecord, removeEntry } from '../domain/customer-details.ts';
+import { followOfficeCustomers } from '../domain/shop-customers.ts';
 import { queueChangedRows, STAFF_FIELDS } from '../domain/outbox-rows.ts';
 import { findEvent, markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
 import type { Sealer } from '../domain/sealed-payload.ts';
@@ -284,6 +285,7 @@ export class ShopSync {
     transaction(this.#db, () => {
       for (const change of answer.stock) applyOfficeStock(this.#db, change);
       followOfficePrices(this.#db, this.#copy?.data.prices ?? [], this.#deviceId);
+      if (answer.copy && this.#sealer) followOfficeCustomers(this.#db, this.#sealer, answer.copy.customers);
       forgetSentEntries(this.#db);
       this.#keep('first_pull_at', first ?? answer.at);
       this.#keep('last_pull_at', answer.at);
