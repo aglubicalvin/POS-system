@@ -215,6 +215,8 @@ describe('migration 0012: an older till gets the customers table', () => {
           add('sale_items', { item_id: `item-${n}`, sale_id: `sale-${n}`, product_id: 'p-1', sku: 'WATER', name: 'Water', quantity: 2, unit_price: 150, line_total: 300 });
           add('payments', { payment_id: `pay-${n}`, sale_id: `sale-${n}`, method: 'cash', amount: 300, status: 'confirmed', idempotency_key: `key-${n}`, created_at: at, updated_at: at });
         }
+        add('stock_movements', { movement_id: 'move-1', device_id: 'dev-1', product_id: 'p-1', user_id: 'u-1', quantity_delta: -2, reason_code: 'sale', created_at: at });
+        add('outbox', { event_id: 'event-1', device_id: 'dev-1', seq: 1, event_type: 'sale.recorded', aggregate_type: 'sale', aggregate_id: 'sale-1', payload: '{}', idempotency_key: 'sale:sale-1', created_at: at });
         add('sales', { sale_id: 'refund-2', device_id: 'dev-1', receipt_number: 'R-4', cashier_id: 'u-1', subtotal: 300, total: 300, kind: 'refund', original_sale_id: 'sale-2', created_at: at });
         return everything(old);
       });
@@ -233,6 +235,10 @@ describe('migration 0012: an older till gets the customers table', () => {
       fresh.close();
 
       expect(open(everything), 'opened again').toEqual(after);
+      open((db) => db.exec(`INSERT INTO shop_customers (customer_id, number, sealed, created_at) VALUES ('c-1', 1, 'locked', '${at}')`));
+      const withCustomer = open(everything);
+      expect(withCustomer.rows.shop_customers).toHaveLength(1);
+      expect(open(everything), 'opened again with a customer in it').toEqual(withCustomer);
     } finally {
       for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
     }

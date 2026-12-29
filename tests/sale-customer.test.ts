@@ -111,6 +111,12 @@ describe('a customer on a sale', () => {
     expect(await find(other, '0244000111'), 'each person for themselves').toHaveLength(1);
     const hidden = `${'0244000111'.padEnd(120)}x`;
     expect(await find(cashier, hidden), 'nor behind more text').not.toMatchObject([{ name: 'Ama Mensah' }]);
+    for (const path of ['/api/shop/customers/find', '/api/sales/history']) {
+      for (const space of [' ', '\t', '\u00a0']) {
+        const padded = `${space.repeat(120)}0244000111`;
+        expect((await cashier.call('POST', path, { text: padded, customer: padded })).status, `${path}: nor behind spaces`).toBe(429);
+      }
+    }
   });
 
   it('ordinary work does not use up the 60: one telephone counts once, and not while it is being typed', async () => {
@@ -139,6 +145,7 @@ describe('a customer on a sale', () => {
     expect(await history(cashier, { customer: 'mensah' })).toMatchObject({ count: 1 });
     expect((await cashier.call('POST', '/api/sales/history?customer=nobody', {})).body.count, 'the address is not read').toBe(1);
     for (const customer of [5, ['Ama'], { name: 'Ama' }, true]) expect((await cashier.call('POST', '/api/sales/history', { customer })).status, JSON.stringify(customer)).toBe(400);
+    expect(JSON.stringify((await cashier.call('POST', '/api/sales/history', { '0244000111': 1 })).body), 'nor repeated in an error').not.toContain('0244');
   });
 
   it('a mistyped ID is never taken for a name', async () => {
