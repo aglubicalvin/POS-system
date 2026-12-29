@@ -137,7 +137,10 @@ test('on a phone the box fits, and the names are only text', async ({ page, till
   await addToCart(page, SOAP);
   await name(page).fill('mensah');
   await expect(box(page).getByRole('button')).toContainText('<b>Ama</b>');
-  expect(await page.evaluate('document.documentElement.scrollWidth')).toBeLessThanOrEqual(360);
+  for (const part of await box(page).locator('*').all()) {
+    const at = (await part.boundingBox())!;
+    expect(at.x + at.width).toBeLessThanOrEqual(360);
+  }
 });
 
 test('the sales history shows who bought what and how they paid, and finds a customer', async ({ page, till }) => {

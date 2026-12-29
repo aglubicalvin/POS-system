@@ -48,8 +48,8 @@ test('a cashier reads today\'s own sales, and unconfirmed MoMo is marked and not
   await expect(rows(page)).toContainText(receiptOf(till, own));
   await expect(rows(page)).toContainText('1 × Sachet Water 500ml');
   await expect(rows(page).getByText('Unconfirmed', { exact: true })).toBeVisible();
-  await expect(rows(page).locator('td').nth(2)).toHaveText('GHS 1.50'); // total
-  await expect(rows(page).locator('td').nth(4)).toHaveText('GHS 0.50'); // received
+  await expect(rows(page).locator('td').nth(3)).toHaveText('GHS 1.50'); // total
+  await expect(rows(page).locator('td').nth(5)).toHaveText('GHS 0.50'); // received
   await expect(tillPage(page)).toContainText('Your own sales');
   await expect(choice(page, 'Cashier')).toHaveCount(0);
   await expect(label(page, 'From')).toHaveValue(today());
