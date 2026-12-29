@@ -13,7 +13,7 @@ import {
 } from '../domain/customer-details.ts';
 import { assertCan, can, PermissionError, type Capability, type Role } from '../domain/permissions.ts';
 import type { Sealer } from '../domain/sealed-payload.ts';
-import { customersById, findCustomers, rememberCustomer } from '../domain/shop-customers.ts';
+import { customersById, findCustomers, rememberCustomer, searchText } from '../domain/shop-customers.ts';
 import type { ShopSync } from '../sync/shop-sync.ts';
 import { staffKey } from './static/shared/staff-number.js';
 
@@ -119,7 +119,7 @@ export class ShopDesk {
         return ok({ at: sync.copy()?.at ?? null, customers });
       }
       case 'POST /api/shop/customers/find':
-        return ok({ customers: findCustomers(this.#db, this.#connected().sealer, typeof body.text === 'string' ? body.text.slice(0, 120) : '') });
+        return ok({ customers: findCustomers(this.#db, this.#connected().sealer, searchText(body.text)) });
       case 'POST /api/shop/customers/approve':
         this.#connected();
         return this.#approve(person, readCustomerId(body), checkManager(body, 'customer.details'));

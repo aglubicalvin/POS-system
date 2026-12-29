@@ -117,11 +117,7 @@ export function customerOfSale(
 /** Gives somebody new the next number. Returns it as people read it. */
 export function rememberCustomer(db: Db, sealer: Sealer, customerId: string, details: Details): string {
   return transaction(db, () => {
-    const number = get<{ next: number }>(
-      db,
-      `SELECT 1 + MAX(COALESCE((SELECT MAX(number) FROM shop_customers), 0),
-                      COALESCE((SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = 'customer_numbers_after'), 0)) AS next`,
-    )!.next;
+    const number = highestNumber(db) + 1;
     run(db, 'INSERT INTO shop_customers (customer_id, number, sealed, created_at) VALUES (?, ?, ?, ?)', customerId, number, lock(sealer, details), nowIso());
     return numberText(number);
   });
@@ -157,15 +153,22 @@ export function findBuyers(db: Db, sealer: Sealer | undefined, text: string): Kn
   return search(db, sealer, text, '1');
 }
 
-/** Whether this looks up one whole telephone. Its last digits are on the screen, so the others could be tried out. */
-export const isWholePhone = (text: string) => PHONE.test(text.trim()) && phoneDigits(text).length >= WHOLE_PHONE;
+/** What is searched for. Cut here only, so that what is counted is what is looked up. */
+export const searchText = (typed: unknown): string => (typeof typed === 'string' ? typed.slice(0, 120).trim() : '');
+
+/** The digits when this looks up one whole telephone, else null: also for a +233 number that is still being typed. */
+export function wholePhone(text: string): string | null {
+  const digits = PHONE.test(text) ? phoneDigits(text) : '';
+  return digits.length < WHOLE_PHONE || (/^\s*\+\s*233/.test(text) && digits.startsWith('233') && digits.length < 12) ? null : digits;
+}
 
 function search(db: Db, sealer: Sealer | undefined, text: string, who: 'removed_at IS NULL' | '1'): KnownCustomer[] {
   const wanted = text.trim().toLowerCase();
   if (!wanted) return [];
   const number = NUMBER.exec(wanted)?.[1];
   if (number) return all<Row>(db, `SELECT * FROM shop_customers WHERE number = ? AND ${who}`, Number(number)).map((row) => shown(sealer, row));
-  const digits = PHONE.test(wanted) ? phoneDigits(wanted) : '';
+  const typed = PHONE.test(wanted) ? phoneDigits(wanted) : '';
+  const digits = wholePhone(wanted) ?? (typed.length < WHOLE_PHONE ? typed : '');
   return all<Row>(db, `SELECT * FROM shop_customers WHERE ${who}`)
     .map((row) => ({ row, own: open(sealer, row) }))
     .filter(({ own }) => own && (own.name.toLowerCase().includes(wanted) || own.staffNumber?.toLowerCase() === wanted || samePhone(own.phone, digits)))
@@ -218,14 +221,25 @@ function shown(sealer: Sealer | undefined, row: Row): KnownCustomer {
   };
 }
 
+/** The highest number that was given out or left out. */
+export function highestNumber(db: Db): number {
+  return get<{ highest: number }>(
+    db,
+    `SELECT MAX(COALESCE((SELECT MAX(number) FROM shop_customers), 0),
+                COALESCE((SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = 'customer_numbers_after'), 0)) AS highest`,
+  )!.highest;
+}
+
 /**
  * For a till that starts again from a backup: numbers that were given out after it aren't in it,
- * and somebody may have been told theirs. So the next ones start well after them.
+ * and somebody may have been told theirs. So the next ones start well after them, and after
+ * `replaced`: the highest number of the till data that the backup replaces, where there is any.
  */
-export function leaveNumbersOut(db: Db): void {
+export function leaveNumbersOut(db: Db, replaced = 0): void {
   run(
     db,
-    `INSERT INTO sync_state (key, value) SELECT 'customer_numbers_after', CAST(COALESCE(MAX(number), 0) + ${LEFT_OUT} AS TEXT) FROM shop_customers WHERE true
+    `INSERT INTO sync_state (key, value) VALUES ('customer_numbers_after', ?)
      ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    String(Math.max(highestNumber(db), replaced) + LEFT_OUT),
   );
 }

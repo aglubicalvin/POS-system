@@ -39,7 +39,8 @@ import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { activityLog } from '../reports/activity-log.ts';
-import { customerOfSale, isWholePhone, readSaleCustomer } from '../domain/shop-customers.ts';
+import { PhoneLookups } from '../domain/phone-lookups.ts';
+import { customerOfSale, readSaleCustomer, searchText, wholePhone } from '../domain/shop-customers.ts';
 import { salesHistory, salesReport } from '../reports/sales.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
@@ -224,7 +225,7 @@ interface RouteContext {
   sessionIdleMs: number;
   pins: PinAttemptLimiter;
   /** Whole telephones that each person looked up. */
-  phones: PinAttemptLimiter;
+  phones: PhoneLookups;
   momoProvider: MomoProvider | undefined;
   backups: BackupService | undefined;
   printing: PrintService | undefined;
@@ -258,7 +259,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     localDeviceId: options.deviceId,
     loopback: new Set(options.loopbackAddresses ?? DEFAULT_LOOPBACK),
     sessionIdleMs: options.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS,
-    phones: new PinAttemptLimiter(60, 60 * 60 * 1000),
+    phones: new PhoneLookups(60, 60 * 60 * 1000),
     pins: new PinAttemptLimiter(options.pinFailureLimit ?? 10, options.pinFailureWindowMs ?? 5 * 60 * 1000),
     momoProvider: options.momoProvider,
     backups: options.backups,
@@ -1427,10 +1428,9 @@ const pathOf = (req: IncomingMessage) => (req.url ?? '').split('?')[0];
 
 /** Counts a search for a whole telephone. The answer when this person has looked up too many, else null. */
 function tooManyPhones(context: RouteContext, userId: string, text: unknown): { error: string } | null {
-  if (typeof text !== 'string' || !isWholePhone(text)) return null;
-  if (context.phones.blocked(userId)) return { error: 'Too many telephones were looked up. Search by name or customer ID.' };
-  context.phones.fail(userId);
-  return null;
+  const phone = wholePhone(searchText(text));
+  if (phone === null || context.phones.allow(userId, phone)) return null;
+  return { error: 'Too many telephones were looked up. Search by name or customer ID.' };
 }
 
 /** The checkout response: the sale as the domain priced it, and its payments. */
