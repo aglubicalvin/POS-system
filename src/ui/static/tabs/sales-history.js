@@ -48,6 +48,7 @@ export function salesHistoryPage(app) {
     el('p', { class: 'till-muted' }, `${seesAll ? 'Every till\'s sales' : 'Your own sales'}. "Received" leaves out unconfirmed MoMo.`),
     pagedList({
       path: '/api/sales/history',
+      inBody: true,
       what: 'Sales',
       filters: [
         ['receipt', 'Receipt number', input('search', { maxlength: 64, placeholder: 'Or its last digits' })],

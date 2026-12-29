@@ -98,8 +98,9 @@ import { paymentLabel } from '../print/print-service.ts';
  *                                and cashier filters; received vs unconfirmed money
  *   GET  /api/activity         — managers/admins: the activity log by day, person and type,
  *                                50 at a time, with only the details on an action's list
- *   GET  /api/sales/history    — sales by day, receipt number and way of paying, 50 at a
- *                                time: a cashier's own; everybody's for managers/admins
+ *   POST /api/sales/history    — reads only: sales by day, receipt number, customer and way
+ *                                of paying, 50 at a time: a cashier's own; everybody's for
+ *                                managers/admins. The filters come in the body
  *   POST /api/quote            — price a cart without saving; lists approvals needed
  *   POST /api/checkout         — needs an open shift on this till; approvals, sale, stock
  *                                and every payment line in ONE transaction; payments
@@ -1085,10 +1086,13 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   // the money went back. Voiding a cart that was never sold needs no PIN.
 
   // Everybody's sales for managers and admins, a cashier's own for a cashier.
-  if (method === 'GET' && url === '/api/sales/history') {
-    const tooMany = tooManyPhones(context, session.userId, queryOf(req).get('customer'));
+  // A POST that saves nothing: a customer's name or telephone doesn't belong in an address, which
+  // browsers, proxies and logs keep.
+  if (method === 'POST' && url === '/api/sales/history') {
+    const query = filtersOf(await readJson(req));
+    const tooMany = tooManyPhones(context, session.userId, query.get('customer'));
     if (tooMany) return respondJson(res, 429, tooMany);
-    return respondJson(res, 200, salesHistory(db, session, queryOf(req), { sealer: context.sealer }), { 'cache-control': 'no-store' });
+    return respondJson(res, 200, salesHistory(db, session, query, { sealer: context.sealer }), { 'cache-control': 'no-store' });
   }
 
   if (method === 'GET' && url === '/api/sales/find') {
@@ -1674,6 +1678,16 @@ function handleDomainError(res: ServerResponse, error: unknown): void {
 class BadRequestError extends DomainError {}
 
 const queryOf = (req: IncomingMessage) => new URL(req.url ?? '/', 'http://localhost').searchParams;
+
+/** The filters of a list that come in the body, each a text, read the same way as those of a query. */
+function filtersOf(body: Record<string, unknown>): URLSearchParams {
+  const filters = new URLSearchParams();
+  for (const [name, value] of Object.entries(body)) {
+    if (typeof value !== 'string') throw new BadRequestError(`${name} must be text`);
+    filters.set(name, value);
+  }
+  return filters;
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
