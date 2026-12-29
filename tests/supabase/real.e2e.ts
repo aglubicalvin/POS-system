@@ -106,6 +106,7 @@ test('an admin sets the rate and makes the two contracts of the rehearsal', asyn
   shopKey = /shop_[\w-]+/.exec(await page.getByRole('dialog').innerText())![0];
   await page.getByRole('button', { name: 'I have it' }).click();
   // The closing window reloads the page that is open by then. Going on before that would empty the next form.
+  // The office page still has that fault: a late reload can empty a form somebody is typing in. This wait doesn't fix it.
   await expect(page.getByText('Main shop has a key.')).toBeVisible();
 
   const contracts = [
