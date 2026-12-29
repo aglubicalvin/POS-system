@@ -3,6 +3,8 @@
 -- again, and every new customer needs a manager. Customers that cashiers added stay. Those that
 -- still wait on a till are refused from now on, and a manager sees them in the sync's error list.
 
+do $rollback$
+begin
 create or replace function public.till_customer(p_type text, p jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare
@@ -43,3 +45,5 @@ begin
   return '{}';
 end;
 $$;
+end;
+$rollback$;
