@@ -48,8 +48,8 @@ test('a cashier reads today\'s own sales, and unconfirmed MoMo is marked and not
   await expect(rows(page)).toContainText(receiptOf(till, own));
   await expect(rows(page)).toContainText('1 × Sachet Water 500ml');
   await expect(rows(page).getByText('Unconfirmed', { exact: true })).toBeVisible();
-  await expect(rows(page).locator('td').nth(2)).toHaveText('GHS 1.50'); // total
-  await expect(rows(page).locator('td').nth(4)).toHaveText('GHS 0.50'); // received
+  await expect(rows(page).locator('td').nth(3)).toHaveText('GHS 1.50'); // total
+  await expect(rows(page).locator('td').nth(5)).toHaveText('GHS 0.50'); // received
   await expect(tillPage(page)).toContainText('Your own sales');
   await expect(choice(page, 'Cashier')).toHaveCount(0);
   await expect(label(page, 'From')).toHaveValue(today());
@@ -186,7 +186,9 @@ test('an answer that comes late never replaces the one asked for last', async ({
   await expect(rows(page)).toHaveCount(1);
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
-  await page.route(/history\?.*method=cash/, async (route) => {
+  const isCash = (request: { postData(): string | null }) => request.postData()?.includes('"method":"cash"') === true;
+  await page.route(HISTORY, async (route) => {
+    if (!isCash(route.request())) return route.continue();
     const response = await route.fetch();
     await held;
     await route.fulfill({ response });
@@ -196,7 +198,7 @@ test('an answer that comes late never replaces the one asked for last', async ({
   await expect(rows(page)).toHaveCount(0);
   await choice(page, 'Paid by').selectOption({ label: 'Card' });
   await expect(rows(page)).toHaveText('No sales match.');
-  const late = page.waitForResponse(/history\?.*method=cash/);
+  const late = page.waitForResponse((response) => response.url().endsWith('/api/sales/history') && isCash(response.request()));
   release();
   await late;
   await page.waitForTimeout(200);

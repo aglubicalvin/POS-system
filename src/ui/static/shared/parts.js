@@ -14,7 +14,7 @@ import { createRequest } from './request.js';
  *   `long`: text that may take several lines
  */
 export function table(label, columns, rows, empty) {
-  const css = (column) => (column.number ? 'is-number' : column.long && 'is-long');
+  const css = (column) => (column.number ? 'is-number' : column.name ? 'is-name' : column.long && (column.narrow ? 'is-long is-narrow' : 'is-long'));
   return el('div', { class: 'till-table-wrap', role: 'region', 'aria-label': label, tabindex: '0' },
     el('table', { class: 'till-table' },
       el('thead', null, el('tr', null, columns.map((column) => el('th', { scope: 'col', class: css(column) }, column.title)))),

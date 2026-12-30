@@ -12,6 +12,7 @@ const WAIT_MS = 10_000;
  *
  * @param {{
  *   path: string,
+ *   inBody?: boolean,                                   send the filters in the body: they can name a person
  *   what: string,                                       what is listed, such as "Sales"
  *   filters: Array<[name: string, label: string, control: HTMLInputElement | HTMLSelectElement] | false>,
  *   first?: (answer: object) => void,                   with the first answer: to fill in choices
@@ -20,7 +21,7 @@ const WAIT_MS = 10_000;
  *   show: (answer: object, list: { oneDay: boolean, searched: boolean, reload: (focus?: string) => void }) => Node,
  * }} options `reload` can put the focus on the element with that data-row
  */
-export function pagedList({ path, what, filters, first, rows, idOf, show }) {
+export function pagedList({ path, inBody, what, filters, first, rows, idOf, show }) {
   // Empty until the first answer: the till server says which day it is, not this PC's clock.
   const from = input('date');
   const to = input('date');
@@ -35,10 +36,9 @@ export function pagedList({ path, what, filters, first, rows, idOf, show }) {
     const mine = (asked += 1);
     fill(holder, el('p', { class: 'till-muted' }, 'Loading…'));
     const typed = Object.fromEntries(more.map(([name, , control]) => [name, control.value.trim()]));
-    const query = new URLSearchParams();
-    for (const [name, value] of Object.entries({ from: from.value, to: to.value, ...typed, after: before.at(-1)?.id })) if (value) query.set(name, value);
+    const wanted = Object.fromEntries(Object.entries({ from: from.value, to: to.value, ...typed, after: before.at(-1)?.id }).filter(([, value]) => value));
     try {
-      const answer = await ask(`${path}?${query}`, null, { within: WAIT_MS });
+      const answer = await (inBody ? ask(path, wanted, { within: WAIT_MS }) : ask(`${path}?${new URLSearchParams(wanted)}`, null, { within: WAIT_MS }));
       if (mine !== asked) return;
       from.value = answer.from;
       to.value = answer.to;

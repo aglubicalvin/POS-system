@@ -10,7 +10,10 @@ const REFUSED = [400, 403, 409];
  */
 export async function ask(path, body, { within } = {}) {
   try {
-    return await api(path, body ? { method: 'POST', body: JSON.stringify(body) } : within && { signal: AbortSignal.timeout(within) });
+    return await api(path, {
+      ...(body && { method: 'POST', body: JSON.stringify(body) }),
+      ...(within && { signal: AbortSignal.timeout(within) }),
+    });
   } catch (error) {
     if (error.status === undefined) throw Object.assign(new Error('The till server does not answer.'), { unsure: true });
     const answered = REFUSED.includes(error.status) && error.body?.code !== 'device_not_paired';

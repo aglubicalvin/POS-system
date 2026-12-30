@@ -33,11 +33,14 @@ import { buildReceiptView, type PrintService } from '../print/print-service.ts';
 import { PrinterError } from '../print/printers.ts';
 import { loadBrand, type LoadedBrand } from '../brand/loader.ts';
 import { serveOffice, type OfficeDatabase } from './office-page.ts';
+import type { Sealer } from '../domain/sealed-payload.ts';
 import { ShopDesk, type ShopConnectionParts } from './shop-desk.ts';
 import { brandTokensCss, isSafeAssetName } from './static/brand/brand-pack.js';
 import { layoutText, receiptLayout } from '../print/receipt.ts';
 import { closeShift, countDenominations, expectedCash, getShift, openShift, openShiftForDevice, type DenominationCount } from '../domain/shifts.ts';
 import { activityLog } from '../reports/activity-log.ts';
+import { PhoneLookups } from '../domain/phone-lookups.ts';
+import { customerOfSale, readSaleCustomer, searchText, wholePhone } from '../domain/shop-customers.ts';
 import { salesHistory, salesReport } from '../reports/sales.ts';
 import { zReport, zReportLayout } from '../reports/z-report.ts';
 import { encodeEscPos } from '../print/receipt.ts';
@@ -95,8 +98,9 @@ import { paymentLabel } from '../print/print-service.ts';
  *                                and cashier filters; received vs unconfirmed money
  *   GET  /api/activity         — managers/admins: the activity log by day, person and type,
  *                                50 at a time, with only the details on an action's list
- *   GET  /api/sales/history    — sales by day, receipt number and way of paying, 50 at a
- *                                time: a cashier's own; everybody's for managers/admins
+ *   POST /api/sales/history    — reads only: sales by day, receipt number, customer and way
+ *                                of paying, 50 at a time: a cashier's own; everybody's for
+ *                                managers/admins. The filters come in the body
  *   POST /api/quote            — price a cart without saving; lists approvals needed
  *   POST /api/checkout         — needs an open shift on this till; approvals, sale, stock
  *                                and every payment line in ONE transaction; payments
@@ -221,12 +225,16 @@ interface RouteContext {
   loopback: ReadonlySet<string>;
   sessionIdleMs: number;
   pins: PinAttemptLimiter;
+  /** Whole telephones that each person looked up. */
+  phones: PhoneLookups;
   momoProvider: MomoProvider | undefined;
   backups: BackupService | undefined;
   printing: PrintService | undefined;
   brand: LoadedBrand;
   office: OfficeDatabase | undefined;
   desk: ShopDesk;
+  /** Opens the customers' names. Absent while the till has no shop key. */
+  sealer: Sealer | undefined;
 }
 
 const TOO_MANY = { code: 'too_many_attempts', error: 'too many wrong PINs from this till; wait a few minutes and try again' };
@@ -252,6 +260,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     localDeviceId: options.deviceId,
     loopback: new Set(options.loopbackAddresses ?? DEFAULT_LOOPBACK),
     sessionIdleMs: options.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS,
+    phones: new PhoneLookups(60, 60 * 60 * 1000),
     pins: new PinAttemptLimiter(options.pinFailureLimit ?? 10, options.pinFailureWindowMs ?? 5 * 60 * 1000),
     momoProvider: options.momoProvider,
     backups: options.backups,
@@ -259,6 +268,7 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
     brand: loadBrand({ packsDir: options.brandsDir ?? join(STATIC_DIR, 'brands'), id: options.brand }),
     office: options.office,
     desk: new ShopDesk(db, options.shop),
+    sealer: options.shop?.sealer,
   };
 
   const server = createServer((req, res) => {
@@ -270,10 +280,10 @@ export function startTillUi(db: Db, options: TillUiOptions = {}): Promise<TillUi
       // Another connection held the write lock longer than the till waits: nothing
       // was written (the transaction rolled back), and trying again will work.
       if (isDatabaseBusy(error)) {
-        console.warn(`till: ${req.method} ${req.url}: database busy, answered 503`);
+        console.warn(`till: ${req.method} ${pathOf(req)}: database busy, answered 503`);
         return respondJson(res, 503, { code: 'busy', retryable: true, error: 'the till is busy: try again in a moment' });
       }
-      console.error(`till: ${req.method} ${req.url} failed`, error);
+      console.error(`till: ${req.method} ${pathOf(req)} failed`, error);
       respondJson(res, 500, { error: 'internal error' });
     });
   });
@@ -396,6 +406,8 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
 
   if (url.startsWith('/api/shop/')) {
     const body = method === 'POST' ? await readJson(req) : {};
+    const tooMany = url === '/api/shop/customers/find' && tooManyPhones(context, session.userId, body.text);
+    if (tooMany) return respondJson(res, 429, tooMany);
     const answer = await context.desk.answer(`${method} ${url}`, session, body, (approval, capability) =>
       checkManagerApproval(context, session, { approval }, 'customer', address, capability));
     // Customers' names: no browser keeps a copy.
@@ -851,6 +863,7 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   if (method === 'POST' && url === '/api/checkout') {
     const body = await readJson(req);
     const lines = parseLines(body.lines);
+    const customer = readSaleCustomer(body.customer);
 
     // 1. Payment lines: known methods only, whole pesewas, references where needed.
     const plan = parsePayments(body, Boolean(momoProvider));
@@ -863,7 +876,9 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
     if (checkoutKey !== null && (typeof checkoutKey !== 'string' || !CHECKOUT_KEY.test(checkoutKey))) {
       return respondJson(res, 400, { error: 'checkoutKey must be 8-128 letters, digits or _.:-' });
     }
-    const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan })).digest('hex');
+    // The customer goes in as a mark made with the shop key: this hash stays in the till's file, and a
+    // name could be guessed from it. Without that key nobody new is taken, so there is no name.
+    const requestHash = createHash('sha256').update(JSON.stringify({ lines, plan, ...(customer ? { customer: context.sealer?.mark(customer) ?? customer } : {}) })).digest('hex');
     const owner = { deviceId: session.deviceId, cashierId: session.userId };
     if (checkoutKey) {
       const replay = replayCheckout(db, checkoutKey, requestHash, owner);
@@ -931,8 +946,14 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
             reason: approver!.reason,
           }).approval_id;
         }
+        const buyer = customer && customerOfSale(db, context.sealer, customer, {
+          deviceId: session.deviceId,
+          userId: session.userId,
+          approvedBy: can(session.role, 'customer.details') ? session.userId : null,
+        });
         const result = checkout(db, {
           deviceId: session.deviceId,
+          customerRef: buyer?.customerId ?? null,
           cashierId: session.userId,
           shiftId: shift.shift_id,
           lines,
@@ -978,7 +999,11 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
             tender.change,
           );
         }
-        const response = checkoutResponse(result, payments, tender);
+        const response = {
+          ...checkoutResponse(result, payments, tender),
+          // Only the number: this answer is kept in the till's file, where no name may be read.
+          customer: buyer && { number: buyer.number },
+        };
         // Stored with the sale, in the same transaction: a retry returns it.
         if (checkoutKey) {
           run(
@@ -1061,8 +1086,13 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   // the money went back. Voiding a cart that was never sold needs no PIN.
 
   // Everybody's sales for managers and admins, a cashier's own for a cashier.
-  if (method === 'GET' && url === '/api/sales/history') {
-    return respondJson(res, 200, salesHistory(db, session, queryOf(req)), { 'cache-control': 'no-store' });
+  // A POST that saves nothing: a customer's name or telephone doesn't belong in an address, which
+  // browsers, proxies and logs keep.
+  if (method === 'POST' && url === '/api/sales/history') {
+    const query = filtersOf(await readJson(req));
+    const tooMany = tooManyPhones(context, session.userId, query.get('customer'));
+    if (tooMany) return respondJson(res, 429, tooMany);
+    return respondJson(res, 200, salesHistory(db, session, query, { sealer: context.sealer }), { 'cache-control': 'no-store' });
   }
 
   if (method === 'POST' && url === '/api/sales/find') {
@@ -1400,6 +1430,16 @@ async function route(context: RouteContext, req: IncomingMessage, res: ServerRes
   respondJson(res, 404, { error: 'not found' });
 }
 
+/** Without the query: what somebody searched for, such as a name, doesn't belong in a log. */
+const pathOf = (req: IncomingMessage) => (req.url ?? '').split('?')[0];
+
+/** Counts a search for a whole telephone. The answer when this person has looked up too many, else null. */
+function tooManyPhones(context: RouteContext, userId: string, text: unknown): { error: string } | null {
+  const phone = wholePhone(searchText(text));
+  if (phone === null || context.phones.allow(userId, phone)) return null;
+  return { error: 'Too many telephones were looked up. Search by name or customer ID.' };
+}
+
 /** The checkout response: the sale as the domain priced it, and its payments. */
 function checkoutResponse(
   result: ReturnType<typeof checkout>,
@@ -1641,6 +1681,16 @@ function handleDomainError(res: ServerResponse, error: unknown): void {
 class BadRequestError extends DomainError {}
 
 const queryOf = (req: IncomingMessage) => new URL(req.url ?? '/', 'http://localhost').searchParams;
+
+/** The filters of a list that come in the body, each a text, read the same way as those of a query. */
+function filtersOf(body: Record<string, unknown>): URLSearchParams {
+  const filters = new URLSearchParams();
+  for (const [name, value] of Object.entries(body)) {
+    if (typeof value !== 'string') throw new BadRequestError('each filter must be text');
+    filters.set(name, value);
+  }
+  return filters;
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

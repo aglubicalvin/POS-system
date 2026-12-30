@@ -178,3 +178,69 @@ describe('migration 0011: a login ends for good when somebody is turned off', ()
     }
   });
 });
+
+/** Migration 0012 adds the shop's customers. A till that has sold for weeks must keep everything. */
+describe('migration 0012: an older till gets the customers table', () => {
+  it('keeps every row of every table, and opening it again changes nothing', () => {
+    mkdirSync(DIR, { recursive: true });
+    const file = resolve(DIR, `before-customers-${process.pid}-${Date.now()}.db`);
+    const at = '2026-12-01T09:00:00.000Z';
+    const open = <T>(use: (db: DatabaseSync) => T): T => {
+      const db = openDb(file);
+      try {
+        return use(db);
+      } finally {
+        db.close();
+      }
+    };
+    /** All that is in the file: how each table and index is made, and every row. */
+    const everything = (db: DatabaseSync) => {
+      const made = db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ type: string; name: string }>;
+      const rows = Object.fromEntries(made.filter(({ type }) => type === 'table').map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}" ORDER BY 1, 2`).all()]));
+      return { made, rows };
+    };
+    try {
+      const before = open((old) => {
+        // Exactly what 0012 added goes away again. No earlier step differs from the version before it.
+        old.exec("DROP INDEX idx_sales_customer; DROP TABLE shop_customers; DELETE FROM schema_migrations WHERE version = '0012'");
+        const add = (table: string, row: Record<string, string | number | null>) =>
+          old.prepare(`INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row));
+        for (const [id, role, active] of [['u-1', 'cashier', 1], ['u-2', 'manager', 1], ['u-3', 'cashier', 0]] as const) {
+          add('users', { user_id: id, full_name: `Person ${id}`, role, pin_hash: `scrypt$${id}`, is_active: active, created_at: at, updated_at: at });
+        }
+        add('products', { product_id: 'p-1', device_id: 'dev-1', sku: 'WATER', name: 'Water', unit_price: 150, created_at: at, updated_at: at });
+        add('shifts', { shift_id: 'shift-1', device_id: 'dev-1', user_id: 'u-1', opened_at: at, opening_float: 5000 });
+        for (const [n, status, customer] of [[1, 'completed', null], [2, 'refunded', null], [3, 'completed', 'office-customer']] as const) {
+          add('sales', { sale_id: `sale-${n}`, device_id: 'dev-1', receipt_number: `R-${n}`, shift_id: 'shift-1', cashier_id: 'u-1', customer_ref: customer, subtotal: 300, total: 300, status, created_at: at });
+          add('sale_items', { item_id: `item-${n}`, sale_id: `sale-${n}`, product_id: 'p-1', sku: 'WATER', name: 'Water', quantity: 2, unit_price: 150, line_total: 300 });
+          add('payments', { payment_id: `pay-${n}`, sale_id: `sale-${n}`, method: 'cash', amount: 300, status: 'confirmed', idempotency_key: `key-${n}`, created_at: at, updated_at: at });
+        }
+        add('stock_movements', { movement_id: 'move-1', device_id: 'dev-1', product_id: 'p-1', user_id: 'u-1', quantity_delta: -2, reason_code: 'sale', occurred_at: at, created_at: at });
+        add('outbox', { event_id: 'event-1', device_id: 'dev-1', seq: 1, event_type: 'sale.recorded', aggregate_type: 'sale', aggregate_id: 'sale-1', payload: '{}', idempotency_key: 'sale:sale-1', created_at: at });
+        add('sales', { sale_id: 'refund-2', device_id: 'dev-1', receipt_number: 'R-4', cashier_id: 'u-1', subtotal: 300, total: 300, kind: 'refund', original_sale_id: 'sale-2', created_at: at });
+        return everything(old);
+      });
+      expect(before.rows).not.toHaveProperty('shop_customers');
+      expect([before.rows.users, before.rows.sales, before.rows.payments].map((rows) => rows!.length)).toEqual([3, 4, 3]);
+
+      const after = open(everything);
+      const { shop_customers: customers, schema_migrations: steps, ...kept } = after.rows;
+      const { schema_migrations: stepsBefore, ...had } = before.rows;
+      expect(kept).toEqual(had);
+      expect(customers).toEqual([]);
+      expect(steps).toEqual([...stepsBefore!, { version: '0012', name: 'shop_customers', applied_at: expect.any(String) }]);
+      expect(open((db) => db.prepare('PRAGMA foreign_key_check').all())).toEqual([]);
+      const fresh = openDb(':memory:');
+      expect(after.made).toEqual(everything(fresh).made);
+      fresh.close();
+
+      expect(open(everything), 'opened again').toEqual(after);
+      open((db) => db.exec(`INSERT INTO shop_customers (customer_id, number, sealed, created_at) VALUES ('c-1', 1, 'locked', '${at}')`));
+      const withCustomer = open(everything);
+      expect(withCustomer.rows.shop_customers).toHaveLength(1);
+      expect(open(everything), 'opened again with a customer in it').toEqual(withCustomer);
+    } finally {
+      for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
+    }
+  });
+});

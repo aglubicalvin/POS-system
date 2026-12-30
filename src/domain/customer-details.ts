@@ -267,6 +267,8 @@ export function removeEntry(db: Db, eventId: string, by: { userId: string; devic
     for (const { event_id: id } of rows) {
       run(db, "UPDATE outbox SET status = 'acked', acked_at = ?, payload = '{}', last_error = 'removed by a manager' WHERE event_id = ?", nowIso(), id);
     }
+    // Their sales keep the number and the name, but nobody can choose them any more.
+    if (row.event_type === 'customer.added') run(db, 'UPDATE shop_customers SET removed_at = ? WHERE customer_id = ?', nowIso(), row.aggregate_id);
     appendAudit(db, {
       deviceId: by.deviceId,
       actorId: by.userId,

@@ -1399,13 +1399,25 @@ class CleanReplayMigrationTest {
     }
 
     @Test
-    fun `0015, 0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
+    fun `0016 rolls back to the exact earlier schema, and reapplies`() = onCleanDatabase(upTo = "0015") { db ->
+        val before = schemaOf(db)
+        apply(db, "0016_customer_at_sale.sql")
+        val after = schemaOf(db)
+        apply(db, "0016_customer_at_sale.rollback.sql")
+        assertEquals(emptyList(), changes(before, schemaOf(db)))
+        apply(db, "0016_customer_at_sale.sql")
+        assertEquals(emptyList(), changes(after, schemaOf(db)))
+    }
+
+    @Test
+    fun `0016, 0015, 0014, 0013, 0012, 0011, 0010, 0009 then 0008 roll back cleanly and reapply`() {
         val replay = replay()
         try {
             bootstrap(replay)
             val db = replay.db
 
             // Newest first.
+            apply(db, "0016_customer_at_sale.rollback.sql")
             apply(db, "0015_payroll_take_back.rollback.sql")
             apply(db, "0014_till_sync.rollback.sql")
             apply(db, "0013_private_details.rollback.sql")
@@ -1451,6 +1463,7 @@ class CleanReplayMigrationTest {
             apply(db, "0013_private_details.sql")
             apply(db, "0014_till_sync.sql")
             apply(db, "0015_payroll_take_back.sql")
+            apply(db, "0016_customer_at_sale.sql")
             val retargeted = ADMIN_POLICIES.filter { policyRoles(db, it) == "{authenticated}" }
             assertEquals(15, retargeted.size, "reapplied 0008 must retarget all 15 policies")
 

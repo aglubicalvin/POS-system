@@ -16,7 +16,7 @@ describe('sales history', () => {
 
   const today = () => new Date().toISOString().slice(0, 10);
   const water = () => shop.products.water.product_id;
-  const history = (client: TillClient, query: Record<string, string> = {}) => client.call('GET', `/api/sales/history?${new URLSearchParams(query)}`);
+  const history = (client: TillClient, query: Record<string, string> = {}) => client.call('POST', '/api/sales/history', query);
   const receipts = async (client: TillClient, query?: Record<string, string>) => (await history(client, query)).body.sales.map((s: any) => s.receiptNumber);
   const cash = (amount: number) => [{ method: 'cash', amount }];
   async function sell(client: TillClient, quantity = 1, payments: unknown[] = cash(150 * quantity)) {
@@ -57,6 +57,7 @@ describe('sales history', () => {
       saleId: sale.saleId,
       receiptNumber: sale.receiptNumber,
       createdAt: expect.stringContaining(today()),
+      customer: null,
       items: [{ name: 'WATER', quantity: 2 }],
       total: 300,
       received: 300,

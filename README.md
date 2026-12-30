@@ -38,7 +38,7 @@ Supabase with database-enforced authorization.
 ```
 src/                till domain, SQLite, sync, UI
 server/             Kotlin/Ktor server + canonical schema.sql + tools
-supabase/migrations migrations 0001–0015 and rollbacks
+supabase/migrations migrations 0001–0016 and rollbacks
 admin-mobile/       Expo admin app
 scripts/            demo, till, contract emit, Supabase E2E
 tests/              Vitest suites
@@ -204,6 +204,18 @@ npm run till:restore
   is recorded, and how it goes back. **Void sale** refunds everything left.
   **Void cart** clears a sale not yet made, no PIN needed. The sales report
   shows refunds on their own rows and totals.
+- **Customer on a sale:** on a till that is connected to the office, **Sell** has a
+  Customer box. Type a name, and a telephone if there is one: the customer gets an ID
+  such as `C-0048` with the sale. Somebody who was here before is found by name,
+  telephone or ID, and keeps it. Empty is fine: the sale then shows as "Walk-in".
+  **Sales history** shows the customer of each sale, finds one, and counts them.
+  A name and a telephone need no manager; everything else about a customer does.
+  The till server gives out the IDs. They are only in its own file, so they come back
+  with a backup of it, not from the office. After a restore the next ID skips 500, also
+  counted from the till data that the backup replaces, so that an ID given out since
+  that backup doesn't go to somebody else; whoever got one since then gets a new one.
+  Only when an old backup is put back again on yet another PC, or the replaced data
+  can't be read, can the till not know which IDs were given out in between.
 - **A sale without an answer** (the network or the server PC drops out after
   **Sell**): the till asks the till server what became of it before it sells
   anything else, also after F5 or when another cashier logs in. It shows the
@@ -262,7 +274,7 @@ money is recorded.
 - **Hire purchase** and **Payroll deductions:** managers and admins read the contracts and each
   month as the office last had them, with the time of that copy. A cashier doesn't have these
   tabs. Nothing can be changed here: that is for the office pages.
-- **Customers:** a cashier types in a new customer, or a customer's Ghana card, district or
+- **Customers:** here a cashier types in a new customer, or a customer's Ghana card, district or
   station and witness, after a manager's PIN. Afterwards everybody at the till sees only masks,
   such as `GHA-*******89-0`. The full details open in the office pages.
 - **Last synced**, at the foot of the menu: when the shop's records last reached the office. It
@@ -380,14 +392,14 @@ select version, name from supabase_migrations.schema_migrations order by version
 Then start the server normally with `POS_DATABASE_URL` / `POS_DATABASE_USER` /
 `POS_DATABASE_PASSWORD`.
 
-### Applying migrations 0001–0015
+### Applying migrations 0001–0016
 
-The admin surface is migrations `0001`–`0015` and is a **separate, deliberate
+The admin surface is migrations `0001`–`0016` and is a **separate, deliberate
 step**. `provisionDatabase` never applies them:
 
 ```bash
 supabase db query --linked --file supabase/migrations/0001_admin_foundation.sql
-# … in filename order through 0015
+# … in filename order through 0016
 ```
 
 Verify with `server/tools/ProbeState.java` (read-only) and

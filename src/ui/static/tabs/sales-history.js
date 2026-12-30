@@ -19,6 +19,15 @@ const paidBy = (sale) => (sale.payments.length === 0 ? 'No payment' : sale.payme
   payment.status === 'pending' && [' ', badge('', 'Unconfirmed')],
   payment.status === 'failed' && [' ', badge('is-late', 'Not received')])));
 
+/** The ID tells two customers with one name apart. */
+const buyerOf = ({ customer }) => (customer ? [el('div', null, customer.name ?? 'Name not here yet'), el('div', { class: 'till-muted' }, customer.number)] : el('span', { class: 'till-muted' }, 'Walk-in'));
+
+/** How many different people came, and how many sales don't say who. */
+const peopleText = ({ customers, withoutCustomer }) => [
+  `${customers} different ${customers === 1 ? 'customer' : 'customers'}`,
+  withoutCustomer > 0 && `${withoutCustomer} ${withoutCustomer === 1 ? 'sale' : 'sales'} without a name`,
+].filter(Boolean).join(', and ');
+
 const STATES = { voided: 'Voided', refunded: 'Refunded', partly_refunded: 'Partly refunded' };
 
 function stateOf(sale) {
@@ -39,16 +48,18 @@ export function salesHistoryPage(app) {
     el('p', { class: 'till-muted' }, `${seesAll ? 'Every till\'s sales' : 'Your own sales'}. "Received" leaves out unconfirmed MoMo.`),
     pagedList({
       path: '/api/sales/history',
+      inBody: true,
       what: 'Sales',
       filters: [
         ['receipt', 'Receipt number', input('search', { maxlength: 64, placeholder: 'Or its last digits' })],
+        ['customer', 'Customer', input('search', { maxlength: 64, placeholder: 'Name, telephone or ID' })],
         ['method', 'Paid by', choice('All ways', METHODS)],
         seesAll && ['cashier', 'Cashier', cashier],
       ],
       first: (answer) => seesAll && addPeople(cashier, answer.cashiers),
       rows: (answer) => answer.sales,
       idOf: (sale) => sale.saleId,
-      show: (answer, { oneDay, searched, reload }) => table('Sales', [
+      show: (answer, { oneDay, searched, reload }) => [answer.count > 0 && el('p', null, peopleText(answer)), table('Sales', [
         // Together, so that all of it is in view on a phone too.
         { title: 'Time and receipt', cell: (sale) => [
           el('div', null, oneDay ? timeText(sale.createdAt).slice(-5) : timeText(sale.createdAt)),
@@ -56,12 +67,13 @@ export function salesHistoryPage(app) {
           el('button', { type: 'button', class: 'is-small', 'data-row': sale.saleId, onclick: () => openSale(sale, () => reload(sale.saleId)) }, sale.receiptNumber),
           el('div', null, stateOf(sale)),
         ] },
-        { title: 'Items', long: true, cell: (sale) => itemsText(sale.items) },
+        { title: 'Customer', name: true, cell: buyerOf },
+        { title: 'Items', long: true, narrow: true, cell: (sale) => itemsText(sale.items) },
         { title: 'Total', number: true, cell: (sale) => money(sale.total) },
         { title: 'Paid by', cell: paidBy },
         { title: 'Received', number: true, cell: (sale) => money(sale.received) },
-        { title: 'Cashier', cell: (sale) => sale.cashierName },
-      ], answer.sales, searched ? 'No sales match.' : oneDay && answer.from === answer.today ? 'No sales yet today.' : 'No sales on these days.'),
+        { title: 'Cashier', name: true, cell: (sale) => sale.cashierName },
+      ], answer.sales, searched ? 'No sales match.' : oneDay && answer.from === answer.today ? 'No sales yet today.' : 'No sales on these days.')],
     }),
   ];
 }

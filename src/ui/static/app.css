@@ -178,6 +178,30 @@ body {
   color: #5a6a7a;
 }
 
+#sale-customer label {
+  display: block;
+}
+
+#sale-customer input,
+#sale-customer button {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.25rem 0 0.4rem;
+  padding: 0.35rem 0.6rem;
+}
+
+#sale-customer button {
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+#sale-customer p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
 #checkout-error {
   color: #a32121;
   min-height: 1.2em;

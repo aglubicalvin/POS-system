@@ -7,6 +7,7 @@
  */
 import { productList } from './manage/product-list.js';
 import { staffList } from './manage/staff-list.js';
+import { customerBox } from './sale-customer.js';
 import { newId } from './shared/ids.js';
 
 const money = (minor) =>
@@ -206,7 +207,9 @@ async function showTill() {
   renderManagementButtons();
   state.cart.clear();
   resetPayments();
+  buyer.clear();
   renderCart();
+  api('/api/shop/status').then(({ connected }) => ($('sale-customer').hidden = !connected)).catch(() => undefined);
   if (state.users.length === 0) state.users = await api('/api/users');
   await refreshProducts();
   await refreshShift();
@@ -569,6 +572,14 @@ function changeDiscount(line) {
   renderCart();
 }
 
+/* ----------------------------------------------------------------- customer */
+
+const buyer = customerBox({
+  holder: $('sale-customer'),
+  find: async (text) => (await api('/api/shop/customers/find', { method: 'POST', body: JSON.stringify({ text }) })).customers.filter((each) => each.name),
+  onChange: () => (state.openSaleOnScreen = null),
+});
+
 /* ----------------------------------------------------------------- payments */
 
 function resetPayments() {
@@ -832,6 +843,7 @@ function finishSale(receipt) {
   if ($('approval-dialog').open) $('approval-dialog').close();
   state.cart.clear();
   resetPayments();
+  buyer.clear();
   renderCart();
   showReceipt(receipt);
   refreshProducts();
@@ -839,7 +851,7 @@ function finishSale(receipt) {
 }
 
 /** What a sale is made of, and who sells it. */
-const SALE_PARTS = ['product-search-form', 'catalog', 'cart-lines', 'payment-lines', 'add-payment', 'void-cart', 'logout'];
+const SALE_PARTS = ['product-search-form', 'catalog', 'cart-lines', 'sale-customer', 'payment-lines', 'add-payment', 'void-cart', 'logout'];
 
 /** While a sale is on its way nothing of it can be changed: what is added now would vanish with the cart. */
 function setCheckoutInFlight(inFlight) {
@@ -855,7 +867,8 @@ async function checkout(approval) {
   // Preparing the sale is inside the try too: if it fails, the cashier sees why.
   try {
     if (!(await settleOpenSales())) return;
-    const cart = { lines: cartLines(), payments: paymentPayload() };
+    const customer = buyer.value();
+    const cart = { lines: cartLines(), payments: paymentPayload(), ...(customer ? { customer } : {}) };
     // The same cart resent (a retry, or with a manager's approval) keeps its key,
     // so the server returns the sale it already made instead of a second one.
     const fingerprint = JSON.stringify(cart);
@@ -938,6 +951,8 @@ function paymentLabel(p) {
 function showReceipt(receipt) {
   state.lastSaleId = receipt.saleId;
   $('receipt-number').textContent = `Receipt ${receipt.receiptNumber}`;
+  $('receipt-customer').hidden = !receipt.customer;
+  $('receipt-customer').textContent = receipt.customer ? `Customer ${receipt.customer.number}` : '';
   $('receipt-lines').innerHTML = receipt.items
     .map((item) => `<li><span>${item.quantity} × ${escapeHtml(item.name)}</span><span>${money(item.lineTotal)}</span></li>`)
     .join('');
@@ -1710,6 +1725,7 @@ async function voidCart() {
   }
   state.cart.clear();
   resetPayments();
+  buyer.clear();
   renderCart();
   focusScan();
 }

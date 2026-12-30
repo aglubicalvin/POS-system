@@ -71,6 +71,8 @@
         <ul id="cart-lines"></ul>
         <p id="cart-empty">Cart is empty.</p>
         <p id="cart-total"></p>
+        <!-- Who buys. Only where the till can keep customers. -->
+        <div id="sale-customer" hidden></div>
 
         <h3>Payment</h3>
         <ul id="payment-lines"></ul>
@@ -298,6 +300,7 @@
     <!-- Receipt shows the AUTHORITATIVE totals repriced by the domain layer. -->
     <dialog id="receipt">
       <h3 id="receipt-number"></h3>
+      <p id="receipt-customer" hidden></p>
       <ul id="receipt-lines"></ul>
       <p id="receipt-totals"></p>
       <ul id="receipt-payments"></ul>

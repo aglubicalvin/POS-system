@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { configPath, DEFAULTS, loadTillConfig, TillConfigError, writeConfigFile } from '../src/config/till-config.ts';
 import { openDb, type Db } from '../src/db/db.ts';
 import { verifyChain } from '../src/domain/audit.ts';
+import { highestNumber, leaveNumbersOut } from '../src/domain/shop-customers.ts';
 import { verifyStockCache } from '../src/domain/stock.ts';
 import { integrityOf } from '../src/ops/backup.ts';
 
@@ -126,6 +127,19 @@ function checkBackup(path: string): Checked {
   }
 }
 
+/** Of the till data that is replaced. 0 when it can't be read, or is from before customers had numbers. */
+function highestCustomerNumber(path: string): number {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+    return highestNumber(db);
+  } catch {
+    return 0;
+  } finally {
+    db?.close();
+  }
+}
+
 /** Is a till answering on this PC right now? */
 async function tillIsRunning(port: number): Promise<boolean> {
   if (!port) return false;
@@ -192,6 +206,7 @@ if (current?.db) {
 rl.close();
 
 mkdirSync(resolve(dbPath, '..'), { recursive: true });
+let replaced = 0;
 if (existsSync(dbPath)) {
   const aside = `${dbPath}.before-restore-${new Date().toISOString().replace(/[-:.]/g, '')}`;
   renameSync(dbPath, `${aside}.sqlite`);
@@ -200,10 +215,13 @@ if (existsSync(dbPath)) {
     if (existsSync(`${dbPath}${suffix}`)) renameSync(`${dbPath}${suffix}`, `${aside}.sqlite${suffix}`);
   }
   console.log(`The old till data is kept as ${aside}.sqlite`);
+  replaced = highestCustomerNumber(`${aside}.sqlite`);
 }
 copyFileSync(file, dbPath);
 // Bring an older backup up to this version's schema, then check it again.
-openDb(dbPath).close();
+const restored = openDb(dbPath);
+leaveNumbersOut(restored, replaced);
+restored.close();
 const after = checkBackup(dbPath);
 if (after.sales !== checked.sales || after.payments !== checked.payments || after.audit !== checked.audit) {
   stop(`The restored copy at ${dbPath} does not match the backup. Do not start the till; ask for help.`);

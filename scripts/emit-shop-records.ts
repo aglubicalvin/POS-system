@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { all } from '../src/db/db.ts';
 import { createApproval } from '../src/domain/approvals.ts';
 import { checkout } from '../src/domain/checkout.ts';
+import { customerOfSale } from '../src/domain/shop-customers.ts';
 import { queueCustomerEntry, readCustomerEntry } from '../src/domain/customer-details.ts';
 import { registerDevice } from '../src/domain/devices.ts';
 import { newUuid } from '../src/domain/ids.ts';
@@ -45,10 +46,10 @@ receiveGoods(db, {
 const shifts = tills.map((till) => openShift(db, { deviceId: till.deviceId, userId: till.cashier.user_id, openingFloat: 10_000 }));
 
 type Line = Parameters<typeof checkout>[1]['lines'][number];
-function sell(index: 0 | 1, lines: Line[], pay: Array<[PaymentMethod, number | 'rest', string?]>, approvalId?: string) {
+function sell(index: 0 | 1, lines: Line[], pay: Array<[PaymentMethod, number | 'rest', string?]>, approvalId?: string, customerRef: string | null = null) {
   const till = tills[index]!;
   const { sale, items } = checkout(db, {
-    deviceId: till.deviceId, cashierId: till.cashier.user_id, shiftId: shifts[index]!.shift_id, lines,
+    deviceId: till.deviceId, cashierId: till.cashier.user_id, shiftId: shifts[index]!.shift_id, lines, customerRef,
     ...(approvalId ? { approvalIds: { 'price.override': approvalId } } : {}),
   });
   let left = sale.total;
@@ -87,9 +88,14 @@ const mistake = sell(1, [tins(2)], [['cash', 'rest']]);
 settle(mistake.payments);
 voidSale(db, { deviceId: second.deviceId, saleId: mistake.sale.sale_id, userId: manager.user_id, reason: 'wrong customer' });
 disburseStock(db, { deviceId: first.deviceId, productId: milo.product_id, quantity: 4, userId: manager.user_id, reason: 'dented' });
+// Somebody who gives the cashier a name and a telephone, and comes back for more.
+const sealer = new Sealer('shop_only-for-tests');
+const buyer = { fullName: 'Ama Owusu', phone: '0200000003' };
+const { customerId } = customerOfSale(db, sealer, buyer, { deviceId: first.deviceId, userId: first.cashier.user_id, approvedBy: null });
+const bought = [sell(0, [tins(2)], [['cash', 'rest']], undefined, customerId), sell(1, [tins(1)], [['card', 'rest', 'SLIP-2']], undefined, customerId)];
+bought.forEach(({ payments }) => settle(payments));
 closeShift(db, { shiftId: shifts[0]!.shift_id, userId: first.cashier.user_id, cashCount: 12_345, approverId: manager.user_id });
 // Somebody new who wants to buy on hire purchase, typed in by a cashier. Everything is made up.
-const sealer = new Sealer('shop_only-for-tests');
 const person = readCustomerEntry({
   requestId: newUuid(), fullName: 'Efua Sarpong', staffNumber: '00888', company: 'GES', phone: '0200000001', ghanaCard: 'gha 000000001 2',
   districtStation: 'Kumasi', witness: { fullName: 'Kojo Baah', phone: '0200000002', ghanaCard: '', address: 'AK-000-0000', formSignedOn: '2026-12-21' },
@@ -116,6 +122,7 @@ const books = {
     name: person.fullName, staffNumber: person.staffNumber, ghanaCard: person.ghanaCard, station: person.districtStation,
     witness: person.witness!.fullName, address: person.witness!.address, signed: person.witness!.formSignedOn, checkedBy: manager.user_id,
   }],
+  buyers: [{ name: buyer.fullName, phone: buyer.phone, n: bought.length, total: bought.reduce((sum, { sale }) => sum + sale.total, 0) }],
 };
 const out = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'contract/shop-records.json');
 mkdirSync(dirname(out), { recursive: true });

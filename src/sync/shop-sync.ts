@@ -1,5 +1,6 @@
 import { all, get, nowIso, run, transaction, type Db, type SqlValue } from '../db/db.ts';
 import { forgetSentEntries, isCustomerRecord, removeEntry } from '../domain/customer-details.ts';
+import { followOfficeCustomers } from '../domain/shop-customers.ts';
 import { queueChangedRows, STAFF_FIELDS } from '../domain/outbox-rows.ts';
 import { findEvent, markAcked, markFailed, type OutboxRow } from '../domain/outbox.ts';
 import type { Sealer } from '../domain/sealed-payload.ts';
@@ -82,7 +83,7 @@ export class ShopSync {
   #atOnce = MOST_AT_ONCE;
   #problem: string | null = null;
   #clockAheadMs = 0;
-  #copy: { id: string; at: string; data: OfficeCopy } | null = null;
+  #copy: { id: string | null; at: string; data: OfficeCopy } | null = null;
 
   constructor(db: Db, shop: Pick<ShopClient, 'push' | 'pull'>, options: ShopSyncOptions = {}) {
     this.#db = db;
@@ -125,7 +126,10 @@ export class ShopSync {
   /** Take out customer details that a manager doesn't want sent. Returns how many records. */
   async remove(eventId: string, by: { userId: string; deviceId: string }): Promise<number> {
     while (this.#running) await this.#running;
-    return removeEntry(this.#db, eventId, by);
+    const removed = removeEntry(this.#db, eventId, by);
+    // The office may have this customer after all: its next answer is a whole copy again, which brings them back.
+    if (this.#copy) this.#copy = { ...this.#copy, id: null };
+    return removed;
   }
 
   status(): SyncStatus {
@@ -279,15 +283,17 @@ export class ShopSync {
     const asked = Date.now();
     const answer = await this.#shop.pull(since, this.#copy?.id ?? null, this.#stop.signal);
     this.#clockAheadMs = (asked + Date.now()) / 2 - Date.parse(answer.at);
-    if (answer.copy) this.#copy = { id: answer.copyId, at: answer.at, data: answer.copy };
-    else if (this.#copy) this.#copy = { ...this.#copy, at: answer.at };
+    const copy = answer.copy ? { id: answer.copyId, at: answer.at, data: answer.copy } : this.#copy && { ...this.#copy, at: answer.at };
     transaction(this.#db, () => {
       for (const change of answer.stock) applyOfficeStock(this.#db, change);
-      followOfficePrices(this.#db, this.#copy?.data.prices ?? [], this.#deviceId);
+      followOfficePrices(this.#db, copy?.data.prices ?? [], this.#deviceId);
+      if (answer.copy && this.#sealer) followOfficeCustomers(this.#db, this.#sealer, answer.copy.customers);
       forgetSentEntries(this.#db);
       this.#keep('first_pull_at', first ?? answer.at);
       this.#keep('last_pull_at', answer.at);
     });
+    // Only now: with the ID of a copy that wasn't saved, the office wouldn't send it again.
+    this.#copy = copy;
   }
 
   #kept(key: string): string | null {

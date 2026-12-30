@@ -271,6 +271,26 @@ export const MIGRATIONS: readonly Migration[] = [
                ) WITHOUT ROWID`);
     },
   },
+  {
+    // The customers that can be put on a sale, with the short number this till server gave
+    // each one. `sealed` holds name, telephone and staff number, locked with the shop key.
+    // `removed_at`: a manager took them out of the sync, so the office never gets them.
+    // Device-only (src/domain/shop-customers.ts).
+    version: '0012',
+    name: 'shop_customers',
+    needed: (db) => tableSql(db, 'shop_customers') === '',
+    up: (db) => {
+      db.exec(`CREATE TABLE shop_customers (
+                 customer_id TEXT PRIMARY KEY,
+                 number      INTEGER NOT NULL UNIQUE CHECK (number > 0),
+                 sealed      TEXT NOT NULL,
+                 created_at  TEXT NOT NULL,
+                 removed_at  TEXT
+               ) WITHOUT ROWID`);
+      // A customer's sales are looked up by this.
+      db.exec('CREATE INDEX idx_sales_customer ON sales(customer_ref) WHERE customer_ref IS NOT NULL');
+    },
+  },
 ];
 
 /**
