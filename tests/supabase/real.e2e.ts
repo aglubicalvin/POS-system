@@ -105,6 +105,9 @@ test('an admin sets the rate and makes the two contracts of the rehearsal', asyn
   await page.getByRole('button', { name: 'Make a key' }).click();
   shopKey = /shop_[\w-]+/.exec(await page.getByRole('dialog').innerText())![0];
   await page.getByRole('button', { name: 'I have it' }).click();
+  // The closing window reloads the page that is open by then. Going on before that would empty the next form.
+  // The office page still has that fault: a late reload can empty a form somebody is typing in. This wait doesn't fix it.
+  await expect(page.getByText('Main shop has a key.')).toBeVisible();
 
   const contracts = [
     { name: 'Kofi Boateng', staff: 'S-100', item: 'TV 32 inch · HP-TV · GHS 3,000.00', deposit: '', figures: ['GHS 900.00', 'GHS 3,900.00'], plan: '12 × GHS 325.00.' },
@@ -112,7 +115,7 @@ test('an admin sets the rate and makes the two contracts of the rehearsal', asyn
   ];
   for (const { name, staff, item, deposit, figures, plan } of contracts) {
     await page.goto(`${till.base}/office#customer/new`);
-    await page.getByLabel('Name').fill(name);
+    await page.getByLabel('Name', { exact: true }).fill(name);
     await page.getByLabel('Staff number').fill(staff);
     await page.getByRole('button', { name: 'Add the customer' }).click();
     await expect(page.getByText(`${name} is saved.`)).toBeVisible();
