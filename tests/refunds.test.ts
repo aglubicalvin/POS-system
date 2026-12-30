@@ -249,11 +249,39 @@ describe('refunds and voids', () => {
 
   it('finding a sale by its receipt number, or the end of it', async () => {
     const sale = await sell(1);
-    const exact = await cashier.call('GET', `/api/sales/find?q=${encodeURIComponent(sale.receiptNumber)}`);
+    const exact = await cashier.call('POST', '/api/sales/find', { q: sale.receiptNumber });
     expect(exact.body.map((row: any) => row.saleId)).toEqual([sale.saleId]);
-    const tail = await cashier.call('GET', `/api/sales/find?q=${sale.receiptNumber.slice(-4)}`);
+    const tail = await cashier.call('POST', '/api/sales/find', { q: ` ${sale.receiptNumber.slice(-4)} ` });
     expect(tail.body.map((row: any) => row.saleId)).toContain(sale.saleId);
-    const recent = await cashier.call('GET', '/api/sales/find');
+    const recent = await cashier.call('POST', '/api/sales/find', {});
     expect(recent.body[0]).toMatchObject({ saleId: sale.saleId, receiptNumber: sale.receiptNumber, total: 150 });
+    expect((await cashier.call('POST', '/api/sales/find', { q: '%' })).body, 'no wildcards').toEqual([]);
+  });
+
+  it('a search for a sale is read from the body only, needs a login, takes at most 64 characters, and saves nothing', async () => {
+    const sale = await sell(1);
+    const find = (body: unknown, client = cashier) => client.call('POST', '/api/sales/find', body);
+    const saved = () => (shop.db.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = saved();
+
+    expect((await cashier.call('GET', `/api/sales/find?q=${sale.receiptNumber}`)).status, 'the old address').toBe(404);
+    expect((await cashier.call('POST', '/api/sales/find?q=nothing-like-it', {})).body, 'the address is not read').toHaveLength(1);
+    expect((await find({ q: sale.receiptNumber }, new TillClient(shop.base, shop.tills[0]!.credential))).status, 'nobody logged in').toBe(401);
+    expect((await find({ q: sale.receiptNumber }, new TillClient(shop.base, undefined))).status, 'a till that is not paired').toBeGreaterThanOrEqual(401);
+    expect(await find({ q: 'a'.repeat(65) })).toEqual({ status: 400, body: { error: 'search for at most 64 characters of a receipt number' } });
+    expect(await find({ q: ` ${'a'.repeat(64)} ` })).toEqual({ status: 200, body: [] });
+    for (const q of [5, null, ['a'], { a: 1 }, true]) expect((await find({ q })).status, JSON.stringify(q)).toBe(400);
+    expect(saved(), 'nothing was saved').toBe(before);
+  });
+
+  it('every role finds every till\'s sales, as before', async () => {
+    const sale = await sell(1);
+    const other = await new TillClient(shop.base, shop.tills[1]!.credential).login(shop.tills[1]!.cashier.user_id, PINS.cashier[1]!);
+    const boss = await new TillClient(shop.base, shop.tills[0]!.credential).login(shop.manager.user_id, PINS.manager);
+    for (const client of [cashier, other, boss]) {
+      expect((await client.call('POST', '/api/sales/find', { q: sale.receiptNumber })).body).toEqual([
+        { saleId: sale.saleId, receiptNumber: sale.receiptNumber, createdAt: expect.any(String), total: 150, status: 'completed', tillName: 'TILL-1', cashierName: 'Cashier 1' },
+      ]);
+    }
   });
 });
